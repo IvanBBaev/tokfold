@@ -392,8 +392,9 @@ exact. Every other rendering opens with a one-line `#tkfd1 <tag>` sentinel (`min
 when the estimate of its whole rendering, sentinel included, is lower than the
 input's. A `refs` rendering, which only the `Aggressive` profile offers, follows its
 sentinel with a line explaining the legend, the legend of repeated string values as
-one JSON array (`$=[…]`), and the grid body that refers to its entries as `"$0"`,
-`"$1"`, …; those lines are priced in too. Invalid input (including `NaN`/`Infinity`, truncated
+one JSON array (`$=[…]`), and the body that refers to its entries as `"$0"`,
+`"$1"`, … — a grid, or minified JSON on one line when no array fits a grid; those lines
+are priced in too. Invalid input (including `NaN`/`Infinity`, truncated
 documents, or trailing garbage) returns a `CompressError`; the caller then forwards
 the original bytes unmodified. The engine never repairs input.
 

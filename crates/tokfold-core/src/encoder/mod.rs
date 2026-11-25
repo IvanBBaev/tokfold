@@ -63,9 +63,9 @@ pub(crate) enum Encoder {
     E1Minify,
     /// Shape-deduplicated tabular re-encoding. id 2.
     E2Tabular,
-    /// A value dictionary in front of E5: repeated string values move into a legend
-    /// and are referenced as `"$i"` (see the `e3_refs` module). id 3. Enabled only
-    /// in `Profile::Aggressive`.
+    /// A value dictionary in front of E5 or minified JSON: repeated string values
+    /// move into a legend and are referenced as `"$i"` (see the `e3_refs` module).
+    /// id 3. Enabled only in `Profile::Aggressive`.
     E3Refs,
     /// E2's tabular re-encoding applied to a JSON Lines input, rendered as the array
     /// of its records (see [`crate::ndjson`]). id 4.
@@ -149,7 +149,8 @@ fn framed(enc: Encoder, body: &str) -> String {
 /// returns the input verbatim, with no sentinel line; the other encoders decline with
 /// `None` when the input does not fit their shape — E1 when a span cannot be resolved,
 /// E2 and E5 when no array qualifies, E3 when no repeated value pays for a legend
-/// entry or E5 declines the substituted document. E2 and E5 additionally propagate `None` from
+/// entry (when E5 declines the substituted document, E3 writes it as minified JSON
+/// instead). E2 and E5 additionally propagate `None` from
 /// several defensive guards inside their render walks (span resolution, index arithmetic, an
 /// element that is not the object the qualifying condition promised); each is
 /// unreachable by construction and exists so a violated invariant degrades to

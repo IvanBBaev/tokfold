@@ -1056,14 +1056,14 @@ mod tiktoken_tests {
     }
 
     /// The E3 explanation line's real cost, as `EXPLANATION` in `encoder::e3_refs`
-    /// states it: 18 estimated, 15 `cl100k` and 15 `o200k` tokens, measured as the
+    /// states it: 39 estimated, 29 `cl100k` and 29 `o200k` tokens, measured as the
     /// delta it adds between the `refs` sentinel line and a legend. The literal is the
     /// constant's text; `e3_refs`'s own tests hold every rendering to that constant.
     #[test]
     fn the_refs_explanation_costs_what_its_docs_say() {
         let cl100k = Cl100kEstimator::new().unwrap();
         let o200k = O200kEstimator::new().unwrap();
-        let explanation = "#refs \"$N\" = entry N (from 0) of:\n";
+        let explanation = "#refs a value \"$N\" is a reference: replace it with entry N (from 0) of $= before reading the data\n";
         for legend in [
             "$=[\"abc\"]\n[1]",
             "$=[\"abc\"]\n{\"a\":1}",
@@ -1074,11 +1074,11 @@ mod tiktoken_tests {
             let delta = |e: &dyn TokenEstimator| e.estimate(&with) - e.estimate(&without);
             assert_eq!(
                 delta(&HeuristicEstimator),
-                18,
+                39,
                 "heuristic, before {legend:?}"
             );
-            assert_eq!(delta(&cl100k), 15, "cl100k, before {legend:?}");
-            assert_eq!(delta(&o200k), 15, "o200k, before {legend:?}");
+            assert_eq!(delta(&cl100k), 29, "cl100k, before {legend:?}");
+            assert_eq!(delta(&o200k), 29, "o200k, before {legend:?}");
         }
     }
 

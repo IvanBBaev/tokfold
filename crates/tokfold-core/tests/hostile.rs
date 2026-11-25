@@ -635,7 +635,7 @@ fn arb_string_piece() -> impl Strategy<Value = String> {
             "#tkfd1 refs",
             "#tkfd1 jsonl",
             "#tkfd1 grid",
-            "#refs \\\"$N\\\" = entry N (from 0) of:",
+            "#refs a value \\\"$N\\\" is a reference: replace it with entry N (from 0) of $= before reading the data",
             "$=[\\\"$0\\\"]",
             "$0",
             "+[", "*{", "#2[", ",:[]{}",
@@ -1725,11 +1725,12 @@ fn the_json_lines_generator_reaches_both_outcomes() {
 /// [`repeated_values_hold_the_contract_under_aggressive`] holds E3's body to its
 /// grammar only when E3 wins, and the escape only when a reference-shaped value
 /// survives into a winning rendering, so both are pinned here rather than assumed:
-/// over deterministic draws of [`arb_refs_doc`] under `Profile::Aggressive`, E3 wins,
-/// some E3 body unescapes a value, and E3 also declines (the same records then go
-/// to E5 or pass through). Measured in place over these `DRAWS`: E3 won 244 and
-/// declined 56, resolving 5 709 references and unescaping 480 values, so none of the
-/// four is a near miss.
+/// over deterministic draws of [`arb_refs_doc`] under `Profile::Aggressive`, E3 wins
+/// with a grid body and with a minified-JSON body, some E3 body unescapes a value,
+/// and E3 also does not win (it declines or loses the gate; the same records then go
+/// to another encoder or pass through). Measured in place over these `DRAWS`: E3 won
+/// 206 (201 grid bodies, 5 JSON bodies) and did not win 94, resolving 5 504
+/// references and unescaping 429 values. The JSON body is the nearest miss.
 #[test]
 fn the_refs_generator_reaches_e3_and_its_escape() {
     use proptest::strategy::ValueTree;
@@ -1739,6 +1740,7 @@ fn the_refs_generator_reaches_e3_and_its_escape() {
     let mut runner = TestRunner::deterministic();
     let c = aggressive();
     let (mut e3, mut other, mut resolved, mut unescaped) = (0usize, 0usize, 0usize, 0usize);
+    let (mut grid, mut json) = (0usize, 0usize);
     for _ in 0..DRAWS {
         let doc = arb_refs_doc().new_tree(&mut runner).unwrap().current();
         let art = c.compress(doc.as_bytes()).unwrap();
@@ -1748,12 +1750,22 @@ fn the_refs_generator_reaches_e3_and_its_escape() {
             let (_, r, u) = refs::decode_refs_body_counted(body);
             resolved += r;
             unescaped += u;
+            // Explanation, legend, then the substituted document: one line when it
+            // is the minified-JSON fallback, more when it is an E5 grid.
+            let document = body.splitn(3, '\n').nth(2).unwrap();
+            if document.contains('\n') {
+                grid += 1;
+            } else {
+                json += 1;
+            }
         } else {
             other += 1;
         }
     }
     assert!(e3 > 0, "no E3 in {DRAWS} refs draws");
-    assert!(other > 0, "E3 never declined in {DRAWS} refs draws");
+    assert!(other > 0, "E3 won every one of {DRAWS} refs draws");
+    assert!(grid > 0, "no E3 grid body in {DRAWS} refs draws");
+    assert!(json > 0, "no E3 JSON body in {DRAWS} refs draws");
     assert!(resolved > 0, "no reference resolved in {DRAWS} refs draws");
     assert!(unescaped > 0, "no escaped value in {DRAWS} refs draws");
 }

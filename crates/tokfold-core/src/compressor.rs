@@ -1332,7 +1332,9 @@ mod tests {
         );
         let rendering = &aggressive.rendering;
         assert!(
-            rendering.starts_with("#tkfd1 refs\n#refs \"$N\" = entry N (from 0) of:\n$=["),
+            rendering.starts_with(
+                "#tkfd1 refs\n#refs a value \"$N\" is a reference: replace it with entry N (from 0) of $= before reading the data\n$=["
+            ),
             "{rendering}"
         );
         assert_eq!(aggressive.archive, balanced.archive);

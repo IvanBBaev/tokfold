@@ -266,7 +266,8 @@ What the code does, and does not do, about it:
   table: minify (E1) and, after `0.0.1`, the `Aggressive` profile's value dictionary
   (E3, `refs`), which never moves a protected value lexeme into its legend and leaves
   it verbatim at its own position. The tabular encoders (E2 and the E5 grid) never
-  read it, and E3's body is an E5 rendering, so the gaps below for E5 hold for it too. A phrase spelled with
+  read it. E3's body is an E5 rendering, so the gaps below for E5 hold for it too, or,
+  when no array fits a grid, minified JSON that copies every lexeme as written. A phrase spelled with
   `\u` escapes misses the match. Nothing about it inspects, blocks or neutralises
   hostile content, and it must not be relied on to.
 - **Known fidelity gaps an A2 attacker could aim at** (all recorded, all

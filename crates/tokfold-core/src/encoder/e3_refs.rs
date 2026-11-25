@@ -1,26 +1,37 @@
-//! E3 — `refs`: a value dictionary in front of the [E5](super::e5_grid) grid.
+//! E3 — `refs`: a value dictionary in front of the [E5](super::e5_grid) grid or of
+//! minified JSON.
 //!
 //! # What it does
 //!
 //! A string value that repeats — in the measured workload, a `ServiceNow` `sys_id` that
 //! many records point to — is written once, in a legend, and every occurrence is
 //! replaced by a short reference `"$i"` to entry `i` of that legend. The document
-//! with the references in it is then rendered by E5. The rendering is:
+//! with the references in it is then rendered by E5, or, when E5 declines it, written
+//! as minified JSON. The rendering is:
 //!
 //! ```text
 //! #tkfd1 refs\n
-//! #refs "$N" = entry N (from 0) of:\n
+//! #refs a value "$N" is a reference: replace it with entry N (from 0) of $= before reading the data\n
 //! $=[<lexeme_0>,<lexeme_1>,…]\n
-//! <E5 body of the substituted document>
+//! <E5 body, or minified JSON, of the substituted document>
 //! ```
 //!
+//! Minified JSON is one line — a JSON string cannot hold a raw newline, and nothing
+//! outside a string is written — while an E5 body breaks its text only to open a
+//! block, so a body with no newline is the JSON form.
+//!
 //! The second line explains the legend in the document itself, and the legend comes
-//! before the data. Both were measured: without the explanation a small model reads
-//! `"$3"` as the value (Haiku answered 30.4 % of the questions that need a legend
-//! value, against 99.5 % on the plain grid), and with it 74.9 %, while a larger model
-//! stays at parity in both forms. That is why E3 ships only in
-//! [`Profile::Aggressive`](crate::Profile::Aggressive). The measured files were tagged
-//! `grid`; this encoder's own tag, `refs`, is the one difference from them.
+//! before the data. Both were measured with Claude Haiku and Claude Sonnet on real
+//! tool results (local pilots of 2026-11-20 and 2026-11-21). Without an explanation
+//! Haiku read `"$3"` as the value: it answered 30.4 % of the questions that need a
+//! legend value, against 99.5 % on the plain grid. With an earlier, shorter line it
+//! answered 74.9 % (143 of 191, a set of 25 grid bodies and 31 JSON bodies) and
+//! 57.9 % (33 of 57) on a second set of 18 JSON bodies. With this line it answered
+//! 95.8 % (183 of 191) on the first set, and 94.7 % (54 of 57) on the second in each
+//! of two runs; Sonnet answered 100 % and 96.5 %. The line costs tokens a small
+//! document cannot win back, and a small model still misses a few references, which
+//! is why E3 ships only in
+//! [`Profile::Aggressive`](crate::Profile::Aggressive).
 //!
 //! # What is replaced
 //!
@@ -61,8 +72,8 @@
 //! 1. **First pass.** Lexemes with `k ≥ 2` are ordered by `k` (highest first), then by
 //!    `cost` (highest first), then by first occurrence. In that order a lexeme is
 //!    kept when the rule holds with `i` the number already kept.
-//! 2. **Second pass.** E5 renders the document with the first pass's references.
-//!    Its constant columns can hoist a reference into a header, where it occurs once,
+//! 2. **Second pass.** The document is rendered with the first pass's references.
+//!    E5's constant columns can hoist a reference into a header, where it occurs once,
 //!    so each entry is re-priced with `k` its count in that rendering: the number of
 //!    string lexemes in the body that are exactly that entry's reference. (A key
 //!    written `"$i"` counts too, so the count can only be too high, which keeps an
@@ -72,10 +83,11 @@
 //!
 //! # When it declines (returns `None`)
 //!
-//! When no entry survives either pass; when E5 declines the substituted document (it
-//! has no array that qualifies as a grid, see E5's module docs); and on a defensive
-//! guard that holds for a tape and the input it was parsed from — a span that does
-//! not resolve, or a substituted text that does not parse. A reference changes no
+//! When no entry survives either pass, and on a defensive guard that holds for a tape
+//! and the input it was parsed from — a span that does not resolve, or a substituted
+//! text that does not parse. E5 declining the substituted document (it has no array
+//! that qualifies as a grid, see E5's module docs) is not a decline: the body is then
+//! minified JSON. A reference changes no
 //! structure, so the substituted text nests exactly as deep as the input, and it is
 //! parsed without a depth limit.
 //!
@@ -92,7 +104,7 @@
 
 use rustc_hash::FxHashMap;
 
-use super::e2_tabular::{push_usize, span_str};
+use super::e2_tabular::{emit_compact, push_usize, span_str};
 use super::e5_grid;
 use crate::estimator::TokenEstimator;
 use crate::never_compress;
@@ -101,10 +113,10 @@ use crate::tape::{self, NodeKind, Span, Tape};
 /// The line that explains the legend, written right after the sentinel line.
 ///
 /// It is the fixed price of the encoder's readability: in front of the legend it
-/// costs 18 estimated tokens and 15 real `cl100k` or `o200k` tokens, on top of the
+/// costs 39 estimated tokens and 29 real `cl100k` or `o200k` tokens, on top of the
 /// sentinel line (pinned by `the_refs_explanation_costs_what_its_docs_say` in
 /// `estimator`). [`select`](super::select) charges it, as every byte of a candidate.
-pub(super) const EXPLANATION: &str = "#refs \"$N\" = entry N (from 0) of:\n";
+pub(super) const EXPLANATION: &str = "#refs a value \"$N\" is a reference: replace it with entry N (from 0) of $= before reading the data\n";
 /// Opens the legend line.
 const LEGEND_OPEN: &str = "$=[";
 /// Closes the legend line.
@@ -118,7 +130,7 @@ struct Value<'a> {
 }
 
 /// Render the tape as an E3 body (everything after the sentinel line), or `None` when
-/// no entry pays for itself or E5 declines the substituted document.
+/// no entry pays for itself.
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) fn render(tape: &Tape, input: &str, estimator: &dyn TokenEstimator) -> Option<String> {
     // Every value-position string, in source order, with the index of its distinct
@@ -249,7 +261,7 @@ fn is_reference_shaped(lexeme: &str) -> bool {
 }
 
 /// The input with every kept value replaced by its reference and every
-/// reference-shaped value escaped, rendered by E5.
+/// reference-shaped value escaped, rendered by E5, or minified when E5 declines.
 ///
 /// `kept[i]` is the value index that gets reference `i`; `n_values` is the number of
 /// distinct values, so the table can be indexed directly.
@@ -281,14 +293,19 @@ fn substituted_body(
     }
     text.push_str(input.get(copied..)?);
     let tape = tape::parse(&text, usize::MAX).ok()?;
-    e5_grid::render(&tape, &text)
+    e5_grid::render(&tape, &text).or_else(|| {
+        let nodes = tape.nodes();
+        let mut body = String::with_capacity(text.len());
+        emit_compact(nodes, &text, &mut body, 0, nodes.len().checked_sub(1)?)?;
+        Some(body)
+    })
 }
 
-/// For each of the `n` references, how many string lexemes in the E5 `body` are
-/// exactly that reference.
+/// For each of the `n` references, how many string lexemes in the `body` (E5 or
+/// minified JSON) are exactly that reference.
 ///
-/// Every `"` in an E5 body opens a complete JSON string lexeme copied from the source
-/// — outside them the grammar has no quote — so scanning lexeme by lexeme, with a
+/// Every `"` in either body opens a complete JSON string lexeme copied from the source
+/// — outside them neither grammar has a quote — so scanning lexeme by lexeme, with a
 /// backslash taking the byte after it, finds exactly the body's strings.
 fn count_references(body: &str, n: usize) -> Vec<usize> {
     let mut counts = vec![0usize; n];
@@ -385,7 +402,14 @@ mod tests {
             })
             .filter(|s| !s.is_empty())
             .collect();
-        let substituted = decode_grid_body(body);
+        // A body without a newline is the JSON fallback: E5 breaks its text only to
+        // open a block, and a JSON string cannot hold a raw newline.
+        let substituted = if body.contains('\n') {
+            decode_grid_body(body)
+        } else {
+            assert_eq!(body, compact(body), "the JSON body is minified");
+            body.to_owned()
+        };
         let tape = parse(&substituted, usize::MAX).unwrap();
         let mut out = String::new();
         let mut copied = 0;
@@ -525,10 +549,28 @@ mod tests {
     }
 
     #[test]
-    fn it_declines_when_e5_declines() {
+    fn when_e5_declines_the_body_is_minified_json() {
         // The value repeats, but no array of objects qualifies as a grid.
-        let input = format!(r#"{{"a":"{SYS_A}","b":"{SYS_A}","c":["{SYS_A}","{SYS_A}"]}}"#);
-        assert_eq!(rendered(&input, &HeuristicEstimator), None);
+        let input =
+            format!(r#"{{ "a": "{SYS_A}", "b": "{SYS_A}", "c": [ "{SYS_A}", "{SYS_A}" ] }}"#);
+        let out = assert_roundtrip(&input, &HeuristicEstimator);
+        assert_eq!(
+            out,
+            format!(
+                r#"{EXPLANATION}$=["{SYS_A}"]{}{{"a":"$0","b":"$0","c":["$0","$0"]}}"#,
+                '\n'
+            )
+        );
+    }
+
+    #[test]
+    fn a_json_body_keeps_a_reference_shaped_value_escaped() {
+        let input = format!(r#"{{"a":"{SYS_A}","b":"{SYS_A}","c":"{SYS_A}","d":"$3"}}"#);
+        let out = assert_roundtrip(&input, &HeuristicEstimator);
+        assert!(
+            out.ends_with(r#"{"a":"$0","b":"$0","c":"$0","d":"$$3"}"#),
+            "{out}"
+        );
     }
 
     #[test]

@@ -762,7 +762,7 @@ fn only_aggressive_folds_repeated_values() {
     let rendering = String::from_utf8(compressed.stdout).expect("rendering is utf-8");
     assert!(
         rendering.starts_with(
-            "#tkfd1 refs\n#refs \"$N\" = entry N (from 0) of:\n$=[\"8a5055c9c61122780043563ef53438e3\",\"5137153cc611227c000bbd1bd8cd2005\"]\n"
+            "#tkfd1 refs\n#refs a value \"$N\" is a reference: replace it with entry N (from 0) of $= before reading the data\n$=[\"8a5055c9c61122780043563ef53438e3\",\"5137153cc611227c000bbd1bd8cd2005\"]\n"
         ),
         "the refs rendering lost its sentinel, explanation or legend: {rendering}"
     );
