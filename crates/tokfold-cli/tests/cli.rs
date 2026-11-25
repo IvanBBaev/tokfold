@@ -24,7 +24,8 @@ const COMPRESSIBLE_JSON: &[u8] = br#"[{"id":0,"name":"item0","active":true},{"id
 /// Two 32-hex ids that trade columns from row to row: each repeats six times but no
 /// column is constant, so E5 has nothing to hoist and only the value dictionary (E3,
 /// `aggressive` only) can fold them. Measured on this input: `balanced` renders
-/// `e5-grid` at an estimated 173 tokens, `aggressive` renders `e3-refs` at 134.
+/// `e5-grid` at an estimated 173 tokens, `aggressive` renders `e3-refs` at 155
+/// (both pinned in `only_aggressive_folds_repeated_values`).
 const REFS_JSON: &[u8] = br#"[{"id":1,"caller":"8a5055c9c61122780043563ef53438e3","group":"5137153cc611227c000bbd1bd8cd2005"},{"id":2,"caller":"5137153cc611227c000bbd1bd8cd2005","group":"8a5055c9c61122780043563ef53438e3"},{"id":3,"caller":"8a5055c9c61122780043563ef53438e3","group":"5137153cc611227c000bbd1bd8cd2005"},{"id":4,"caller":"5137153cc611227c000bbd1bd8cd2005","group":"8a5055c9c61122780043563ef53438e3"},{"id":5,"caller":"8a5055c9c61122780043563ef53438e3","group":"5137153cc611227c000bbd1bd8cd2005"},{"id":6,"caller":"5137153cc611227c000bbd1bd8cd2005","group":"8a5055c9c61122780043563ef53438e3"}]"#;
 
 /// Pretty-printed, heterogeneous JSON: the objects differ in shape, so neither table
@@ -736,10 +737,18 @@ fn only_aggressive_folds_repeated_values() {
         balanced.contains("encoder:            e5-grid (id 5)"),
         "balanced must not reach the value dictionary: {balanced}"
     );
+    assert!(
+        balanced.contains("est tokens after:   173\n"),
+        "the grid estimate on REFS_JSON moved: {balanced}"
+    );
     let aggressive = stats_report("aggressive", REFS_JSON);
     assert!(
         aggressive.contains("encoder:            e3-refs (id 3)"),
         "aggressive must fold the repeated ids: {aggressive}"
+    );
+    assert!(
+        aggressive.contains("est tokens after:   155\n"),
+        "the refs estimate on REFS_JSON moved: {aggressive}"
     );
 
     let archive = archive_path("refs_round_trip.tkfd");

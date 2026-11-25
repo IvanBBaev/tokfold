@@ -133,8 +133,8 @@ pub enum Profile {
     /// Every shipped encoder: everything in [`Profile::Balanced`] plus the E3 value
     /// dictionary, which writes a repeated string value once in a legend and refers
     /// to it as `"$i"`. Cheaper on documents that repeat long values, and harder to
-    /// read: a small model was measured answering from the reference instead of the
-    /// value. JSON Lines input is treated as under `Balanced`.
+    /// read: a small model was measured answering some questions from the reference
+    /// instead of the value. JSON Lines input is treated as under `Balanced`.
     Aggressive,
 }
 
@@ -307,9 +307,9 @@ impl EncoderId {
     pub const E1_MINIFY: Self = Self(1);
     /// Shape-deduplicated tabular re-encoding (wire id `2`).
     pub const E2_TABULAR: Self = Self(2);
-    /// A value dictionary in front of the grid: repeated string values move into a
-    /// legend and are written as `"$i"` references (wire id `3`). Offered only under
-    /// [`Profile::Aggressive`].
+    /// A value dictionary in front of the grid, or of minified JSON when no array fits
+    /// a grid: repeated string values move into a legend and are written as `"$i"`
+    /// references (wire id `3`). Offered only under [`Profile::Aggressive`].
     pub const E3_REFS: Self = Self(3);
     /// The tabular re-encoding applied to a JSON Lines input's records (wire id `4`).
     pub const E4_JSONL: Self = Self(4);

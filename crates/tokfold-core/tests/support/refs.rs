@@ -3,8 +3,8 @@
 //!
 //! It is written from the `encoder::e3_refs` module docs rather than from the
 //! encoder: the explanation line, then the legend line `$=[…]`, then the substituted
-//! document — an E5 body, or, when E5 declined it, one line of minified JSON. Reading it back, a value lexeme `"$i"` is legend entry
-//! `i`, a value lexeme of the escaped shape (a quote, two or more `$`, ASCII digits, a
+//! document — an E5 body, or, when E5 declined it, one line of minified JSON. Reading
+//! it back, a value lexeme `"$i"` is legend entry `i`, a value lexeme of the escaped shape (a quote, two or more `$`, ASCII digits, a
 //! quote) loses one `$`, and every other lexeme is itself. Keys are never touched. It
 //! panics on anything those docs do not allow — a missing line, a legend entry that
 //! is not a string, an index past the legend, an entry no reference uses, an
@@ -37,7 +37,7 @@ pub fn decode_refs_body_counted(body: &str) -> (String, usize, usize) {
     let rest = body
         .strip_prefix(EXPLANATION)
         .unwrap_or_else(|| panic!("no explanation line: {body:?}"));
-    let (legend_line, grid_body) = rest
+    let (legend_line, document) = rest
         .split_once('\n')
         .unwrap_or_else(|| panic!("no legend line: {body:?}"));
     let legend_json = legend_line
@@ -62,13 +62,13 @@ pub fn decode_refs_body_counted(body: &str) -> (String, usize, usize) {
 
     // E5 ends a body's JSON text at a newline only to open a block, and a JSON string
     // cannot hold a raw newline, so a body without one is the JSON fallback.
-    let substituted = if grid_body.contains('\n') {
-        crate::grid::decode_grid_body(grid_body)
+    let substituted = if document.contains('\n') {
+        crate::grid::decode_grid_body(document)
     } else {
-        assert_minified(grid_body);
-        grid_body.to_owned()
+        assert_minified(document);
+        document.to_owned()
     };
-    let tape = parse(&substituted, usize::MAX).expect("the E5 body decodes to JSON");
+    let tape = parse(&substituted, usize::MAX).expect("the substituted document is JSON");
     let mut out = String::with_capacity(substituted.len());
     let mut copied = 0;
     for node in tape.nodes() {
