@@ -778,6 +778,32 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Added
 
+- **A rendering decoder: `tokfold_core::decode`, `Compressor::decode` and
+  `tokfold expand --rendering`.** `decode` takes a rendering's text and rebuilds the
+  JSON it describes without the archive, for a caller that kept only what the model
+  saw. It reads every tag this build writes — passthrough (no sentinel), `min`,
+  `tbl`, `refs`, `jsonl` and `grid` behind `#tkfd1 <tag>` — and the
+  `⟦tkfd:v1:<tag>⟧` frames written before that sentinel (`raw`, `min`, `tbl`,
+  `jsonl`). It returns a `Decoded` (`encoder()`, `json()`, `into_json()`) whose JSON
+  is semantically equal to the compressed input, not necessarily equal to its bytes:
+  value lexemes are copied verbatim, every rendering but passthrough comes back
+  minified (a passthrough one is the input as written), and a JSON Lines input comes
+  back as its records array. Anything else is a `DecodeError`
+  (`NotUtf8`, `NotARendering`, `UnknownTag`, `Malformed` with the byte offset and the
+  reason, `BadReference`, `InvalidJson`, `DepthExceeded`, `OutputTooLarge`), never a
+  panic; the rebuilt JSON is validated, nests within the configured depth (one level
+  more for a records array) and is refused as soon as it would pass the configured
+  input limit plus 2 bytes, so a row count or a constant column cannot expand without
+  bound. The free function applies the default limits, `Compressor::decode` its
+  `Config`'s. It checks each grammar's structure but does not promise to reject every
+  body the encoders would not have written. `tokfold expand --rendering` prints what
+  `decode` returns with no newline added and exits `3`, printing nothing on stdout,
+  on a text it cannot decode — the code a corrupt archive gets. The archive is still
+  the only byte-exact path back, and the MCP `tokfold_decompress` tool still takes
+  only an archive. A new `decode` fuzz target edits renderings of every encoder, and
+  the `roundtrip` target now decodes every rendering it writes; both runs are
+  recorded in `fuzz/README.md`. Additive API, no format change.
+
 - **A comprehension harness, `bench/comprehension/`.** Asks models, through
   `claude -p` with no tools, questions about tool-result documents rendered as the
   original JSON and as `tokfold compress` output from a built binary, and grades the

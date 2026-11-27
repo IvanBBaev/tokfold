@@ -19,7 +19,11 @@
 //!   mean the reader has gone, which is two kinds and not one: see [`is_reader_gone`].
 //!   What survives a `CompressError` is the *payload*, not the command.
 //! * `expand` — reconstruct the exact original from a recovery archive. Fail-closed:
-//!   any integrity error exits `3` and emits nothing.
+//!   any integrity error exits `3` and emits nothing. With `--rendering` it reads a
+//!   rendering instead and emits the JSON it describes through
+//!   [`tokfold_core::decode`](fn@tokfold_core::decode) — semantically equal to the
+//!   compressed input, not necessarily its bytes — and a text it cannot decode exits
+//!   `3` the same way.
 //! * `stats` — report what a compression pass would achieve, without emitting the
 //!   payload.
 //! * `mcp` — serve the engine as Model Context Protocol tools over stdio. It prints
@@ -40,9 +44,10 @@
 //!
 //! Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 //! compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
-//! archive on `expand`. Those are the codes the process *chooses*: a process killed
-//! by a signal returns none of them, and the CLI README says what a caller should
-//! make of a code outside that set.
+//! archive on `expand`, or a rendering `expand --rendering` cannot decode. Those
+//! are the codes the process *chooses*: a process killed by a signal returns none of
+//! them, and the CLI README says what a caller should make of a code outside that
+//! set.
 //! A downstream that closes the pipe early (`… | head`) is a clean exit, never an
 //! error. `anyhow` is confined to this binary; the library crates never depend on it.
 //!
@@ -70,7 +75,8 @@ mod hook;
 /// Bad usage, an I/O failure, or an input the compressor rejects on `stats`.
 const EXIT_BAD_INPUT: u8 = 2;
 
-/// A corrupt, empty, or otherwise unrecoverable archive handed to `expand`.
+/// A corrupt, empty, or otherwise unrecoverable archive handed to `expand`, or a
+/// text `expand --rendering` cannot decode.
 const EXIT_CORRUPT: u8 = 3;
 
 /// Left-hand column width for the aligned `stats` report.
@@ -86,7 +92,8 @@ macro_rules! exit_codes {
     () => {
         "Exit codes: 0 success, including a `compress` whose input the engine rejects \
          and forwards unchanged; 2 usage, I/O, or an input rejected by `stats`; 3 a \
-         corrupt, empty, or otherwise unrecoverable archive on `expand`."
+         corrupt, empty, or otherwise unrecoverable archive on `expand`, or a \
+         rendering `expand --rendering` cannot decode."
     };
 }
 
@@ -1253,7 +1260,7 @@ fn cmd_expand(args: &ExpandArgs) -> Result<ExitCode> {
     let source = source_label(args.input.as_deref());
     let archive = read_source(args.input.as_deref())?;
 
-    if archive.is_empty() {
+    if archive.is_empty() && !args.rendering {
         // Zero bytes really do fail the magic check, but "bad magic" sends the reader
         // hunting for corruption inside a file that has no content at all. The usual
         // cause is an archive that was never written — a `compress` that fell back to
@@ -1272,6 +1279,10 @@ fn cmd_expand(args: &ExpandArgs) -> Result<ExitCode> {
 
     let compressor = Compressor::new(Config::default());
 
+    if args.rendering {
+        return expand_rendering(&compressor, &archive, &source);
+    }
+
     match compressor.decompress(&archive) {
         Ok(original) => {
             write_stdout(&original)?;
@@ -1279,6 +1290,28 @@ fn cmd_expand(args: &ExpandArgs) -> Result<ExitCode> {
         }
         Err(err) => {
             warn(format_args!("tokfold: cannot expand {source}: {err}"));
+            Ok(ExitCode::from(EXIT_CORRUPT))
+        }
+    }
+}
+
+/// `expand --rendering`: rebuild the JSON a rendering describes and emit it as
+/// [`tokfold_core::decode`](fn@tokfold_core::decode) returns it, with no newline
+/// added. Fail-closed like the archive path — a
+/// [`DecodeError`](tokfold_core::DecodeError) exits `3` and emits nothing — but not
+/// byte-exact: what comes back is semantically equal to the compressed input,
+/// minified unless the rendering was passthrough, and for JSON Lines it is the
+/// records array.
+fn expand_rendering(compressor: &Compressor, rendering: &[u8], source: &str) -> Result<ExitCode> {
+    match compressor.decode(rendering) {
+        Ok(decoded) => {
+            write_stdout(decoded.json().as_bytes())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => {
+            warn(format_args!(
+                "tokfold: cannot decode {source} as a rendering: {err}"
+            ));
             Ok(ExitCode::from(EXIT_CORRUPT))
         }
     }
@@ -1796,7 +1829,8 @@ enum Command {
     /// Compress input to a token-reduced rendering (and an optional recovery archive).
     #[command(after_help = STREAM_AND_EXIT_HELP)]
     Compress(CompressArgs),
-    /// Reconstruct the exact original bytes from a recovery archive.
+    /// Reconstruct the exact original bytes from a recovery archive, or with
+    /// --rendering the JSON a rendering describes.
     #[command(after_help = STREAM_AND_EXIT_HELP)]
     Expand(ExpandArgs),
     /// Report what a compression pass achieves, without emitting the payload.
@@ -1932,6 +1966,10 @@ struct ExpandArgs {
     /// Read the archive from this file instead of standard input.
     #[arg(short, long, value_name = "PATH")]
     input: Option<PathBuf>,
+    /// Read the input as a rendering, not an archive, and emit the JSON it describes:
+    /// semantically equal to the compressed input, not its exact bytes.
+    #[arg(long)]
+    rendering: bool,
 }
 
 /// Arguments for `stats`.
@@ -2038,7 +2076,8 @@ mod tests {
         let bad_input = format!("; {EXIT_BAD_INPUT} usage, I/O, or an input rejected by `stats`; ");
         assert!(help.contains(&bad_input), "{help}");
         let corrupt = format!(
-            "; {EXIT_CORRUPT} a corrupt, empty, or otherwise unrecoverable archive on `expand`."
+            "; {EXIT_CORRUPT} a corrupt, empty, or otherwise unrecoverable archive on `expand`, \
+             or a rendering `expand --rendering` cannot decode."
         );
         assert!(help.ends_with(&corrupt), "{help}");
     }

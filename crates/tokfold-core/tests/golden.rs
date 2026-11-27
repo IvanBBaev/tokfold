@@ -18,17 +18,21 @@
 //! five `.json` inputs. It rejects `records.jsonl` (JSON Lines support postdates
 //! it) and wrote nothing for it, so those two outputs come from `a21a26a` alone.
 //!
-//! The fixtures pin four things:
+//! The fixtures pin five things:
 //!
 //! * every archive still decompresses to its input byte for byte;
 //! * a fresh compression of each input still writes the very same archive bytes
 //!   (the archive is the input behind a passthrough header, whatever encoder wins);
 //! * every legacy rendering still decodes, through the legacy frame and a reference
-//!   decoder for its tag, to a document semantically equal to its input.
+//!   decoder for its tag, to a document semantically equal to its input;
 //! * a fresh rendering of every input whose winning encoder is unchanged differs
 //!   from the legacy one only in its frame: the body behind `#tkfd1 <tag>` is the
 //!   legacy body byte for byte, and a `raw` (passthrough) rendering is now the
-//!   input itself.
+//!   input itself;
+//! * the shipped [`tokfold_core::decode`] reads every legacy rendering back to what
+//!   the reference decoder rebuilds from it, every fresh rendering to a document
+//!   semantically equal to its input, and every pinned `X.grid` to what the
+//!   reference grid decoder rebuilds.
 //!
 //! The two table inputs are the exception to the last point: the E5 `grid` encoder
 //! (id 5) postdates `a21a26a` and now wins them, so their legacy `tbl` renderings
@@ -273,6 +277,67 @@ fn a_fresh_rendering_of_a_table_input_is_the_golden_grid() {
         assert!(
             json_semantically_eq(&decoded, &input),
             "{name}: the grid rendering decodes to a different document\n{decoded}"
+        );
+    }
+}
+
+/// The encoder `tokfold_core::decode` names for a legacy rendering's tag.
+fn legacy_encoder(tag: &str) -> tokfold_core::EncoderId {
+    use tokfold_core::EncoderId;
+    match tag {
+        "raw" => EncoderId::PASSTHROUGH,
+        "min" => EncoderId::E1_MINIFY,
+        "tbl" => EncoderId::E2_TABULAR,
+        "jsonl" => EncoderId::E4_JSONL,
+        other => panic!("unknown legacy tag {other:?}"),
+    }
+}
+
+#[test]
+fn the_shipped_decoder_reads_every_legacy_rendering() {
+    for (name, tag) in FIXTURES {
+        let input = golden_str(name);
+        let rendering = golden(&format!("{name}.rendering"));
+        let decoded = tokfold_core::decode(&rendering).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(decoded.encoder(), legacy_encoder(tag), "{name}: encoder");
+        let text = golden_str(&format!("{name}.rendering"));
+        let (_, body) = legacy_frame(&text);
+        // Byte for byte what the reference decoder above rebuilds from the body:
+        // a `raw` body is returned as it stands, whitespace and escapes included.
+        assert_eq!(decoded.json(), decode_legacy(tag, body), "{name}: bytes");
+        assert!(
+            json_semantically_eq(decoded.json(), &expected_document(tag, &input)),
+            "{name}: decoded legacy rendering differs from the input"
+        );
+    }
+}
+
+#[test]
+fn the_shipped_decoder_reads_every_fresh_rendering() {
+    let compressor = Compressor::new(Config::default());
+    for (name, tag) in FIXTURES {
+        let input = golden_str(name);
+        let artifact = compressor.compress(input.as_bytes()).unwrap();
+        let decoded = tokfold_core::decode(artifact.rendering.as_bytes())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(decoded.encoder(), artifact.stats.encoder, "{name}: encoder");
+        assert!(
+            json_semantically_eq(decoded.json(), &expected_document(tag, &input)),
+            "{name}: decoded fresh rendering differs from the input"
+        );
+    }
+    for name in GRID_FIXTURES {
+        let pinned = golden_str(&format!("{name}.grid"));
+        let decoded = tokfold_core::decode(pinned.as_bytes()).unwrap();
+        assert_eq!(
+            decoded.encoder(),
+            tokfold_core::EncoderId::E5_GRID,
+            "{name}"
+        );
+        assert_eq!(
+            decoded.json(),
+            grid::decode_grid_rendering(&pinned),
+            "{name}: the shipped and the reference grid decoder disagree"
         );
     }
 }

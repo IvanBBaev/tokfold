@@ -75,7 +75,17 @@ send_to_model(&artifact.rendering);                    // the denser view the mo
 store(&artifact.archive);                              // versioned recovery blob
 
 let original = engine.decompress(&artifact.archive)?;  // Result<Vec<u8>, DecompressError>
+let decoded = engine.decode(artifact.rendering.as_bytes())?; // Result<Decoded, DecodeError>
 ```
+
+`decode` (also a free function, `tokfold_core::decode`, under the default limits)
+reads a rendering back without its archive, for a caller that kept only what the
+model saw: it returns the encoder that wrote it and the JSON it describes —
+semantically equal to the input, not necessarily its bytes (every rendering but
+passthrough comes back minified), and for JSON Lines the array of its records. It reads every tag listed below and the `0.0.1` frames, and returns a
+`DecodeError` for anything it cannot read back, never a panic. The archive stays
+the only byte-exact path; the `decode` module docs say what is checked and what is
+not.
 
 Three runnable programs in
 [`examples/`](https://github.com/IvanBBaev/tokfold/tree/main/crates/tokfold-core/examples)

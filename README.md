@@ -31,8 +31,8 @@ for the command line.
   published at `0.0.1` with npm provenance attestations. See `npm/README.md` for
   why the launcher is published last, and for why the Windows package is
   `tokfold-windows-x64` rather than the `win32` name Node itself uses.
-  The `0.0.1` packages predate `tokfold hook`, `tokfold bench`, `stats --json` and
-  `stats --tokenizer`: those are on `main` and unreleased — see
+  The `0.0.1` packages predate `tokfold hook`, `tokfold bench`, `stats --json`,
+  `stats --tokenizer` and `expand --rendering`: those are on `main` and unreleased — see
   [Command line](#command-line).
 - The one badge above is the CI badge, and it is narrower than it looks. The
   workflow in `.github/workflows/ci.yml` really does run on every pull request and
@@ -139,6 +139,14 @@ One place does print the word, and it is scoped to the first claim only: the
 `Fidelity::Lossless` behind it), which is the name of the recovery path's
 class — the archive reconstructs the value tree — and says nothing about how well
 a model reads the rendering.
+
+A rendering can also be read back without its archive, and that is a third path,
+not a stronger first one: `tokfold expand --rendering` (`tokfold_core::decode` in
+the library, unreleased) rebuilds the JSON a rendering describes — semantically
+equal to the input, minified unless the rendering was passthrough, and for JSON
+Lines the array of its records. It is a
+parser's reading of the rendering, so a rendering that decodes shows the text holds
+the whole value tree, not that a model reads it correctly.
 
 ---
 
@@ -256,9 +264,9 @@ every subcommand with its exit codes. This section covers the subcommands and fl
 added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept since
 then, is described under [Shape of the API](#shape-of-the-api-current-unstable).
 
-**Unreleased.** `tokfold hook`, `tokfold bench`, `stats --json` and
-`stats --tokenizer` are on `main` and in no published package. The `0.0.1` binary on
-npm refuses each of them as a usage error and exits `2` (`unrecognized subcommand` /
+**Unreleased.** `tokfold hook`, `tokfold bench`, `stats --json`,
+`stats --tokenizer` and `expand --rendering` are on `main` and in no published
+package. The `0.0.1` binary on npm refuses each of them as a usage error and exits `2` (`unrecognized subcommand` /
 `unexpected argument`) — measured on the registry's `tokfold-darwin-arm64` build. To
 use them, build the CLI from this repository:
 

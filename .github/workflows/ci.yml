@@ -707,10 +707,10 @@ jobs:
     # job whose work is open-ended by construction: `-max_total_time` bounds the
     # mutation loop and `-timeout` bounds each single input, and the job limit is
     # the backstop for a hang in neither (the build included). It is 30 minutes
-    # for the 60-second run, whose five targets fuzz for 5 minutes in total, and
-    # 80 minutes for the 600-second run, whose five targets fuzz for 50. The
+    # for the 60-second run, whose six targets fuzz for 6 minutes in total, and
+    # 80 minutes for the 600-second run, whose six targets fuzz for 60. The
     # rest of each budget is for the toolchain, cargo-fuzz and the build. Neither
-    # limit is derived from the number of targets: a sixth target adds 1 or 10
+    # limit is derived from the number of targets: a seventh target adds 1 or 10
     # minutes of fuzzing to a budget that stays where it is.
     name: fuzz
     runs-on: ubuntu-latest

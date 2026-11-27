@@ -10,6 +10,8 @@
 //! Must never panic. On success the Option B contract must hold — the archive
 //! decompresses to the input byte for byte, and the rendering the encoder vouches for
 //! is `json_semantically_eq` to it — and so must the do-no-harm gate and determinism.
+//! Every rendering decodes through `Compressor::decode` with the encoder that wrote
+//! it, and for a single JSON document to JSON semantically equal to the input.
 //! On failure the error must be the right one: the engine is total on valid JSON
 //! within its limits.
 
@@ -81,6 +83,21 @@ fuzz_target!(|data: &[u8]| {
                     if let Some(eq) = oracle_eq(text, body) {
                         assert!(eq, "the minified body is not semantically equal");
                     }
+                }
+            }
+
+            // Every rendering this build writes decodes, under the same configuration
+            // and with the encoder that wrote it. For an input the oracle reads as one
+            // document the JSON must equal it; JSON Lines decodes to its records array,
+            // which the oracle cannot be handed as the input, so only the encoder and
+            // the decode's own success are checked there.
+            let decoded = compressor
+                .decode(artifact.rendering.as_bytes())
+                .expect("a rendering compress just wrote does not decode");
+            assert_eq!(decoded.encoder(), stats.encoder, "decode named another encoder");
+            if oracle_valid(text) == Some(true) {
+                if let Some(eq) = oracle_eq(text, decoded.json()) {
+                    assert!(eq, "the rendering decodes to other JSON");
                 }
             }
 

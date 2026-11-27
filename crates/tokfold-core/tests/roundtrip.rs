@@ -758,6 +758,16 @@ proptest! {
                 "unknown encoder id {} fell through prop01b unchecked", other
             ),
         }
+        // The shipped decoder reads every rendering back to its input, E2's included.
+        let decoded = c.decode(art.rendering.as_bytes());
+        prop_assert!(decoded.is_ok(), "rendering does not decode: {:?}\n  in = {:?}", decoded, x);
+        let decoded = decoded.unwrap();
+        prop_assert_eq!(decoded.encoder(), art.stats.encoder);
+        prop_assert!(
+            json_semantically_eq(&x, decoded.json()),
+            "decoded rendering is NOT semantically equal to its input\n  in      = {:?}\n  decoded = {:?}",
+            x, decoded.json()
+        );
         }
     }
 

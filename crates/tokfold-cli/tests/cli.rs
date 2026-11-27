@@ -455,6 +455,133 @@ fn expand_restores_an_archive_whose_bytes_are_not_utf8() {
     );
 }
 
+/// `WHITESPACE_JSON` with its insignificant whitespace removed, by hand: what a
+/// rendering of it decodes to.
+const WHITESPACE_JSON_MINIFIED: &[u8] = br#"{"service":"gateway","version":"1.4.2","healthy":true,"replicas":3,"endpoints":["https://example.invalid/a","https://example.invalid/b"],"limits":{"cpu":"500m","memory":"512Mi","timeout":30},"labels":{"tier":"edge","owner":"platform"}}"#;
+
+/// What `compress` prints, `expand --rendering` reads back: under every profile, for
+/// every input in this file that reaches a distinct encoder, with no newline added: a
+/// sentinel rendering to the input minified, a passthrough rendering to the input as
+/// written, and for JSON Lines to the array of its records. The encoder
+/// list pins that the inputs really reach the five that write a sentinel and
+/// passthrough, so a profile change that sent them all to one encoder fails here
+/// instead of narrowing what this test covers.
+#[test]
+fn expand_rendering_reads_back_what_compress_printed() {
+    // Spaced like a pretty logger, so the record encoder has whitespace to strip and
+    // wins under `balanced` and `aggressive`; `conservative` passes it through.
+    let jsonl: Vec<u8> = (0..6)
+        .flat_map(|n| format!("{{\"level\": \"info\", \"n\": {n}}}\n").into_bytes())
+        .collect();
+    // Passthrough keeps each record's text as written; every other encoder minifies.
+    let records = |separator: &str| -> Vec<u8> {
+        let records: Vec<String> = (0..6)
+            .map(|n| format!("{{\"level\":{separator}\"info\",{separator}\"n\":{separator}{n}}}"))
+            .collect();
+        format!("[{}]", records.join(",")).into_bytes()
+    };
+    let (minified, spaced) = (records(""), records(" "));
+    // (input, what a sentinel rendering decodes to, what passthrough decodes to)
+    let cases: [(&[u8], &[u8], &[u8]); 5] = [
+        (COMPRESSIBLE_JSON, COMPRESSIBLE_JSON, COMPRESSIBLE_JSON),
+        (REFS_JSON, REFS_JSON, REFS_JSON),
+        (WHITESPACE_JSON, WHITESPACE_JSON_MINIFIED, WHITESPACE_JSON),
+        (&jsonl, &minified, &spaced),
+        (b"{}", b"{}", b"{}"),
+    ];
+    let mut tags: Vec<String> = Vec::new();
+    for profile in ["conservative", "balanced", "aggressive"] {
+        for (input, minified, passthrough) in cases {
+            let compressed = run_tokfold(&["compress", "--profile", profile], input);
+            assert!(compressed.status.success(), "compress --profile {profile}");
+            let tag = if compressed.stdout.starts_with(SENTINEL_PREFIX) {
+                let line = compressed.stdout.split(|&b| b == b'\n').next().unwrap();
+                String::from_utf8_lossy(&line[SENTINEL_PREFIX.len()..]).into_owned()
+            } else {
+                "passthrough".to_owned()
+            };
+            if !tags.contains(&tag) {
+                tags.push(tag.clone());
+            }
+            let expected = if tag == "passthrough" {
+                passthrough
+            } else {
+                minified
+            };
+
+            let decoded = run_tokfold(&["expand", "--rendering"], &compressed.stdout);
+            let stderr = String::from_utf8_lossy(&decoded.stderr);
+            assert_eq!(decoded.status.code(), Some(0), "{profile} {tag}: {stderr}");
+            assert!(stderr.is_empty(), "{profile} {tag}: {stderr}");
+            assert_eq!(
+                String::from_utf8_lossy(&decoded.stdout),
+                String::from_utf8_lossy(expected),
+                "{profile} {tag}"
+            );
+        }
+    }
+    tags.sort();
+    assert_eq!(tags, ["grid", "jsonl", "min", "passthrough", "refs"]);
+}
+
+/// The other two ways a text reaches `expand --rendering`: from a file, whose path the
+/// refusal names, and as an archive, which is not a rendering. Each refusal exits `3`,
+/// emits nothing, and prints the line the CLI README quotes.
+#[test]
+fn expand_rendering_refuses_what_it_cannot_decode() {
+    let refused = run_tokfold(&["expand", "--rendering"], b"#tkfd1 nope\n");
+    assert_eq!(refused.status.code(), Some(3));
+    assert!(refused.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        "tokfold: cannot decode standard input as a rendering: unknown rendering tag \"nope\"\n"
+    );
+
+    // The passthrough `compress` falls back to for a text that is not JSON is the text
+    // itself, and that is no rendering of anything.
+    let not_json = run_tokfold(&["expand", "--rendering"], b"this is not json at all");
+    assert_eq!(not_json.status.code(), Some(3));
+    assert!(not_json.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&not_json.stderr),
+        "tokfold: cannot decode standard input as a rendering: not a tokfold rendering: no \
+         sentinel line, and not JSON or JSON Lines (invalid JSON at byte 0: expected a JSON \
+         value)\n"
+    );
+
+    let empty = run_tokfold(&["expand", "--rendering"], b"");
+    assert_eq!(empty.status.code(), Some(3));
+    assert!(empty.stdout.is_empty());
+
+    let dir = scratch_dir("expand-rendering-refuses");
+    let archive = dir.join("a.tkfd");
+    let compressed = run_tokfold(
+        &["compress", "--archive", path_str(&archive)],
+        COMPRESSIBLE_JSON,
+    );
+    assert!(compressed.status.success());
+    let rendering = dir.join("a.txt");
+    fs::write(&rendering, &compressed.stdout).unwrap();
+
+    let from_file =
+        run_tokfold_without_stdin(&["expand", "--rendering", "-i", path_str(&rendering)]);
+    assert_eq!(from_file.status.code(), Some(0));
+    assert_eq!(from_file.stdout, COMPRESSIBLE_JSON);
+
+    let from_archive =
+        run_tokfold_without_stdin(&["expand", "--rendering", "-i", path_str(&archive)]);
+    assert_eq!(from_archive.status.code(), Some(3));
+    assert!(from_archive.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&from_archive.stderr);
+    assert!(
+        stderr.starts_with(&format!(
+            "tokfold: cannot decode {} as a rendering: ",
+            archive.display()
+        )),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn compress_passes_invalid_json_through_and_succeeds() {
     let input = b"this is not json at all";

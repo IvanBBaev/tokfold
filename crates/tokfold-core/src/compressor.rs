@@ -52,8 +52,9 @@
 
 use std::sync::Arc;
 
+use crate::decode::{self, Decoded};
 use crate::encoder::{self, Encoder};
-use crate::error::{CompressError, DecompressError};
+use crate::error::{CompressError, DecodeError, DecompressError};
 use crate::estimator::{HeuristicEstimator, TokenEstimator};
 use crate::fidelity::Fidelity;
 use crate::format::{self, Flags, Header};
@@ -68,11 +69,11 @@ use crate::tape::{self, Tape};
 
 /// Default input ceiling: 16 MiB. Inputs larger than this are rejected with
 /// [`CompressError::InputTooLarge`] before any work is done.
-const DEFAULT_MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const DEFAULT_MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Default nesting ceiling. The iterative parser trips
 /// [`CompressError::DepthExceeded`] rather than overflowing the stack.
-const DEFAULT_MAX_DEPTH: usize = 512;
+pub(crate) const DEFAULT_MAX_DEPTH: usize = 512;
 
 /// Ceiling for the candidate-rule margin: 10 000 bps = 100%.
 ///
@@ -658,6 +659,26 @@ impl Compressor {
         // Verify the reconstructed original against the header digest before returning.
         format::verify_checksum(&header.checksum, payload)?;
         Ok(payload.to_vec())
+    }
+
+    /// Read a rendering back into the JSON it describes, under this compressor's
+    /// [`Config`] limits: the decoded JSON may be at most
+    /// [`ConfigBuilder::max_input_bytes`] plus 2 bytes long (the brackets of a JSON
+    /// Lines records array) and nest at most [`ConfigBuilder::max_depth`] levels (one
+    /// more for a records array). See [`decode`](mod@crate::decode) for what it
+    /// returns and promises; the archive, through [`Compressor::decompress`], is still
+    /// the only byte-exact path back.
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] saying why `rendering` is not a rendering this build reads
+    /// back.
+    pub fn decode(&self, rendering: &[u8]) -> Result<Decoded, DecodeError> {
+        decode::decode_with(
+            rendering,
+            self.config.max_input_bytes,
+            self.config.max_depth,
+        )
     }
 }
 

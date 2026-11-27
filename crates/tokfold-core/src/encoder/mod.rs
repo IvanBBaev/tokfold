@@ -50,6 +50,13 @@ mod e2_tabular;
 mod e3_refs;
 mod e5_grid;
 
+// The pieces of E3's grammar the rendering decoder in `crate::decode` reads back.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) use e3_refs::{
+    EXPLANATION as REFS_EXPLANATION, LEGEND_OPEN as REFS_LEGEND_OPEN, is_reference_shaped,
+    reference_index,
+};
+
 /// The sealed set of encoders. See the module docs for why this is an enum and not
 /// a public trait. Ids are frozen once released and must never be renumbered; they
 /// identify the winning encoder out-of-band via `Stats.encoder` and the rendering's

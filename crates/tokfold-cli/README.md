@@ -53,6 +53,15 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   reported as empty rather than as corruption, and every *decoding* failure names the
   file (or standard input) it read; a failure of the output write names the stream
   instead and exits `2`.
+  `tokfold expand --rendering` reads a *rendering* instead — the text `compress`
+  printed, or the part of a transcript that holds it — and prints the JSON it
+  describes, with no newline added: semantically equal to the compressed input
+  (every value lexeme as written, key order kept) and minified — except a passthrough
+  rendering, which is the input itself and comes back as written — and for a JSON
+  Lines input the array of its records, each record as the rendering holds it. It is not byte-exact and checks no checksum, since
+  a rendering carries none; only the archive gives the original bytes back. A text it
+  cannot decode exits `3` with the reason (`tokfold: cannot decode standard input as
+  a rendering: unknown rendering tag "nope"`), and emits nothing.
 - `tokfold stats` — report what a compression pass would achieve, without emitting
   the payload. On the passthrough path the `after` figures are *set* equal to the
   `before` figures, and that is exact: a passthrough rendering is the input itself,
@@ -127,7 +136,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 
 Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
-archive on `expand`. A downstream that closes the pipe early (`… | head`) is treated
+archive on `expand`, or a rendering `expand --rendering` cannot decode. A downstream that closes the pipe early (`… | head`) is treated
 as a clean exit. So is a standard output that was already closed when the process
 started (`tokfold compress >&-`): Rust reopens a closed descriptor 0, 1 or 2 on
 `/dev/null` before `main` runs, so the payload is written there, nothing reports it,

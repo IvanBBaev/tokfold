@@ -35,7 +35,7 @@ no check on `ci.yml`'s branch-protection list needs a nightly toolchain.
 Run every command from this directory (`fuzz/`):
 
 ```sh
-cargo +nightly fuzz list                    # the five targets
+cargo +nightly fuzz list                    # the six targets
 cargo +nightly fuzz build                   # build them all
 cargo +nightly fuzz run roundtrip corpus/roundtrip seeds/roundtrip -- \
     -max_total_time=300 -dict=json.dict
@@ -61,16 +61,17 @@ Every target must never panic. What each one asserts on top of that:
 | Target | Input | Asserts |
 |---|---|---|
 | `decompress` | arbitrary bytes, read twice: as an archive, and as an edit to an archive `compress` wrote | An accepted `Header::decode` consumes no more than it was given and re-encodes to exactly the bytes it consumed. A successful `Compressor::decompress` implies the header decodes, the output is the payload verbatim, and its length and SHA-256 are the ones the header records. The encoder id, tokenizer id and flags are checked against the fixed values `0`, `0` and the default -- not against the header -- because those are the only metadata v0.0.1 writes. On the edited archive the property has a second side: `decompress` accepts the bytes exactly when the edit changed none of them, and then the output is the document itself. See "What the `decompress` target reaches". |
-| `roundtrip` | selector byte + document | On `Ok`, the Option B contract holds: the archive decompresses to the input byte for byte. The oracle is *not* asked about those bytes -- byte equality already settles the semantic half, so `oracle_eq(text, text)` would hold for a decoder that returned its own argument, and the target says so where the call was removed. The rendering starts with the sentinel of its encoder, and the body is then checked per encoder id -- but for only two of the three ids this build writes: `raw` (`0`) must be the input and `min` (`1`) must be `json_semantically_eq` to it, while `tbl` (`2`) falls to the `_ => {}` arm, so this target asserts nothing about a table body beyond its sentinel and its stats. The stats agree with `HeuristicEstimator` and the saving margin. A second compression is byte-identical. On `Err`, the variant must match the input: `NotUtf8` at `valid_up_to`, `InvalidJson` only where the oracle also rejects, `DepthExceeded` naming the lowered limit. Any other error fails the target. |
+| `roundtrip` | selector byte + document | On `Ok`, the Option B contract holds: the archive decompresses to the input byte for byte. The oracle is *not* asked about those bytes -- byte equality already settles the semantic half, so `oracle_eq(text, text)` would hold for a decoder that returned its own argument, and the target says so where the call was removed. A passthrough rendering (id `0`) must be the input; any other must open with `#tkfd1 <tag>` for its id (`min`, `tbl`, `refs`, `jsonl`, `grid` for `1` to `5`), and a `min` body must be `json_semantically_eq` to the input. Every rendering must then decode through `Compressor::decode` under the same configuration, naming the encoder that wrote it, and when the oracle reads the input as one JSON document, to JSON semantically equal to it. A JSON Lines input decodes to its records array, which is not the input, so for it only the encoder and the decode's success are checked. The stats agree with `HeuristicEstimator` and the saving margin. A second compression is byte-identical. On `Err`, the variant must match the input: `NotUtf8` at `valid_up_to`, `InvalidJson` only where the oracle also rejects, `DepthExceeded` naming the lowered limit. Any other error fails the target. |
+| `decode` | arbitrary bytes, read twice: as a rendering, and as an edit to a rendering `compress` wrote | Whatever `decode` accepts comes back as JSON that `tape::parse` accepts at the configured depth -- one level deeper for a JSON Lines records array -- and the oracle accepts too, at most 2 bytes longer than the configured input limit. Both halves run under a lowered limit (4 096 bytes, depth 16) so the fuzzer reaches the refusals. An edited rendering that is byte-equal to the one `compress` wrote must be accepted, with the encoder that wrote it, to JSON the oracle finds equal to the document (for JSON Lines, to its records array). What an edited rendering decodes to is not checked: a rendering carries no checksum. |
 | `tape_parse` | selector byte + UTF-8 document | The tape is well formed: spans are in bounds on char boundaries, literals match their lexeme, strings and keys are quoted, depths are exact, and member and element counts match. An unbounded parse succeeds exactly when the oracle accepts. A depth limit either leaves the tape identical, gives `DepthExceeded` with that limit, or returns the same error as the unbounded parse. |
 | `mcp_handle_line` | selector byte + session | Each `\n`-separated line goes to one `Server` in order. Every reply is a single line that parses with both `tokfold_mcp::json::parse` and the oracle. It fits the frame limit whenever the limit is 95 bytes or more. Below 95, a reply may reach 93 bytes plus the number of decimal digits in the limit, which is the length of the last-resort refusal. |
 | `mcp_json` | UTF-8 text | Anything `json::parse` accepts, the oracle accepts too. The check runs in one direction only, because this parser deliberately rejects lone surrogates and duplicate keys. The writer reaches a fixed point: writing, re-parsing and writing again gives the same text, and the oracle accepts that text. |
 
 ### Selector bytes
 
-The first input byte of four targets picks a configuration. For three of them the
-rest of the input is the document or session; `decompress` reads an offset from the
-next two bytes and takes everything after that as bytes to write.
+The first input byte of five targets picks a configuration. For three of them the
+rest of the input is the document or session; `decompress` and `decode` read an
+offset from the next two bytes and take everything after that as bytes to write.
 
 - `roundtrip`
   - Bits 0-1 pick the profile: `0` conservative, `1` balanced, `2` and `3`
@@ -107,6 +108,15 @@ next two bytes and takes everything after that as bytes to write.
     archive length and so always drops at least one byte. The target compares bytes
     and not operations, so a replacement that happens to equal what it overwrites
     counts as unchanged too.
+- `decode` -- the same scheme over the renderings `compress` wrote, in its second
+  half only; the first half hands the whole input to `decode` unread.
+  - Bits 6-7 pick the operation, as for `decompress`.
+  - Bits 0-5 pick the rendering, modulo the number the target holds. It renders eight
+    documents under the three profiles and keeps each distinct rendering once, and it
+    refuses to start unless that set covers all six encoders.
+  - Bytes 1-2 are a big-endian offset into the rendering, taken modulo its length in
+    bytes, so an edit can land inside a multi-byte character.
+  - Byte 3 onwards is what gets written or inserted, with the same overwrite width.
 
 ### The oracle
 
@@ -120,19 +130,21 @@ oracle's half of a check is skipped, and the code under test still runs.
 
 `seeds/` holds two kinds of input.
 
-76 hand-built inputs, spread over the five `seeds/<target>/` directories. Seventy of
+104 hand-built inputs, spread over the six `seeds/<target>/` directories. Seventy of
 them come from fourteen originals -- seven JSON documents (`object`, `table` a
 table-shaped array, `pretty` pretty-printed, `scalar`, `number`, `nested`, `empty` an
 empty object) and seven MCP sessions (handshake, discover, compress, estimate,
 decompress, batch and a malformed line) -- each copied once per selector byte the target
 is worth driving under. That is what turns fourteen originals into seventy files; each
 table's `Selector byte` column was read off the files, and what each one selects follows
-from "Selector bytes". The other six carry no document at all: they are the
+from "Selector bytes". The other 34 carry no document at all. Six are the
 `patch-*.bin` files under `seeds/decompress/`, three and four bytes each, and each one
-names a branch of `decompress` by derivation rather than a document:
+names a branch of `decompress` by derivation rather than a document. The other 28 are
+`seeds/decode/`, which holds renderings and edits to renderings, not documents:
 
 | Directory | Files | Originals x selectors | Selector byte, and what it selects |
 |---|---:|---|---|
+| `seeds/decode/` | 28 | none: 9 renderings, plus 19 edit inputs | The nine text files are renderings, one per tag (`passthrough.json`, `passthrough.jsonl`, `min.txt`, `tbl.txt`, `refs.txt`, `jsonl.txt`, `grid.txt`), plus `legacy-tbl.txt` in the `⟦tkfd:v1:tbl⟧` frame 0.0.1 wrote and `grid-amplify.txt`, 70 empty grid rows under a 60-character constant column: 223 bytes that decode to 4 831 (measured with `tokfold expand --rendering`), past the target's 4 096 + 2, so the first half reaches `OutputTooLarge`. The first half decodes each as written; the second reads its first byte as a selector like any other input. `patch-noop-0.bin` to `patch-noop-15.bin` are `N 0x00 0x00`: an overwrite of rendering `N` (modulo the count) with nothing, so each drives the unedited-rendering assertion. `patch-insert.bin` (`0xC3 0x00 0x08 #`), `patch-truncate.bin` (`0x83 0x00 0x10`) and `patch-overwrite.bin` (`0x05 0x00 0x0C $`) insert, cut and overwrite one rendering each |
 | `seeds/decompress/` | 13 | 7 documents x 1, plus 6 branch inputs | The seven `.tkfd` files choose nothing: each is a valid archive of one document, not the document, and the second half reads its selector off the archive's own leading bytes -- which, since every archive opens with `TKFD`, is the *same* selector for all seven. The six `patch-*.bin` files are three or four bytes: a selector, a two-byte offset, and in four of the six one replacement byte. All thirteen select document index 2, which is the `decompress` target's own third document and not the `table` original in this directory. Derivations and the branch each one reaches: "What the thirteen `decompress` seeds reach" |
 | `seeds/mcp_json/` | 7 | 7 documents x 1 | none: the target reads the whole input as text |
 | `seeds/tape_parse/` | 14 | 7 documents x 2 | `0x80` (`<doc>.json`): the unbounded parse alone, no bounded one. `0x02` (`<doc>-d2.json`): a bounded parse at depth limit 2 beside it |
@@ -143,8 +155,8 @@ Re-derive any row of that table with the imported cases excluded, because one of
 them collides with the selector suffix: `find seeds/roundtrip -name '*-01.json'`
 gives eight files, the eighth being `jsonts-n_number_-01.json`, an imported case
 whose own name ends in `-01`. `! -name 'jsonts-*'` gives the seven the table
-claims, and the same exclusion is what makes the `Files` column come out at 13, 7,
-14, 28 and 14 rather than 13, 323, 330, 344 and 330.
+claims, and the same exclusion is what makes the `Files` column come out at 28, 13,
+7, 14, 28 and 14 rather than 28, 13, 323, 330, 344 and 330.
 
 1 264 files named `jsonts-*`, 17 040 bytes in total: 316 of the 318 cases in the
 [JSONTestSuite](https://github.com/nst/JSONTestSuite) `test_parsing/` directory
@@ -159,7 +171,9 @@ and copies everything else), imported into each of the four targets that parse J
 | `seeds/roundtrip/` | 316 | 4 339 | `0x00`: conservative profile, no overrides |
 | `seeds/mcp_handle_line/` | 316 | 4 339 | `0x00`: 32 MiB frame limit, each line of the case is one message |
 
-`decompress` gets none, because it reads `.tkfd` archives and not JSON.
+`decompress` gets none, because it reads `.tkfd` archives and not JSON, and `decode`
+gets none, because a JSON case is a passthrough rendering at best and the target's
+first half already decodes every input as one.
 
 - **Source:** https://github.com/nst/JSONTestSuite, commit
   `1ef36fa01286573e846ac449e8683f8833c5b26a` (`master`, 2024-11-22).
@@ -334,6 +348,29 @@ reaches":
 | `mcp_json` | 687 | 1 056 |
 
 These numbers describe one run on one machine. They are not a coverage claim.
+
+### The `decode` target and the `roundtrip` decode check
+
+Measured on 2026-11-28, same machine, toolchain and build, on the `wp/q17` working
+tree. Two qualifications: this tree did not yet have the decoder fix that reports a
+block cut short after a final newline as having fewer rows (a change of message, not of
+which inputs are accepted), and it still had the earlier `grid-amplify.txt`, a one-row
+grid declaring 65 535 rows, which is refused as malformed and not as too large. Each
+target ran alone, from an empty corpus directory and `seeds/<target>`:
+
+```
+cargo +nightly-2026-09-28 fuzz run <target> <empty dir> seeds/<target> -- \
+    -max_total_time=<seconds> -timeout=10 -dict=json.dict
+```
+
+Each run reached `Done` and wrote no artifact. None found a crash:
+
+| Target | Seconds | Executions | exec/s | Edge coverage | Features | Corpus |
+|---|---:|---:|---:|---:|---:|---|
+| `decode` | 300 | 3 122 404 | 10 373 | 3 809 | 10 919 | 1 872 inputs, 145 KB |
+| `roundtrip` | 120 | 733 808 | 6 064 | 3 655 | 13 459 | 1 496 inputs, 195 KB |
+
+`decode`'s 28 seeds gave 2 867 edges at `INITED`.
 
 ### What the `decompress` target reaches
 

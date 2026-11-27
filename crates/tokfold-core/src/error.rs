@@ -11,6 +11,10 @@
 //!   quoted on `every_compress_error_prints_the_numbers_it_carries` below).
 //! * **Decompress errors are contract violations.** They fail loudly and never
 //!   return a best-effort guess.
+//! * **Decode errors say why a text is not a rendering this crate can read back.**
+//!   [`decode`](crate::decode()) reads what the model saw, not the archive, so a
+//!   [`DecodeError`] is the answer for a text that was never a rendering, or was
+//!   edited, truncated or built by hand; it never returns partially decoded JSON.
 //!
 //! Core performs no I/O, so no variant wraps [`std::io::Error`].
 
@@ -144,6 +148,99 @@ pub enum DecompressError {
     /// Rejecting these keeps forward-compatible flags from being silently ignored.
     #[error("reserved header bits are not zero")]
     ReservedBitsSet,
+}
+
+/// Failure while decoding a rendering back into JSON with [`decode`](crate::decode()).
+///
+/// Byte offsets name different texts, and each variant says which: offsets into the
+/// rendering as given ([`NotUtf8`](Self::NotUtf8), [`NotARendering`](Self::NotARendering),
+/// [`Malformed`](Self::Malformed)) or into the JSON the decoder rebuilt
+/// ([`InvalidJson`](Self::InvalidJson)).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DecodeError {
+    /// The rendering was not valid UTF-8. Every rendering this crate writes is.
+    #[error("rendering is not valid UTF-8 at byte {byte_offset}")]
+    NotUtf8 {
+        /// Byte offset of the first invalid sequence
+        /// ([`Utf8Error::valid_up_to`](core::str::Utf8Error::valid_up_to)).
+        byte_offset: usize,
+    },
+
+    /// The text opens with neither sentinel line, so it would have to be a
+    /// passthrough rendering — the input itself — and it is neither one JSON
+    /// document nor JSON Lines.
+    #[error(
+        "not a tokfold rendering: no sentinel line, and not JSON or JSON Lines \
+         (invalid JSON at byte {byte_offset}: {msg})"
+    )]
+    NotARendering {
+        /// Byte offset into the rendering where the whole-text JSON parse failed.
+        byte_offset: usize,
+        /// The parser's reason at that offset.
+        msg: String,
+    },
+
+    /// The sentinel line names a tag this build does not decode.
+    #[error("unknown rendering tag {tag:?}")]
+    UnknownTag {
+        /// The tag as written, cut to its first 40 characters.
+        tag: String,
+    },
+
+    /// The body breaks its encoder's grammar.
+    #[error("malformed rendering at byte {byte_offset}: {reason}")]
+    Malformed {
+        /// Byte offset into the rendering of the line, cell or path where the grammar
+        /// was broken, or the rendering's length when the text ended too early.
+        byte_offset: usize,
+        /// Which rule was broken.
+        reason: &'static str,
+    },
+
+    /// A `refs` rendering holds a reference `"$N"` with no entry `N` in its legend,
+    /// or a single-`$` value that is not a reference (`"$01"`), which the encoder
+    /// would have escaped.
+    #[error("reference {lexeme} names no entry of a legend with {entries} entries")]
+    BadReference {
+        /// The reference lexeme, quotes included, cut to its first 32 bytes.
+        lexeme: String,
+        /// How many entries the legend holds.
+        entries: usize,
+    },
+
+    /// The rebuilt text is not valid JSON. Each grammar copies its values verbatim
+    /// and checks only the structure around them, so a value edited into something
+    /// that is not JSON is caught here, after the rebuild.
+    #[error("decoded text is not valid JSON at byte {byte_offset}: {msg}")]
+    InvalidJson {
+        /// Byte offset into the decoded text, not into the rendering.
+        byte_offset: usize,
+        /// The parser's reason at that offset.
+        msg: String,
+    },
+
+    /// The rebuilt JSON nests deeper than the configured limit.
+    #[error("decoded nesting depth {depth} exceeds limit {limit}")]
+    DepthExceeded {
+        /// Depth reached when the limit tripped.
+        depth: usize,
+        /// The limit: [`ConfigBuilder::max_depth`](crate::ConfigBuilder::max_depth),
+        /// plus one for a JSON Lines rendering, whose records sit inside one array.
+        limit: usize,
+    },
+
+    /// The rebuilt JSON would be longer than the limit. Decoding stops at the limit,
+    /// so a rendering that expands without bound is refused before it is built.
+    #[error("decoded output exceeds limit {limit} bytes")]
+    OutputTooLarge {
+        /// The limit in bytes:
+        /// [`ConfigBuilder::max_input_bytes`](crate::ConfigBuilder::max_input_bytes)
+        /// plus 2, the most a JSON Lines input's records array is longer than the
+        /// input (its brackets); or `u32::MAX` when the text cannot be addressed by
+        /// the parser's `u32` offsets.
+        limit: usize,
+    },
 }
 
 #[cfg(test)]

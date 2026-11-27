@@ -116,9 +116,11 @@ use crate::tape::{self, NodeKind, Span, Tape};
 /// costs 39 estimated tokens and 29 real `cl100k` or `o200k` tokens, on top of the
 /// sentinel line (pinned by `the_refs_explanation_costs_what_its_docs_say` in
 /// `estimator`). [`select`](super::select) charges it, as every byte of a candidate.
-pub(super) const EXPLANATION: &str = "#refs a value \"$N\" is a reference: replace it with entry N (from 0) of $= before reading the data\n";
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) const EXPLANATION: &str = "#refs a value \"$N\" is a reference: replace it with entry N (from 0) of $= before reading the data\n";
 /// Opens the legend line.
-const LEGEND_OPEN: &str = "$=[";
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) const LEGEND_OPEN: &str = "$=[";
 /// Closes the legend line.
 const LEGEND_CLOSE: &str = "]\n";
 
@@ -249,7 +251,8 @@ fn reference(i: usize) -> String {
 
 /// Whether `lexeme` has the shape a reference has or an escaped reference has: a
 /// quote, one or more `$`, one or more ASCII digits, a quote, and nothing else.
-fn is_reference_shaped(lexeme: &str) -> bool {
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn is_reference_shaped(lexeme: &str) -> bool {
     let Some(inner) = lexeme
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
@@ -337,7 +340,8 @@ fn count_references(body: &str, n: usize) -> Vec<usize> {
 
 /// The index a reference lexeme `"$i"` names, or `None` when `lexeme` is not exactly
 /// a reference (an escaped value, a leading zero, anything else).
-fn reference_index(lexeme: &str) -> Option<usize> {
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn reference_index(lexeme: &str) -> Option<usize> {
     let digits = lexeme.strip_prefix("\"$")?.strip_suffix('"')?;
     if digits.is_empty()
         || !digits.bytes().all(|b| b.is_ascii_digit())

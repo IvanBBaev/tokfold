@@ -275,6 +275,36 @@ fn check_accepted(c: &Compressor, input: &str) -> Result<Artifact, TestCaseError
         }
         other => prop_assert!(false, "unknown encoder {:?}", other),
     }
+
+    // The shipped decoder reads the rendering back to exactly what the reference
+    // decoders above read from its body -- for passthrough, to the input itself or,
+    // when it is JSON Lines, to its records array.
+    let decoded = c.decode(art.rendering.as_bytes()).map_err(|e| {
+        TestCaseError::fail(format!(
+            "a rendering compress wrote does not decode: {e}\n  rendering = {:?}",
+            art.rendering
+        ))
+    })?;
+    prop_assert_eq!(
+        decoded.encoder(),
+        art.stats.encoder,
+        "decode names another encoder"
+    );
+    let reference = match art.stats.encoder {
+        EncoderId::PASSTHROUGH if decoded.json() == input => input.to_owned(),
+        EncoderId::PASSTHROUGH => records_array(input),
+        EncoderId::E1_MINIFY => body.to_owned(),
+        EncoderId::E2_TABULAR | EncoderId::E4_JSONL => expand_e2_body(body).unwrap_or_default(),
+        EncoderId::E5_GRID => grid::decode_grid_body(body),
+        EncoderId::E3_REFS => refs::decode_refs_body(body),
+        other => return Err(TestCaseError::fail(format!("unknown encoder {other:?}"))),
+    };
+    prop_assert_eq!(
+        decoded.json(),
+        reference.as_str(),
+        "decode disagrees with the reference decoder\n  rendering = {:?}",
+        art.rendering
+    );
     Ok(art)
 }
 

@@ -1,0 +1,4 @@
+#tkfd1 refs
+#refs a value "$N" is a reference: replace it with entry N (from 0) of $= before reading the data
+$=["v"]
+["$0","$$0"]

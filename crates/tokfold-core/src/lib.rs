@@ -16,6 +16,13 @@
 //! [`Compressor::decompress`] is byte-exact today, and a later encoder is
 //! allowed to give that up while keeping the value tree.
 //!
+//! A second way back starts from the rendering alone: [`decode`](fn@decode) rebuilds
+//! the JSON a rendering describes, for a caller that kept only what the model saw. It
+//! returns the same semantically identical document — minified unless the rendering
+//! was passthrough, and for JSON Lines the array of its records — and, unlike an
+//! archive, a rendering carries no checksum, so an edited rendering that is still
+//! well formed decodes to what it now describes. See [`decode`](mod@crate::decode).
+//!
 //! The engine is never marketed as "lossless". The model reads the compressed
 //! rendering, not the reconstruction, so byte-reversibility proves nothing about
 //! what the model understood. See [`Fidelity`].
@@ -42,8 +49,10 @@
 //!   replaces the input only when the estimate prices it lower, sentinel included,
 //!   and is otherwise the input" — a statement about estimated tokens only: a real
 //!   tokenizer can count a winning rendering as more tokens than the input.
-//! * **Fail closed.** Any integrity mismatch on decode returns an error rather than
-//!   partially recovered bytes.
+//! * **Fail closed.** [`Compressor::decompress`] returns an error on any integrity
+//!   mismatch rather than partially recovered bytes, and [`decode`](fn@decode) returns
+//!   an error on a rendering it cannot read rather than partial JSON: what it does
+//!   return is always complete, valid JSON within the configured limits.
 //!
 //! # What an archive actually contains (v0.0.1)
 //!
@@ -84,6 +93,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod compressor;
+pub mod decode;
 pub mod encoder;
 pub mod error;
 pub mod estimator;
@@ -94,7 +104,8 @@ pub mod never_compress;
 pub mod tape;
 
 pub use compressor::{Artifact, Compressor, Config, ConfigBuilder, EncoderId, Profile, Stats};
-pub use error::{CompressError, DecompressError};
+pub use decode::{Decoded, decode};
+pub use error::{CompressError, DecodeError, DecompressError};
 pub use estimator::{ByteLenEstimator, HeuristicEstimator, TokenEstimator};
 #[cfg(feature = "tiktoken")]
 #[cfg_attr(docsrs, doc(cfg(feature = "tiktoken")))]
