@@ -844,17 +844,18 @@ released says so, and names what `0.0.1` does in the same case.
   leave it alone, or replaced. The last two classes are split by encoder and carry
   their renderings' tokens. The classes' results and tokens before sum to their row's.
   The `mcp__` tools are rolled up by MCP server, the text between `mcp__` and the next
-  `__`; the servers sum to the `mcp__.*` row. All three profiles are measured side by
-  side whichever one `--profile` names, each with its replacements, tokens after, ratio
-  and saving share; a rendering two profiles produce alike is priced once. In `--json`
-  these are a `classes` object on every tool row and on `total` and `hookMatched`, and
-  the `servers` and `profiles` arrays; every earlier key is unchanged. The text form
-  escapes a server name as it does a tool name. On one user's transcripts on
-  2026-11-26 (a release `--all-features` build, heuristic tokens, `--profile balanced`),
-  121 902 of 128 215 results were not JSON, and 368 of the 369 `mcp__` replacements
-  were E5 grids. The `mcp__` ratio was 1.0000 under `conservative` (2 replacements),
-  0.8837 under `balanced` (369) and 0.8679 under `aggressive` (397). Reporting only: the gate, encoder
-  selection and archive format are unchanged.
+  `__` (all of the rest when there is none); the servers sum to the `mcp__.*` row. All
+  three profiles are measured side by side whichever one `--profile` names, each with
+  its replacements, tokens after, ratio and saving share; a rendering two profiles
+  produce alike is priced once. In `--json` these are a `classes` object on every tool
+  row and on `total` and `hookMatched`, and the `servers` and `profiles` arrays; every
+  earlier key is unchanged. The text form escapes a server name as it does a tool name
+  and prints an empty one as `(empty)`. On one user's transcripts on 2026-11-26 (a
+  release `--all-features` build, heuristic tokens, `--profile balanced`), 121 902 of
+  128 215 results were not JSON, and 368 of the 369 `mcp__` replacements were E5
+  grids. The `mcp__` ratio was 1.0000 under `conservative` (2 replacements), 0.8837
+  under `balanced` (369) and 0.8679 under `aggressive` (397). Reporting only: the gate,
+  encoder selection and archive format are unchanged.
 - **`tokfold stats --tokenizer heuristic|cl100k|o200k`.** `cl100k` and `o200k`
   append four rows (`real tokens before`, `real tokens after`, `real token ratio`,
   `real tokenizer`) counting the input and the rendering with an exact GPT tokenizer.

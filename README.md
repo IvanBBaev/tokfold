@@ -323,8 +323,9 @@ Three breakdowns explain each ratio. The results are split by class under
 nested too deep), accepted with no encoder winning, won by an encoder whose rendering
 is not shorter in bytes (so the hook leaves it alone), and replaced — the last two per
 encoder. The `mcp__` tools are rolled up by MCP server, the name between `mcp__` and
-the next `__`. And all three profiles are measured side by side whichever one
-`--profile` names, so one run shows what `aggressive` would add.
+the next `__` (all of the rest when there is none). And all three profiles are measured
+side by side whichever one `--profile` names, so one run shows what `aggressive` would
+add.
 
 It reads only: no standard input, no network, no file written. Symbolic links and
 special files inside the tree are skipped and counted, never opened. It prints

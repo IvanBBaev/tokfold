@@ -1470,8 +1470,8 @@ impl Report<'_> {
             .unwrap_or(6);
         writeln!(
             out,
-            "mcp__ servers (hook matcher; the name between mcp__ and the next __), counted \
-             with {}, profile {}:",
+            "mcp__ servers (hook matcher; the name between mcp__ and the next __ or the end), \
+             counted with {}, profile {}:",
             self.tokenizer(),
             self.profile
         )?;
@@ -1635,8 +1635,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        Classes, Count, MULTIPLIERS, Outcome, PerProfile, Refusal, Row, Tally, Tokens,
-        UNKNOWN_TOOL, Usage, hook_matches, judge, server_of, sum_counts, truthy,
+        Classes, Count, MULTIPLIERS, Outcome, PerProfile, Refusal, Report, Row, Tally, Tokens,
+        UNKNOWN_TOOL, Usage, hook_matches, judge, server_label, server_of, sum_counts, truthy,
     };
     use crate::ProfileArg;
     use tokfold_core::{Compressor, Config, EncoderId, HeuristicEstimator, TokenEstimator};
@@ -1805,6 +1805,31 @@ mod tests {
             "{not_shorter:?}"
         );
         assert!(grep.classes.replaced.is_empty());
+    }
+
+    /// The hook replaces a result only with a rendering *shorter* in bytes, so one
+    /// exactly as long is not a replacement. `SMALL_TABLE` padded by two spaces is as
+    /// long as its grid rendering, which whitespace in the input does not change.
+    #[test]
+    fn a_rendering_as_long_as_the_result_is_not_a_replacement() {
+        let text = r#"[{"a":1,"b":2},  {"a":3,"b":4}]"#;
+        let compressor = Compressor::new(crate::config_for(ProfileArg::Balanced));
+        let artifact = compressor.compress(text.as_bytes()).unwrap();
+        assert_eq!(artifact.stats.encoder, EncoderId::E5_GRID);
+        assert_eq!(
+            artifact.rendering.len(),
+            text.len(),
+            "{:?}",
+            artifact.rendering
+        );
+        let outcome = judge(&compressor, &HeuristicEstimator, text, &mut Vec::new());
+        assert_eq!(
+            outcome,
+            Outcome::NotShorter {
+                encoder: EncoderId::E5_GRID,
+                rendering: est(&artifact.rendering)
+            }
+        );
     }
 
     #[test]
@@ -1980,6 +2005,56 @@ mod tests {
         ] {
             assert_eq!(server_of(tool), want, "{tool}");
             assert_eq!(hook_matches(tool), want.is_some(), "{tool}");
+        }
+    }
+
+    /// No input reaches `refused_other` (see [`Refusal::Other`]), so a not-JSON result
+    /// is moved into it by hand; and with no `mcp__` result the hook-matched column has
+    /// no tokens to share, so its shares read `n/a` rather than a division by zero.
+    #[test]
+    fn the_class_table_names_another_refusal_and_an_empty_column() {
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        feed_results(&mut tally, &[("Bash", "ab")]);
+        let bash = tally.tools.get_mut("Bash").unwrap();
+        assert_eq!(bash.classes.not_json.results, 1);
+        bash.classes.refused_other = std::mem::take(&mut bash.classes.not_json);
+        let report = Report {
+            tokenizer_id: 0,
+            named: ProfileArg::Balanced,
+            profile: super::profile_name(ProfileArg::Balanced),
+            files: 1,
+            skipped: 0,
+            unreadable: 0,
+            tally,
+        };
+        let text = report.text().unwrap();
+        let row = text
+            .lines()
+            .find(|line| line.starts_with("refused for another reason"))
+            .unwrap_or_else(|| panic!("no row: {text}"));
+        let cells: Vec<&str> = row
+            .trim_start_matches("refused for another reason")
+            .split_whitespace()
+            .collect();
+        let before = est("ab").to_string();
+        assert_eq!(
+            cells,
+            ["1", &before, "100.00%", "-", "0", "0", "n/a", "-"],
+            "{row}"
+        );
+    }
+
+    #[test]
+    fn a_server_label_is_escaped_and_names_an_empty_server() {
+        for (server, want) in [
+            ("", "(empty)"),
+            ("srv", "srv"),
+            ("a\u{1b}[2Jb", "a\\u{1b}[2Jb"),
+            ("x\ny", "x\\ny"),
+            (" ", " "),
+        ] {
+            assert_eq!(server_label(server), want, "{server:?}");
         }
     }
 

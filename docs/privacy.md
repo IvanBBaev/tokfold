@@ -398,8 +398,9 @@ stale-archive deletion and no same-file guards (see
   sums, the usage figures Claude recorded for each request keyed by its request id, and
   the tool names, all in memory and gone at exit. Those
   names, which come from the transcripts, and the MCP server names cut from them (the
-  text between `mcp__` and the next `__`) are the only text from them that reaches
-  standard output, and the text report prints both escaped. Between the type check
+  text between `mcp__` and the next `__`, or all of the rest when there is none) are the
+  only text from them that reaches standard output, and the text report prints both
+  escaped. Between the type check
   and the open a file can be replaced; the open is then checked again, so a swapped-in
   special file is counted as unreadable, but a FIFO swapped in at that instant blocks
   the open. That window is documented in the rustdoc of `bench.rs`, not closed.

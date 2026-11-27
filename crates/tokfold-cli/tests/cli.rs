@@ -5628,6 +5628,17 @@ fn bench_text_states_its_configuration_and_prints_no_content() {
     ));
     assert!(stdout.contains("mcp__srv__list"), "{stdout}");
     assert!(stdout.contains("Bash"), "{stdout}");
+    // Each breakdown's header names its configuration and how its rows are read.
+    for header in [
+        "\nresults by class, profile conservative, counted with heuristic (share = of the \
+         column's tokens before; rendering = the renderings' tokens):\n",
+        "\nmcp__ servers (hook matcher; the name between mcp__ and the next __ or the end), \
+         counted with heuristic, profile conservative:\n",
+        "\nthe three profiles side by side, counted with heuristic, by the same hook rule; \
+         saving = share of the bill (the tables above use profile conservative):\n",
+    ] {
+        assert!(stdout.contains(header), "{header:?} missing: {stdout}");
+    }
     // `conservative` has only the minifier, and the fixture has no whitespace to strip.
     assert!(
         stdout.contains(

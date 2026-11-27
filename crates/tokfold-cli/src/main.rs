@@ -177,8 +177,8 @@ const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH it
      Three breakdowns explain each ratio: the results by class under --profile (refused by \
      the engine and why, no encoder won, an encoder won but the rendering is not shorter in \
      bytes, replaced -- the last two per encoder), the mcp__ tools rolled up by server (the \
-     name between mcp__ and the next __), and all three profiles side by side whichever \
-     one --profile names.\n\n\
+     name between mcp__ and the next __ or the end), and all three profiles side by side \
+     whichever one --profile names.\n\n\
      Exit codes: 0 report printed; 2 a PATH that is missing, not a directory or regular \
      file, or holds no .jsonl file, a --tokenizer this build cannot count with, or a report \
      that cannot be written.";
