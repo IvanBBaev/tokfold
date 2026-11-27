@@ -5479,6 +5479,121 @@ fn bench_json_reports_the_model_on_a_synthetic_transcript() {
     );
 }
 
+/// `bench --json` explains its ratio: the results by class for the named profile, one
+/// row per MCP server, and the three profiles side by side, each derived from the core
+/// crate. The classes partition each row, and the servers sum to the hook-matched row.
+#[test]
+#[allow(clippy::too_many_lines)] // one fixture, three new sections
+fn bench_json_breaks_the_ratio_down_by_class_server_and_profile() {
+    use tokfold_core::{HeuristicEstimator, TokenEstimator};
+    use tokfold_mcp::json::{self, Value};
+
+    let dir = bench_dir("bench_json_classes");
+    let out = run_bench(&["--json", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).expect("utf-8 report");
+    let report = json::parse(stdout.trim_end()).expect("the report is JSON");
+    let int = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64);
+    let get = |value: &'_ Value, key: &str| value.get(key).cloned().expect(key);
+    let est = |text: &str| i64::try_from(HeuristicEstimator.estimate(text)).expect("fits");
+    let (mcp_before, mcp_after) = (105, 48); // derived in the test above
+    let bash = est("secret-listing.txt");
+
+    let count = |class: &Value| (int(class, "results"), int(class, "tokensBefore"));
+    let total = get(&get(&report, "total"), "classes");
+    assert_eq!(count(&get(&total, "notJson")), (Some(1), Some(bash)));
+    for empty in ["tooLarge", "tooDeep", "refusedOther", "passthrough"] {
+        assert_eq!(count(&get(&total, empty)), (Some(0), Some(0)), "{empty}");
+    }
+    let not_shorter = get(&total, "notShorter");
+    assert_eq!(count(&not_shorter), (Some(0), Some(0)));
+    assert_eq!(int(&not_shorter, "renderingTokens"), Some(0));
+    assert_eq!(
+        not_shorter
+            .get("encoders")
+            .and_then(Value::as_array)
+            .map(<[Value]>::len),
+        Some(0)
+    );
+    let replaced = get(&total, "replaced");
+    assert_eq!(count(&replaced), (Some(1), Some(mcp_before)));
+    assert_eq!(int(&replaced, "renderingTokens"), Some(mcp_after));
+    let encoders = replaced
+        .get("encoders")
+        .and_then(Value::as_array)
+        .expect("encoders");
+    assert_eq!(encoders.len(), 1, "{encoders:?}");
+    let grid = encoders.first().expect("one encoder");
+    assert_eq!(grid.get("encoder").and_then(Value::as_str), Some("e5-grid"));
+    assert_eq!(int(grid, "encoderId"), Some(5));
+    assert_eq!(count(grid), (Some(1), Some(mcp_before)));
+    assert_eq!(int(grid, "renderingTokens"), Some(mcp_after));
+
+    let hooked = get(&get(&report, "hookMatched"), "classes");
+    assert_eq!(count(&get(&hooked, "notJson")), (Some(0), Some(0)));
+    assert_eq!(
+        count(&get(&hooked, "replaced")),
+        (Some(1), Some(mcp_before))
+    );
+    let mcp_row = get(&report, "tools")
+        .as_array()
+        .and_then(|tools| tools.first().cloned())
+        .expect("the mcp row");
+    assert_eq!(get(&mcp_row, "classes"), hooked, "one tool, one server");
+
+    let servers = get(&report, "servers");
+    let servers = servers.as_array().expect("servers");
+    assert_eq!(servers.len(), 1, "{servers:?}");
+    let srv = servers.first().expect("one server");
+    assert_eq!(srv.get("server").and_then(Value::as_str), Some("srv"));
+    for (key, want) in [
+        ("tools", 1),
+        ("results", 1),
+        ("tokensBefore", mcp_before),
+        ("tokensAfter", mcp_after),
+        ("replaced", 1),
+    ] {
+        assert_eq!(int(srv, key), Some(want), "servers[0].{key}");
+    }
+    assert_eq!(get(srv, "classes"), hooked);
+
+    let profiles = get(&report, "profiles");
+    let profiles = profiles.as_array().expect("profiles");
+    let names: Vec<_> = profiles
+        .iter()
+        .map(|p| p.get("profile").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        names,
+        [Some("conservative"), Some("balanced"), Some("aggressive")]
+    );
+    let saving = f64::from(u32::try_from(mcp_before - mcp_after).expect("saving")) * 1.9 / 330.0;
+    for (profile, (replaced, total_after, hook_after, share)) in profiles.iter().zip([
+        (0, mcp_before + bash, mcp_before, 0.0),
+        (1, mcp_after + bash, mcp_after, saving),
+        (1, mcp_after + bash, mcp_after, saving),
+    ]) {
+        for (key, after) in [("total", total_after), ("hookMatched", hook_after)] {
+            let at = get(profile, key);
+            assert_eq!(int(&at, "replaced"), Some(replaced), "{profile:?}.{key}");
+            assert_eq!(int(&at, "tokensAfter"), Some(after), "{profile:?}.{key}");
+            let got = match at.get("savingShare") {
+                Some(Value::Float(x)) => *x,
+                #[allow(clippy::cast_precision_loss)]
+                Some(Value::Int(n)) => *n as f64,
+                other => panic!("savingShare: {other:?}"),
+            };
+            assert!((got - share).abs() < 1e-9, "{profile:?}.{key}: {got}");
+        }
+    }
+    // The named profile's entry repeats the bill's saving share.
+    let balanced = get(profiles.get(1).expect("balanced"), "total");
+    assert_eq!(
+        balanced.get("savingShare"),
+        get(&report, "bill").get("savingShare")
+    );
+}
+
 /// The text report states its tokenizer and profile beside the numbers, names the
 /// tools, and prints no tool result, no message and no path inside the tree. Nothing is
 /// written into the tree.
@@ -5520,6 +5635,31 @@ fn bench_text_states_its_configuration_and_prints_no_content() {
         ),
         "{stdout}"
     );
+    // The class table follows the named profile: `conservative` accepts the MCP result
+    // and no encoder wins on it; the `Bash` text is not JSON.
+    for row in [
+        "not JSON or JSON Lines            1              7    6.25%              -         0              0    0.00%              -\n",
+        "accepted, no encoder won          1            105   93.75%              -         1            105  100.00%              -\n",
+        "replaced                          0              0    0.00%              0         0              0    0.00%              0\n",
+    ] {
+        assert!(stdout.contains(row), "{row:?} missing: {stdout}");
+    }
+    assert!(
+        !stdout.contains("  e5-grid"),
+        "no per-encoder row without a result: {stdout}"
+    );
+    assert!(
+        stdout.contains("\nsrv         1         1            105            105   1.0000         0        0       1            0\n"),
+        "{stdout}"
+    );
+    // The profile table measures all three whichever one is named.
+    for row in [
+        "conservative         0            112   1.0000     0.00%         0            105   1.0000     0.00%\n",
+        "balanced             1             55   0.4911    32.82%         1             48   0.4571    32.82%\n",
+        "aggressive           1             55   0.4911    32.82%         1             48   0.4571    32.82%\n",
+    ] {
+        assert!(stdout.contains(row), "{row:?} missing: {stdout}");
+    }
     for content in [
         "item0",
         "secret-listing",
@@ -5555,6 +5695,11 @@ fn bench_escapes_a_tool_name_in_the_text_report() {
     let stdout = String::from_utf8(out.stdout).expect("utf-8 report");
     assert!(!stdout.contains('\u{1b}'), "{stdout:?}");
     assert!(stdout.contains("mcp__x\\u{1b}[31m"), "{stdout}");
+    // The server name is cut from the tool name, and escaped the same way.
+    assert!(
+        stdout.lines().any(|line| line.starts_with("x\\u{1b}[31m ")),
+        "{stdout}"
+    );
 }
 
 /// Inside the tree, a FIFO named like a transcript and a link to a real transcript are

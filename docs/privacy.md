@@ -76,8 +76,9 @@ stale-archive deletion and no same-file guards (see
 - `tokfold bench <PATH>` is the one subcommand that opens files it was not given by
   name: every regular `*.jsonl` file under the directory you name, which are Claude
   Code transcripts and hold your conversations. It only reads them, writes no file,
-  reads no standard input, and prints aggregates and tool names, never a result, a
-  message or a path inside the tree. See *What the CLI reads*.
+  reads no standard input, and prints aggregates and tool and server names (a server
+  name is cut from a tool name), never a result, a message or a path inside the tree.
+  See *What the CLI reads*.
 - A redirect is the other way your data reaches disk: `tokfold expand > restored.json`
   writes your original bytes into `restored.json` verbatim. tokfold never names that
   file and never sets its mode; your shell does both.
@@ -396,8 +397,9 @@ stale-archive deletion and no same-file guards (see
   keeps no line after it has been counted: what survives a file is per-tool token
   sums, the usage figures Claude recorded for each request keyed by its request id, and
   the tool names, all in memory and gone at exit. Those
-  names, which come from the transcripts, are the only text from them that reaches
-  standard output, and the text report prints them escaped. Between the type check
+  names, which come from the transcripts, and the MCP server names cut from them (the
+  text between `mcp__` and the next `__`) are the only text from them that reaches
+  standard output, and the text report prints both escaped. Between the type check
   and the open a file can be replaced; the open is then checked again, so a swapped-in
   special file is counted as unreadable, but a FIFO swapped in at that instant blocks
   the open. That window is documented in the rustdoc of `bench.rs`, not closed.

@@ -33,9 +33,10 @@
 //!   always exits `0`, because a hook that fails would fail the tool call it sits in
 //!   front of; see the `hook` module.
 //! * `bench` — measure what the engine would save on a directory of Claude Code
-//!   transcripts: per tool, and as a share of the bill those transcripts record. It
-//!   reads only, writes nothing but its report, and prints aggregates and tool names,
-//!   never content; see the `bench` module.
+//!   transcripts: per tool, per result class, per MCP server and per profile, and as
+//!   a share of the bill those transcripts record. It reads only, writes nothing but
+//!   its report, and prints aggregates and tool and server names, never content; see
+//!   the `bench` module.
 //!
 //! Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 //! compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
@@ -165,14 +166,19 @@ const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH it
      network, no file written. Symbolic links and special files inside the tree are skipped \
      and counted, never opened, and each file is read only up to the length it had when it \
      was opened. The report prints counts, token sums, ratios and shares, and the names of \
-     the tools whose results it measured; never a result, a message or a path inside the \
-     tree.\n\n\
+     the tools whose results it measured and of the MCP servers those names carry; never a \
+     result, a message or a path inside the tree.\n\n\
      Every main-chain tool result is compressed with --profile and replaced only when an \
      encoder other than passthrough wins with a rendering shorter in bytes (the rule tokfold \
      hook applies under its default --tokenizer heuristic); --tokenizer only chooses what the texts are counted with. Each number is \
      printed beside the tokenizer and the profile it was measured with. Shares of the bill \
      mix units: tool results in the chosen tokenizer's tokens, the bill in the tokens Claude \
      reported in each request's usage.\n\n\
+     Three breakdowns explain each ratio: the results by class under --profile (refused by \
+     the engine and why, no encoder won, an encoder won but the rendering is not shorter in \
+     bytes, replaced -- the last two per encoder), the mcp__ tools rolled up by server (the \
+     name between mcp__ and the next __), and all three profiles side by side whichever \
+     one --profile names.\n\n\
      Exit codes: 0 report printed; 2 a PATH that is missing, not a directory or regular \
      file, or holds no .jsonl file, a --tokenizer this build cannot count with, or a report \
      that cannot be written.";
@@ -1804,9 +1810,9 @@ enum Command {
     /// result alone.
     #[command(after_help = HOOK_HELP)]
     Hook(HookArgs),
-    /// Measure what tokfold would save on the Claude Code transcripts under PATH, per tool
-    /// and as a share of their bill. Reads only; prints aggregates and tool names, never
-    /// content.
+    /// Measure what tokfold would save on the Claude Code transcripts under PATH, per tool,
+    /// per result class, per MCP server and per profile, and as a share of their bill.
+    /// Reads only; prints aggregates and tool and server names, never content.
     #[command(after_help = BENCH_HELP)]
     Bench(BenchArgs),
 }
@@ -1820,6 +1826,9 @@ struct BenchArgs {
     path: PathBuf,
 
     /// Which encoders may compete for each tool result's rendering.
+    ///
+    /// The tool, class and server tables use this profile; the profile table measures
+    /// all three.
     #[arg(long, value_enum, default_value = "balanced")]
     profile: ProfileArg,
 

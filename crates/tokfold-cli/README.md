@@ -102,14 +102,26 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   and re-read on each later request until the next compaction costs `W + 0.10 × (N −
   1)` per token, where `W` is the bill's blended write multiplier and `N` the number
   of requests that carry it. The shares mix units — results in the `--tokenizer`'s
-  tokens, the bill in Claude's — and the report says so. `--tokenizer` takes the same
+  tokens, the bill in Claude's — and the report says so. Three breakdowns follow. Under
+  `--profile` every result falls in one class — refused (not JSON or JSON Lines, over
+  the input size limit, nested too deep), accepted with passthrough winning, won by an
+  encoder whose rendering is not shorter in bytes, or replaced — the last two split by
+  encoder with the renderings' tokens beside the results'; the classes' results and
+  tokens before sum to the row's. The `mcp__` tools are rolled up by server (the text
+  between `mcp__` and the next `__`, or all of the rest), with each server's tool count
+  and classes; the servers sum to the `mcp__.*` row. And every result is compressed
+  under all three profiles, each reported with its replacements, tokens after, ratio
+  and saving share, whichever profile `--profile` names; a rendering two profiles
+  produce alike is counted once. In `--json` these are the `classes` key of every
+  tool row and of `total` and `hookMatched`, and the `servers` and `profiles` arrays;
+  every earlier key is unchanged. `--tokenizer` takes the same
   values as for `stats` and is reporting only; `cl100k`/`o200k` need the `tiktoken`
   feature and are refused with exit `2` otherwise, before `PATH` is read. Every number
   is printed beside its tokenizer and profile. `--json` prints the report as one line.
   It reads only: no standard input, no network, no file written. Symbolic links and
   special files inside the tree are skipped and counted, never opened. It prints
-  aggregates and tool names, never a result, a message or a path inside the tree.
-  Exit `0` with a report, `2` for a missing `PATH`, one that is neither a directory
+  aggregates and tool and server names, never a result, a message or a path inside the
+  tree; the text form escapes both names. Exit `0` with a report, `2` for a missing `PATH`, one that is neither a directory
   nor a regular file, a tree without a `.jsonl` file, or a report it cannot write.
 
 Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the

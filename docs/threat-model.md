@@ -143,12 +143,13 @@ or a tool get back what was really there.
   when it was opened. It reads no standard input, writes no file and opens no network
   connection. It compresses each main-chain tool result in memory, prices it, and
   prints one report: counts, token sums, ratios and shares beside the tokenizer and
-  profile they were measured with, and the name of each tool measured. It keeps no
+  profile they were measured with, and the name of each tool measured and of each MCP
+  server cut from those names. It keeps no
   result, no message and no path after the line is counted, and prints none of them.
 - **Trust boundary.** The invoking user is trusted for `PATH`. The transcripts'
   *content* is not: it is tool output and conversation (A1), and a tool name is text a
-  transcript supplies, so the text report escapes it (`escape_debug`) before it reaches
-  a terminal. The JSON form escapes it as any JSON string.
+  transcript supplies, so the text report escapes it and the server name cut from it
+  (`escape_debug`) before either reaches a terminal. The JSON form escapes it as any JSON string.
 - **What it walks.** Directories are listed; symbolic links and special files inside
   the tree are counted as skipped and never opened, and a file is checked again after
   its open, so a FIFO named `*.jsonl` does not block the walk. A root that is neither a
@@ -169,7 +170,7 @@ or a tool get back what was really there.
 | **The rendering's meaning** | The model acts on the rendering. A rendering that reads differently from the original misleads the agent, even if the archive is intact. |
 | **Availability of the host** | tokfold runs inside, or next to, an agent. A crash, a hang or a runaway allocation takes the agent's tool path down with it. |
 | **Files at the `--archive` path** | `compress` overwrites that path, and can delete it (see *Archive path handling*). |
-| **The file standard output is redirected to** | All six subcommands write there: `expand` the original bytes verbatim, `compress` the rendering, `mcp` its JSON-RPC replies, `hook` one JSON line carrying the rendering of the tool result it replaced (or nothing, when it leaves the result alone), and `stats` a report whose eight lines carry six numbers and a name-with-id for the encoder and the tokenizer (`format_stats` in `crates/tokfold-cli/src/main.rs`) and, with `--tokenizer cl100k|o200k`, four more carrying three numbers and the exact tokenizer's name-with-id (`format_exact_counts`); or with `--json` one line holding the same numbers plus the minimum-saving bar and the fidelity (`format_stats_json`, the MCP `stats` object, followed by the four exact counts under `--tokenizer cl100k|o200k`) — the one of the six that puts nothing from the input there; and `bench` counts, token sums, ratios and shares beside their tokenizer and profile, in aligned text or with `--json` in one line (`Report` in `crates/tokfold-cli/src/bench.rs`), whose only text from its input is the name of each tool it measured, escaped in the text form. `--help` and `--version` land there too, through clap's printer or `write_stdout` depending on the stream (`parse_failure` in the same file). The CLI does not name that file and does not set its mode (see *Archive path handling*). Until 2026-10-14 this row named three of the four subcommands, omitting the only one whose output is content-free. |
+| **The file standard output is redirected to** | All six subcommands write there: `expand` the original bytes verbatim, `compress` the rendering, `mcp` its JSON-RPC replies, `hook` one JSON line carrying the rendering of the tool result it replaced (or nothing, when it leaves the result alone), and `stats` a report whose eight lines carry six numbers and a name-with-id for the encoder and the tokenizer (`format_stats` in `crates/tokfold-cli/src/main.rs`) and, with `--tokenizer cl100k|o200k`, four more carrying three numbers and the exact tokenizer's name-with-id (`format_exact_counts`); or with `--json` one line holding the same numbers plus the minimum-saving bar and the fidelity (`format_stats_json`, the MCP `stats` object, followed by the four exact counts under `--tokenizer cl100k|o200k`) — the one of the six that puts nothing from the input there; and `bench` counts, token sums, ratios and shares beside their tokenizer and profile, in aligned text or with `--json` in one line (`Report` in `crates/tokfold-cli/src/bench.rs`), whose only text from its input is the name of each tool it measured and the MCP server name cut from each `mcp__` one, both escaped in the text form. `--help` and `--version` land there too, through clap's printer or `write_stdout` depending on the stream (`parse_failure` in the same file). The CLI does not name that file and does not set its mode (see *Archive path handling*). Until 2026-10-14 this row named three of the four subcommands, omitting the only one whose output is content-free. |
 
 ## Attacker capabilities considered
 

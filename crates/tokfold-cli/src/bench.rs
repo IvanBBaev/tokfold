@@ -17,7 +17,8 @@
 //! come from the transcripts. It never prints a tool result, a message, a path inside
 //! the tree, or any other content. A tool name is untrusted text, so the text report
 //! prints it through [`str::escape_debug`]: a control character in a name cannot move
-//! the terminal's cursor or change its colours.
+//! the terminal's cursor or change its colours. A server name is cut from a tool name
+//! and printed the same way.
 //!
 //! The walk opens nothing that is not a regular file. Entries are classified with
 //! [`fs::DirEntry::file_type`], which does not follow symbolic links, so a link is
@@ -86,6 +87,28 @@
 //! * **Shares** divide those costs by the bill. They mix units, and say so: tool
 //!   results are counted with the chosen tokenizer, the bill is in the tokens Claude
 //!   reported.
+//!
+//! # Why a ratio is what it is
+//!
+//! Three breakdowns explain the ratio instead of only stating it.
+//!
+//! * **Classes.** Under the named profile every result falls in exactly one class: the
+//!   engine refused it — not JSON or JSON Lines, over the input size limit, nested too
+//!   deep, or (a variant no `str` input reaches, kept so a future refusal is not
+//!   miscounted) another reason; it accepted it and passthrough won; an encoder won but
+//!   its rendering is not shorter in bytes, so the hook would leave the result alone;
+//!   or it was replaced. The last two are split by encoder, and carry the renderings'
+//!   tokens beside the results'. The classes partition a row: their results and tokens
+//!   before sum to the row's, and the row's tokens after are its tokens before with
+//!   each replaced result's swapped for its rendering's.
+//! * **Servers.** The hook-matched tools are rolled up by MCP server, the text between
+//!   `mcp__` and the next `__` (all of the rest when there is none), so the servers sum
+//!   to the `mcp__` row. Each carries its number of tools and its classes.
+//! * **Profiles.** Every result is compressed under all three profiles whatever
+//!   `--profile` names, and each profile's replaced count, tokens after, ratio and
+//!   saving share are reported side by side; the classes and the tool and server
+//!   tables use the named profile. A rendering two profiles produce alike is counted
+//!   once.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -98,10 +121,10 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, ensure};
 use clap::ValueEnum as _;
-use tokfold_core::{Compressor, EncoderId, HeuristicEstimator, TokenEstimator};
+use tokfold_core::{CompressError, Compressor, EncoderId, HeuristicEstimator, TokenEstimator};
 use tokfold_mcp::json::{self, Object, Value};
 
-use crate::BenchArgs;
+use crate::{BenchArgs, ProfileArg};
 
 /// The tool name a result is filed under when no `tool_use` in its file names it.
 ///
@@ -156,8 +179,8 @@ pub fn run(args: &BenchArgs) -> Result<ExitCode> {
         "no .jsonl transcript under {}",
         args.path.display()
     );
-    let compressor = Compressor::new(crate::config_for(args.profile));
-    let mut tally = Tally::new(&compressor, counter.as_ref());
+    let compressors = PerProfile::build(|profile| Compressor::new(crate::config_for(profile)));
+    let mut tally = Tally::new(&compressors, args.profile, counter.as_ref());
     for path in &walk.files {
         let read = read_file(path, &mut tally);
         tally.end_file();
@@ -165,13 +188,10 @@ pub fn run(args: &BenchArgs) -> Result<ExitCode> {
             walk.unreadable += 1;
         }
     }
-    let profile = args
-        .profile
-        .to_possible_value()
-        .map_or_else(String::new, |value| value.get_name().to_owned());
     let report = Report {
         tokenizer_id: counter.tokenizer_id(),
-        profile,
+        named: args.profile,
+        profile: profile_name(args.profile),
         files: walk.files.len(),
         skipped: walk.skipped,
         unreadable: walk.unreadable,
@@ -408,31 +428,276 @@ impl Tokens {
     }
 }
 
-/// The results of one tool, or of a set of tools.
+/// The three profiles, in the order the report lists them.
+const PROFILES: [ProfileArg; 3] = [
+    ProfileArg::Conservative,
+    ProfileArg::Balanced,
+    ProfileArg::Aggressive,
+];
+
+/// A profile's name as `--profile` spells it.
+fn profile_name(profile: ProfileArg) -> String {
+    profile
+        .to_possible_value()
+        .map_or_else(String::new, |value| value.get_name().to_owned())
+}
+
+/// One value per profile.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct PerProfile<T> {
+    conservative: T,
+    balanced: T,
+    aggressive: T,
+}
+
+impl<T> PerProfile<T> {
+    fn build(mut f: impl FnMut(ProfileArg) -> T) -> Self {
+        Self {
+            conservative: f(ProfileArg::Conservative),
+            balanced: f(ProfileArg::Balanced),
+            aggressive: f(ProfileArg::Aggressive),
+        }
+    }
+
+    fn get(&self, profile: ProfileArg) -> &T {
+        match profile {
+            ProfileArg::Conservative => &self.conservative,
+            ProfileArg::Balanced => &self.balanced,
+            ProfileArg::Aggressive => &self.aggressive,
+        }
+    }
+
+    fn get_mut(&mut self, profile: ProfileArg) -> &mut T {
+        match profile {
+            ProfileArg::Conservative => &mut self.conservative,
+            ProfileArg::Balanced => &mut self.balanced,
+            ProfileArg::Aggressive => &mut self.aggressive,
+        }
+    }
+}
+
+/// Why the engine refused a result, by the [`CompressError`] it returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// `InvalidJson`: neither one JSON document nor JSON Lines of at least two records.
+    NotJson,
+    /// `InputTooLarge`: over the input size limit.
+    TooLarge,
+    /// `DepthExceeded`: nested deeper than the depth limit.
+    TooDeep,
+    /// Any other error. No input reaches it today: a result's text is a `str`, so
+    /// `NotUtf8` cannot arise, and [`CompressError`] has no fifth variant. The class
+    /// exists because that enum is non-exhaustive.
+    Other,
+}
+
+/// What one profile's compressor and the hook's rule make of one result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    /// The engine returned an error; the hook forwards the original.
+    Refused(Refusal),
+    /// The engine accepted the result and passthrough won: no encoder passed the gate.
+    Passthrough,
+    /// An encoder won, but its rendering is not shorter in bytes than the result; the
+    /// hook forwards the original. `rendering` is the rendering's token count.
+    NotShorter { encoder: EncoderId, rendering: u64 },
+    /// An encoder won with a rendering shorter in bytes; the hook replaces the result.
+    /// `rendering` is the rendering's token count, so the result's tokens after.
+    Replaced { encoder: EncoderId, rendering: u64 },
+}
+
+/// Compress `text` with `compressor` and classify the outcome by the hook's rule.
+///
+/// `priced` holds every rendering already counted for this result, with its token
+/// count, so profiles that produce the same rendering count it once.
+fn judge(
+    compressor: &Compressor,
+    counter: &dyn TokenEstimator,
+    text: &str,
+    priced: &mut Vec<(String, u64)>,
+) -> Outcome {
+    let artifact = match compressor.compress(text.as_bytes()) {
+        Ok(artifact) => artifact,
+        Err(CompressError::InvalidJson { .. }) => return Outcome::Refused(Refusal::NotJson),
+        Err(CompressError::InputTooLarge { .. }) => return Outcome::Refused(Refusal::TooLarge),
+        Err(CompressError::DepthExceeded { .. }) => return Outcome::Refused(Refusal::TooDeep),
+        Err(_) => return Outcome::Refused(Refusal::Other),
+    };
+    let encoder = artifact.stats.encoder;
+    if encoder == EncoderId::PASSTHROUGH {
+        return Outcome::Passthrough;
+    }
+    let shorter = artifact.rendering.len() < text.len();
+    let cached = priced
+        .iter()
+        .find(|(seen, _)| *seen == artifact.rendering)
+        .map(|&(_, tokens)| tokens);
+    let rendering = cached.unwrap_or_else(|| {
+        let tokens = to_u64(counter.estimate(&artifact.rendering));
+        priced.push((artifact.rendering, tokens));
+        tokens
+    });
+    if shorter {
+        Outcome::Replaced { encoder, rendering }
+    } else {
+        Outcome::NotShorter { encoder, rendering }
+    }
+}
+
+/// A number of results, their tokens before, and their renderings' tokens.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Count {
+    results: u64,
+    before: u64,
+    /// `0` in a class whose results have no rendering.
+    rendering: u64,
+}
+
+impl Count {
+    fn add(&mut self, before: u64, rendering: u64) {
+        self.results = self.results.saturating_add(1);
+        self.before = self.before.saturating_add(before);
+        self.rendering = self.rendering.saturating_add(rendering);
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.results = self.results.saturating_add(other.results);
+        self.before = self.before.saturating_add(other.before);
+        self.rendering = self.rendering.saturating_add(other.rendering);
+    }
+}
+
+/// The sum of `counts`.
+fn sum_counts<'c>(counts: impl IntoIterator<Item = &'c Count>) -> Count {
+    let mut sum = Count::default();
+    for count in counts {
+        sum.merge(count);
+    }
+    sum
+}
+
+/// A row's results by what the named profile and the hook's rule made of them. Every
+/// result is in exactly one class.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Classes {
+    not_json: Count,
+    too_large: Count,
+    too_deep: Count,
+    refused_other: Count,
+    passthrough: Count,
+    /// By the id of the encoder that won.
+    not_shorter: BTreeMap<u8, Count>,
+    /// By the id of the encoder that won.
+    replaced: BTreeMap<u8, Count>,
+}
+
+impl Classes {
+    fn add(&mut self, outcome: Outcome, before: u64) {
+        match outcome {
+            Outcome::Refused(refusal) => {
+                let count = match refusal {
+                    Refusal::NotJson => &mut self.not_json,
+                    Refusal::TooLarge => &mut self.too_large,
+                    Refusal::TooDeep => &mut self.too_deep,
+                    Refusal::Other => &mut self.refused_other,
+                };
+                count.add(before, 0);
+            }
+            Outcome::Passthrough => self.passthrough.add(before, 0),
+            Outcome::NotShorter { encoder, rendering } => self
+                .not_shorter
+                .entry(encoder.0)
+                .or_default()
+                .add(before, rendering),
+            Outcome::Replaced { encoder, rendering } => self
+                .replaced
+                .entry(encoder.0)
+                .or_default()
+                .add(before, rendering),
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.not_json.merge(&other.not_json);
+        self.too_large.merge(&other.too_large);
+        self.too_deep.merge(&other.too_deep);
+        self.refused_other.merge(&other.refused_other);
+        self.passthrough.merge(&other.passthrough);
+        for (id, count) in &other.not_shorter {
+            self.not_shorter.entry(*id).or_default().merge(count);
+        }
+        for (id, count) in &other.replaced {
+            self.replaced.entry(*id).or_default().merge(count);
+        }
+    }
+
+    /// Every refused result, whatever the reason.
+    fn refused(&self) -> Count {
+        sum_counts([
+            &self.not_json,
+            &self.too_large,
+            &self.too_deep,
+            &self.refused_other,
+        ])
+    }
+}
+
+/// What one profile leaves of a row's results.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct ProfileSum {
+    replaced: u64,
+    after: Tokens,
+}
+
+impl ProfileSum {
+    fn add(&mut self, outcome: Outcome, before: u64, later: u64) {
+        let tokens = match outcome {
+            Outcome::Replaced { rendering, .. } => {
+                self.replaced = self.replaced.saturating_add(1);
+                rendering
+            }
+            Outcome::Refused(_) | Outcome::Passthrough | Outcome::NotShorter { .. } => before,
+        };
+        self.after.add(tokens, later);
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.replaced = self.replaced.saturating_add(other.replaced);
+        self.after.merge(&other.after);
+    }
+}
+
+/// The results of one tool, or of a set of tools.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Row {
     results: u64,
-    replaced: u64,
     before: Tokens,
-    after: Tokens,
+    /// By class, under the named profile.
+    classes: Classes,
+    /// What each profile would replace, and the tokens after it.
+    profiles: PerProfile<ProfileSum>,
 }
 
 impl Row {
     fn merge(&mut self, other: &Self) {
         self.results = self.results.saturating_add(other.results);
-        self.replaced = self.replaced.saturating_add(other.replaced);
         self.before.merge(&other.before);
-        self.after.merge(&other.after);
+        self.classes.merge(&other.classes);
+        for profile in PROFILES {
+            self.profiles
+                .get_mut(profile)
+                .merge(other.profiles.get(profile));
+        }
     }
 
-    /// Tokens after over tokens before, `1` when there are none (the `stats`
-    /// convention).
+    /// Tokens after under `profile` over tokens before, `1` when there are none (the
+    /// `stats` convention).
     #[allow(clippy::cast_precision_loss)]
-    fn ratio(&self) -> f64 {
+    fn ratio(&self, profile: ProfileArg) -> f64 {
         if self.before.total == 0 {
             1.0
         } else {
-            self.after.total as f64 / self.before.total as f64
+            self.profiles.get(profile).after.total as f64 / self.before.total as f64
         }
     }
 }
@@ -442,15 +707,17 @@ impl Row {
 struct Pending {
     tool: String,
     before: u64,
-    /// The rendering's tokens when the result is replaced.
-    after: Option<u64>,
+    /// What each profile makes of it.
+    outcomes: PerProfile<Outcome>,
     /// The file's request count when the result appeared.
     at: u64,
 }
 
 /// Everything measured so far, plus the state of the file being read.
 struct Tally<'a> {
-    compressor: &'a Compressor,
+    compressors: &'a PerProfile<Compressor>,
+    /// The profile `--profile` named: the one the classes are kept for.
+    named: ProfileArg,
     counter: &'a dyn TokenEstimator,
     tools: BTreeMap<String, Row>,
     usage: HashMap<String, Usage>,
@@ -472,9 +739,14 @@ fn to_u64(n: usize) -> u64 {
 }
 
 impl<'a> Tally<'a> {
-    fn new(compressor: &'a Compressor, counter: &'a dyn TokenEstimator) -> Self {
+    fn new(
+        compressors: &'a PerProfile<Compressor>,
+        named: ProfileArg,
+        counter: &'a dyn TokenEstimator,
+    ) -> Self {
         Self {
-            compressor,
+            compressors,
+            named,
             counter,
             tools: BTreeMap::new(),
             usage: HashMap::new(),
@@ -569,7 +841,7 @@ impl<'a> Tally<'a> {
         self.usage.insert(id.to_owned(), Usage::from_value(usage));
     }
 
-    /// Measure one `tool_result` block.
+    /// Measure one `tool_result` block under every profile.
     fn result(&mut self, block: &Value) {
         let text: Cow<'_, str> = match block.get("content") {
             Some(Value::Str(text)) => Cow::Borrowed(text),
@@ -591,19 +863,19 @@ impl<'a> Tally<'a> {
             .and_then(|id| self.names.get(id))
             .map_or_else(|| UNKNOWN_TOOL.to_owned(), Clone::clone);
         let before = to_u64(self.counter.estimate(&text));
-        let after = match self.compressor.compress(text.as_bytes()) {
-            Ok(artifact)
-                if artifact.stats.encoder != EncoderId::PASSTHROUGH
-                    && artifact.rendering.len() < text.len() =>
-            {
-                Some(to_u64(self.counter.estimate(&artifact.rendering)))
-            }
-            _ => None,
-        };
+        let mut priced = Vec::new();
+        let outcomes = PerProfile::build(|profile| {
+            judge(
+                self.compressors.get(profile),
+                self.counter,
+                &text,
+                &mut priced,
+            )
+        });
         self.pending.push(Pending {
             tool,
             before,
-            after,
+            outcomes,
             at: self.requests,
         });
         self.at_boundary = false;
@@ -620,16 +892,21 @@ impl<'a> Tally<'a> {
 
     /// Close every pending result at the current request count.
     fn settle(&mut self) {
+        let named = self.named;
         for pending in self.pending.drain(..) {
             let later = self.requests - pending.at;
             let row = self.tools.entry(pending.tool).or_default();
             row.results += 1;
-            if pending.after.is_some() {
-                row.replaced += 1;
-            }
             row.before.add(pending.before, later);
-            row.after
-                .add(pending.after.unwrap_or(pending.before), later);
+            row.classes
+                .add(*pending.outcomes.get(named), pending.before);
+            for profile in PROFILES {
+                row.profiles.get_mut(profile).add(
+                    *pending.outcomes.get(profile),
+                    pending.before,
+                    later,
+                );
+            }
         }
     }
 
@@ -653,6 +930,25 @@ impl<'a> Tally<'a> {
         sum
     }
 
+    /// The hook-matched tools summed per server, as `(server, tools, row)`: most
+    /// tokens first, ties by name.
+    fn servers(&self) -> Vec<(&str, u64, Row)> {
+        let mut servers: BTreeMap<&str, (u64, Row)> = BTreeMap::new();
+        for (tool, row) in &self.tools {
+            if let Some(server) = server_of(tool) {
+                let (tools, sum) = servers.entry(server).or_default();
+                *tools += 1;
+                sum.merge(row);
+            }
+        }
+        let mut servers: Vec<(&str, u64, Row)> = servers
+            .into_iter()
+            .map(|(server, (tools, row))| (server, tools, row))
+            .collect();
+        servers.sort_by(|a, b| b.2.before.total.cmp(&a.2.before.total).then(a.0.cmp(b.0)));
+        servers
+    }
+
     fn bill(&self) -> Usage {
         let mut bill = Usage::default();
         for usage in self.usage.values() {
@@ -662,9 +958,20 @@ impl<'a> Tally<'a> {
     }
 }
 
+/// The MCP server a tool belongs to, read from Claude Code's `mcp__<server>__<tool>`
+/// naming: the text after the `mcp__` prefix up to the next `__`, or all of it when
+/// there is no further `__`. `None` for a tool the default hook matcher does not reach.
+///
+/// A server whose own name contains `__` is filed under the part before it: a tool
+/// name alone cannot tell the two readings apart.
+fn server_of(tool: &str) -> Option<&str> {
+    let rest = tool.strip_prefix(HOOK_MATCHER_PREFIX)?;
+    Some(rest.split_once("__").map_or(rest, |(server, _)| server))
+}
+
 /// Whether the default hook matcher reaches `tool`.
 fn hook_matches(tool: &str) -> bool {
-    tool.starts_with(HOOK_MATCHER_PREFIX)
+    server_of(tool).is_some()
 }
 
 /// What the bill section derives from the tally.
@@ -675,37 +982,48 @@ struct Bill {
     units: f64,
     write_multiplier: Option<f64>,
     mean_later_requests: Option<f64>,
-    tool_share: Option<f64>,
-    saving_share: Option<f64>,
-    hook_saving_share: Option<f64>,
 }
 
 impl Bill {
     #[allow(clippy::cast_precision_loss)]
-    fn new(tally: &Tally<'_>, total: &Row, hooked: &Row) -> Self {
+    fn new(tally: &Tally<'_>, total: &Row) -> Self {
         let m = &MULTIPLIERS;
         let usage = tally.bill();
-        let units = usage.units(m);
-        let write = usage.write_multiplier(m);
-        let share = |cost: f64| write.filter(|_| units > 0.0).map(|_| cost / units);
-        let w = write.unwrap_or(0.0);
         Self {
             usage,
             requests: to_u64(tally.usage.len()),
-            units,
-            write_multiplier: write,
+            units: usage.units(m),
+            write_multiplier: usage.write_multiplier(m),
             mean_later_requests: (total.before.total > 0)
                 .then(|| total.before.turns as f64 / total.before.total as f64),
-            tool_share: share(total.before.cost(w, m)),
-            saving_share: share(total.before.cost(w, m) - total.after.cost(w, m)),
-            hook_saving_share: share(hooked.before.cost(w, m) - hooked.after.cost(w, m)),
         }
+    }
+
+    /// `cost(W)` over the bill, where `W` is the bill's write multiplier; `None` when
+    /// the bill shows no write multiplier or is zero.
+    fn share(&self, cost: impl Fn(f64) -> f64) -> Option<f64> {
+        let write = self.write_multiplier?;
+        (self.units > 0.0).then(|| cost(write) / self.units)
+    }
+
+    /// The share of the bill a row's results cost.
+    fn tool_share(&self, row: &Row) -> Option<f64> {
+        self.share(|w| row.before.cost(w, &MULTIPLIERS))
+    }
+
+    /// The share of the bill `profile` would save on a row's results.
+    fn saving_share(&self, row: &Row, profile: ProfileArg) -> Option<f64> {
+        let m = &MULTIPLIERS;
+        let after = &row.profiles.get(profile).after;
+        self.share(|w| row.before.cost(w, m) - after.cost(w, m))
     }
 }
 
 /// The finished measurement, ready to print.
 struct Report<'a> {
     tokenizer_id: u16,
+    /// The profile `--profile` named, and its name.
+    named: ProfileArg,
     profile: String,
     files: usize,
     skipped: u64,
@@ -723,14 +1041,63 @@ fn opt_float(x: Option<f64>) -> Value {
     x.map_or(Value::Null, Value::Float)
 }
 
-/// A row's counts as a JSON object, after any fields already in `object`.
-fn row_json(object: Object, row: &Row) -> Value {
+/// A count's fields, after any fields already in `object`; `renderingTokens` only for
+/// a class whose results have a rendering.
+fn count_fields(object: Object, count: &Count, rendering: bool) -> Object {
+    let object = object
+        .set("results", int(count.results))
+        .set("tokensBefore", int(count.before));
+    if rendering {
+        object.set("renderingTokens", int(count.rendering))
+    } else {
+        object
+    }
+}
+
+/// A class kept per encoder: its sum, then one entry per encoder that won, by id.
+fn by_encoder_json(by_encoder: &BTreeMap<u8, Count>) -> Value {
+    let encoders = by_encoder
+        .iter()
+        .map(|(id, count)| {
+            count_fields(
+                Object::new()
+                    .set("encoder", Value::string(crate::encoder_name(*id)))
+                    .set("encoderId", Value::Int(i64::from(*id))),
+                count,
+                true,
+            )
+            .build()
+        })
+        .collect();
+    count_fields(Object::new(), &sum_counts(by_encoder.values()), true)
+        .set("encoders", Value::Array(encoders))
+        .build()
+}
+
+/// A row's classes as a JSON object.
+fn classes_json(classes: &Classes) -> Value {
+    let plain = |count: &Count| count_fields(Object::new(), count, false).build();
+    Object::new()
+        .set("notJson", plain(&classes.not_json))
+        .set("tooLarge", plain(&classes.too_large))
+        .set("tooDeep", plain(&classes.too_deep))
+        .set("refusedOther", plain(&classes.refused_other))
+        .set("passthrough", plain(&classes.passthrough))
+        .set("notShorter", by_encoder_json(&classes.not_shorter))
+        .set("replaced", by_encoder_json(&classes.replaced))
+        .build()
+}
+
+/// A row's counts under `named` as a JSON object, after any fields already in `object`.
+fn row_json(object: Object, row: &Row, named: ProfileArg) -> Value {
+    let at = row.profiles.get(named);
     object
         .set("results", int(row.results))
         .set("tokensBefore", int(row.before.total))
-        .set("tokensAfter", int(row.after.total))
-        .set("ratio", Value::Float(row.ratio()))
-        .set("replaced", int(row.replaced))
+        .set("tokensAfter", int(at.after.total))
+        .set("ratio", Value::Float(row.ratio(named)))
+        .set("replaced", int(at.replaced))
+        .set("classes", classes_json(&row.classes))
         .build()
 }
 
@@ -738,6 +1105,26 @@ fn row_json(object: Object, row: &Row) -> Value {
 fn percent(x: Option<f64>) -> String {
     x.map_or_else(|| "n/a".to_owned(), |x| format!("{:.2}%", x * 100.0))
 }
+
+/// `part` over `whole`, `None` when `whole` is zero.
+#[allow(clippy::cast_precision_loss)]
+fn fraction(part: u64, whole: u64) -> Option<f64> {
+    (whole > 0).then(|| part as f64 / whole as f64)
+}
+
+/// A server name for the text report: escaped like a tool name, `(empty)` for none.
+fn server_label(server: &str) -> String {
+    if server.is_empty() {
+        "(empty)".to_owned()
+    } else {
+        server.escape_debug().to_string()
+    }
+}
+
+/// The label of the `all tools` sum.
+const ALL_TOOLS: &str = "all tools";
+/// The label of the hook-matched sum.
+const HOOK_MATCHED: &str = "mcp__.* (hook matcher)";
 
 impl Report<'_> {
     fn tokenizer(&self) -> &'static str {
@@ -758,9 +1145,10 @@ impl Report<'_> {
 
     /// One line of JSON.
     fn json(&self) -> String {
+        let named = self.named;
         let total = self.tally.sum(|_| true);
         let hooked = self.tally.sum(hook_matches);
-        let bill = Bill::new(&self.tally, &total, &hooked);
+        let bill = Bill::new(&self.tally, &total);
         let m = &MULTIPLIERS;
         let tools = self
             .tools()
@@ -771,7 +1159,41 @@ impl Report<'_> {
                         .set("tool", Value::string(tool))
                         .set("hookMatcher", Value::Bool(hook_matches(tool))),
                     row,
+                    named,
                 )
+            })
+            .collect();
+        let servers = self
+            .tally
+            .servers()
+            .iter()
+            .map(|(server, tools, row)| {
+                row_json(
+                    Object::new()
+                        .set("server", Value::string(*server))
+                        .set("tools", int(*tools)),
+                    row,
+                    named,
+                )
+            })
+            .collect();
+        let profiles = PROFILES
+            .iter()
+            .map(|&profile| {
+                let side = |row: &Row| {
+                    let at = row.profiles.get(profile);
+                    Object::new()
+                        .set("replaced", int(at.replaced))
+                        .set("tokensAfter", int(at.after.total))
+                        .set("ratio", Value::Float(row.ratio(profile)))
+                        .set("savingShare", opt_float(bill.saving_share(row, profile)))
+                        .build()
+                };
+                Object::new()
+                    .set("profile", Value::string(profile_name(profile)))
+                    .set("total", side(&total))
+                    .set("hookMatched", side(&hooked))
+                    .build()
             })
             .collect();
         let value = Object::new()
@@ -786,8 +1208,9 @@ impl Report<'_> {
             .set("unparsedLines", int(self.tally.unparsed))
             .set("compactions", int(self.tally.compactions))
             .set("tools", Value::Array(tools))
-            .set("total", row_json(Object::new(), &total))
-            .set("hookMatched", row_json(Object::new(), &hooked))
+            .set("total", row_json(Object::new(), &total, named))
+            .set("hookMatched", row_json(Object::new(), &hooked, named))
+            .set("servers", Value::Array(servers))
             .set(
                 "bill",
                 Object::new()
@@ -810,11 +1233,15 @@ impl Report<'_> {
                     .set("units", Value::Float(bill.units))
                     .set("writeMultiplier", opt_float(bill.write_multiplier))
                     .set("meanLaterRequests", opt_float(bill.mean_later_requests))
-                    .set("toolResultShare", opt_float(bill.tool_share))
-                    .set("savingShare", opt_float(bill.saving_share))
-                    .set("hookMatchedSavingShare", opt_float(bill.hook_saving_share))
+                    .set("toolResultShare", opt_float(bill.tool_share(&total)))
+                    .set("savingShare", opt_float(bill.saving_share(&total, named)))
+                    .set(
+                        "hookMatchedSavingShare",
+                        opt_float(bill.saving_share(&hooked, named)),
+                    )
                     .build(),
             )
+            .set("profiles", Value::Array(profiles))
             .build();
         format!("{value}\n")
     }
@@ -823,13 +1250,19 @@ impl Report<'_> {
     fn text(&self) -> Result<String> {
         let total = self.tally.sum(|_| true);
         let hooked = self.tally.sum(hook_matches);
-        let bill = Bill::new(&self.tally, &total, &hooked);
+        let bill = Bill::new(&self.tally, &total);
         let mut out = String::new();
         self.text_header(&mut out)?;
         writeln!(out)?;
         self.text_table(&mut out, &total, &hooked)?;
         writeln!(out)?;
-        self.text_bill(&mut out, &bill)?;
+        self.text_classes(&mut out, &total, &hooked)?;
+        writeln!(out)?;
+        self.text_servers(&mut out)?;
+        writeln!(out)?;
+        self.text_bill(&mut out, &bill, &total, &hooked)?;
+        writeln!(out)?;
+        self.text_profiles(&mut out, &bill, &total, &hooked)?;
         Ok(out)
     }
 
@@ -872,8 +1305,7 @@ impl Report<'_> {
 
     /// One row per tool, then the two sums.
     fn text_table(&self, out: &mut String, total: &Row, hooked: &Row) -> fmt::Result {
-        const TOTAL: &str = "all tools";
-        const HOOKED: &str = "mcp__.* (hook matcher)";
+        let chosen = self.named;
         let tools = self.tools();
         let names: Vec<String> = tools
             .iter()
@@ -882,7 +1314,7 @@ impl Report<'_> {
         let w = names
             .iter()
             .map(|name| name.chars().count())
-            .chain([4, TOTAL.len(), HOOKED.len()])
+            .chain([4, ALL_TOOLS.len(), HOOK_MATCHED.len()])
             .max()
             .unwrap_or(4);
         writeln!(
@@ -897,13 +1329,14 @@ impl Report<'_> {
             "tool", "results", "tokens before", "tokens after", "ratio", "replaced"
         )?;
         let line = |out: &mut String, name: &str, row: &Row, hook: &str| {
+            let at = row.profiles.get(chosen);
             let text = format!(
                 "{name:<w$}  {:>8}  {:>13}  {:>13}  {:>7.4}  {:>8}  {hook}",
                 row.results,
                 row.before.total,
-                row.after.total,
-                row.ratio(),
-                row.replaced
+                at.after.total,
+                row.ratio(chosen),
+                at.replaced
             );
             writeln!(out, "{}", text.trim_end())
         };
@@ -911,12 +1344,171 @@ impl Report<'_> {
             let hook = if hook_matches(tool) { "yes" } else { "no" };
             line(out, name, row, hook)?;
         }
-        line(out, TOTAL, total, "")?;
-        line(out, HOOKED, hooked, "")
+        line(out, ALL_TOOLS, total, "")?;
+        line(out, HOOK_MATCHED, hooked, "")
+    }
+
+    /// Both sums by class, under the named profile.
+    fn text_classes(&self, out: &mut String, total: &Row, hooked: &Row) -> fmt::Result {
+        // results, tokens before, share, rendering tokens: 8 + 2 + 13 + 2 + 7 + 2 + 13.
+        const GROUP: usize = 47;
+        // Label, the all-tools count, the hook-matched count, whether the class has
+        // renderings.
+        let mut rows: Vec<(String, Count, Count, bool)> = Vec::new();
+        let (all, hook) = (&total.classes, &hooked.classes);
+        let mut plain =
+            |label: &str, a: Count, h: Count| rows.push((label.to_owned(), a, h, false));
+        plain("not JSON or JSON Lines", all.not_json, hook.not_json);
+        plain("over the input size limit", all.too_large, hook.too_large);
+        plain("nested too deep", all.too_deep, hook.too_deep);
+        if all.refused_other.results > 0 {
+            plain(
+                "refused for another reason",
+                all.refused_other,
+                hook.refused_other,
+            );
+        }
+        plain(
+            "accepted, no encoder won",
+            all.passthrough,
+            hook.passthrough,
+        );
+        for (label, a, h) in [
+            (
+                "encoder won, not shorter",
+                &all.not_shorter,
+                &hook.not_shorter,
+            ),
+            ("replaced", &all.replaced, &hook.replaced),
+        ] {
+            rows.push((
+                label.to_owned(),
+                sum_counts(a.values()),
+                sum_counts(h.values()),
+                true,
+            ));
+            for (id, count) in a {
+                rows.push((
+                    format!("  {}", crate::encoder_name(*id)),
+                    *count,
+                    h.get(id).copied().unwrap_or_default(),
+                    true,
+                ));
+            }
+        }
+        let w = rows
+            .iter()
+            .map(|(label, ..)| label.len())
+            .chain(["class".len()])
+            .max()
+            .unwrap_or(5);
+        writeln!(
+            out,
+            "results by class, profile {}, counted with {} (share = of the column's tokens \
+             before; rendering = the renderings' tokens):",
+            self.profile,
+            self.tokenizer()
+        )?;
+        writeln!(out, "{:<w$}  {:<GROUP$}  {HOOK_MATCHED}", "", ALL_TOOLS)?;
+        writeln!(
+            out,
+            "{:<w$}  {:>8}  {:>13}  {:>7}  {:>13}  {:>8}  {:>13}  {:>7}  {:>13}",
+            "class",
+            "results",
+            "tokens before",
+            "share",
+            "rendering",
+            "results",
+            "tokens before",
+            "share",
+            "rendering"
+        )?;
+        let side = |count: &Count, whole: u64, rendering: bool| {
+            let tokens = if rendering {
+                count.rendering.to_string()
+            } else {
+                "-".to_owned()
+            };
+            format!(
+                "{:>8}  {:>13}  {:>7}  {:>13}",
+                count.results,
+                count.before,
+                percent(fraction(count.before, whole)),
+                tokens
+            )
+        };
+        for (label, a, h, rendering) in &rows {
+            writeln!(
+                out,
+                "{label:<w$}  {}  {}",
+                side(a, total.before.total, *rendering),
+                side(h, hooked.before.total, *rendering)
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The hook-matched tools, summed per server.
+    fn text_servers(&self, out: &mut String) -> fmt::Result {
+        let chosen = self.named;
+        let servers = self.tally.servers();
+        if servers.is_empty() {
+            return writeln!(
+                out,
+                "mcp__ servers (hook matcher): none in these transcripts"
+            );
+        }
+        let names: Vec<String> = servers
+            .iter()
+            .map(|(server, ..)| server_label(server))
+            .collect();
+        let w = names
+            .iter()
+            .map(|name| name.chars().count())
+            .chain(["server".len()])
+            .max()
+            .unwrap_or(6);
+        writeln!(
+            out,
+            "mcp__ servers (hook matcher; the name between mcp__ and the next __), counted \
+             with {}, profile {}:",
+            self.tokenizer(),
+            self.profile
+        )?;
+        writeln!(
+            out,
+            "{:<w$}  {:>5}  {:>8}  {:>13}  {:>13}  {:>7}  {:>8}  {:>7}  {:>6}  {:>11}",
+            "server",
+            "tools",
+            "results",
+            "tokens before",
+            "tokens after",
+            "ratio",
+            "replaced",
+            "refused",
+            "no win",
+            "not shorter"
+        )?;
+        for (name, (_, tools, row)) in names.iter().zip(&servers) {
+            let at = row.profiles.get(chosen);
+            writeln!(
+                out,
+                "{name:<w$}  {tools:>5}  {:>8}  {:>13}  {:>13}  {:>7.4}  {:>8}  {:>7}  {:>6}  {:>11}",
+                row.results,
+                row.before.total,
+                at.after.total,
+                row.ratio(chosen),
+                at.replaced,
+                row.classes.refused().results,
+                row.classes.passthrough.results,
+                sum_counts(row.classes.not_shorter.values()).results
+            )?;
+        }
+        Ok(())
     }
 
     /// The bill and the shares of it.
-    fn text_bill(&self, out: &mut String, bill: &Bill) -> fmt::Result {
+    fn text_bill(&self, out: &mut String, bill: &Bill, total: &Row, hooked: &Row) -> fmt::Result {
         const W: usize = 32;
         let m = &MULTIPLIERS;
         let opt = |x: Option<f64>, decimals: usize| {
@@ -959,11 +1551,73 @@ impl Report<'_> {
             self.profile
         )?;
         for (label, share) in [
-            ("tool results:", bill.tool_share),
-            ("saving, all tools:", bill.saving_share),
-            ("saving, mcp__.* (hook matcher):", bill.hook_saving_share),
+            ("tool results:", bill.tool_share(total)),
+            ("saving, all tools:", bill.saving_share(total, self.named)),
+            (
+                "saving, mcp__.* (hook matcher):",
+                bill.saving_share(hooked, self.named),
+            ),
         ] {
             writeln!(out, "{label:<W$}{}", percent(share))?;
+        }
+        Ok(())
+    }
+
+    /// The three profiles side by side, on both sums.
+    fn text_profiles(
+        &self,
+        out: &mut String,
+        bill: &Bill,
+        total: &Row,
+        hooked: &Row,
+    ) -> fmt::Result {
+        // replaced, tokens after, ratio, saving share: 8 + 2 + 13 + 2 + 7 + 2 + 8.
+        const GROUP: usize = 42;
+        let w = PROFILES
+            .iter()
+            .map(|&profile| profile_name(profile).len())
+            .chain(["profile".len()])
+            .max()
+            .unwrap_or(7);
+        writeln!(
+            out,
+            "the three profiles side by side, counted with {}, by the same hook rule; saving = \
+             share of the bill (the tables above use profile {}):",
+            self.tokenizer(),
+            self.profile
+        )?;
+        writeln!(out, "{:<w$}  {:<GROUP$}  {HOOK_MATCHED}", "", ALL_TOOLS)?;
+        writeln!(
+            out,
+            "{:<w$}  {:>8}  {:>13}  {:>7}  {:>8}  {:>8}  {:>13}  {:>7}  {:>8}",
+            "profile",
+            "replaced",
+            "tokens after",
+            "ratio",
+            "saving",
+            "replaced",
+            "tokens after",
+            "ratio",
+            "saving"
+        )?;
+        for profile in PROFILES {
+            let side = |row: &Row| {
+                let at = row.profiles.get(profile);
+                format!(
+                    "{:>8}  {:>13}  {:>7.4}  {:>8}",
+                    at.replaced,
+                    at.after.total,
+                    row.ratio(profile),
+                    percent(bill.saving_share(row, profile))
+                )
+            };
+            writeln!(
+                out,
+                "{:<w$}  {}  {}",
+                profile_name(profile),
+                side(total),
+                side(hooked)
+            )?;
         }
         Ok(())
     }
@@ -978,15 +1632,32 @@ mod tests {
         clippy::indexing_slicing
     )]
 
-    use super::{MULTIPLIERS, Row, Tally, Tokens, UNKNOWN_TOOL, Usage, hook_matches, truthy};
-    use tokfold_core::{Compressor, Config, HeuristicEstimator, Profile, TokenEstimator};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{
+        Classes, Count, MULTIPLIERS, Outcome, PerProfile, Refusal, Row, Tally, Tokens,
+        UNKNOWN_TOOL, Usage, hook_matches, judge, server_of, sum_counts, truthy,
+    };
+    use crate::ProfileArg;
+    use tokfold_core::{Compressor, Config, EncoderId, HeuristicEstimator, TokenEstimator};
     use tokfold_mcp::json::Value;
 
-    /// A JSON array the tabular encoder wins on, as a tool's result text.
+    /// A JSON array the grid encoder wins on under `balanced` and `aggressive`, with a
+    /// rendering shorter in bytes; `conservative` passes it through.
     const TABLE: &str = r#"[{"id":0,"name":"item0","active":true},{"id":1,"name":"item1","active":true},{"id":2,"name":"item2","active":true},{"id":3,"name":"item3","active":true}]"#;
 
-    fn compressor() -> Compressor {
-        Compressor::new(Config::builder().profile(Profile::Balanced).build())
+    /// A table the grid encoder wins on in tokens with a rendering longer in bytes
+    /// (29 bytes in, 31 out under `balanced`).
+    const SMALL_TABLE: &str = r#"[{"a":1,"b":2},{"a":3,"b":4}]"#;
+
+    /// An object of one repeated long value: only `aggressive` (E3) wins on it.
+    fn repeated() -> String {
+        let v = r#""https://example.invalid/some/long/repeated/path/value""#;
+        format!(r#"{{"a":{v},"b":{v},"c":{v},"d":{v},"e":{v},"f":{v}}}"#)
+    }
+
+    fn compressors() -> PerProfile<Compressor> {
+        PerProfile::build(|profile| Compressor::new(crate::config_for(profile)))
     }
 
     fn assistant(request: &str, tool: Option<(&str, &str)>) -> String {
@@ -1012,10 +1683,26 @@ mod tests {
         tally.end_file();
     }
 
+    /// One result per `(tool, text)`, each its own request, in one file.
+    fn feed_results(tally: &mut Tally<'_>, results: &[(&str, &str)]) {
+        let mut lines = Vec::new();
+        for (n, (tool, text)) in results.iter().enumerate() {
+            let id = format!("t{n}");
+            lines.push(assistant(&format!("r{n}"), Some((&id, tool))));
+            lines.push(result(&id, text));
+        }
+        lines.push(assistant("last", None));
+        feed(tally, &lines);
+    }
+
+    fn est(text: &str) -> u64 {
+        HeuristicEstimator.estimate(text) as u64
+    }
+
     #[test]
     fn a_result_lives_until_the_next_compaction_and_is_written_once() {
-        let compressor = compressor();
-        let mut tally = Tally::new(&compressor, &HeuristicEstimator);
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
         feed(
             &mut tally,
             &[
@@ -1029,10 +1716,10 @@ mod tests {
                 assistant("r4", None),
             ],
         );
-        let est = HeuristicEstimator.estimate(TABLE) as u64;
-        let row = tally.tools["mcp__srv__list"];
+        let est = est(TABLE);
+        let row = &tally.tools["mcp__srv__list"];
         assert_eq!(row.results, 1);
-        assert_eq!(row.replaced, 1);
+        assert_eq!(row.profiles.balanced.replaced, 1);
         // Two requests (r2, r3) followed it before the boundary: written once, read once.
         assert_eq!(
             row.before,
@@ -1043,7 +1730,9 @@ mod tests {
                 turns: est * 2
             }
         );
-        assert!(row.after.total < row.before.total);
+        let after = row.profiles.balanced.after;
+        assert!(after.total < row.before.total);
+        assert_eq!(after.turns, after.total * 2, "the same two later requests");
         assert_eq!(tally.compactions, 1, "consecutive boundaries count once");
         assert_eq!(tally.usage.len(), 4);
         assert_eq!(tally.bill().write_1h, 160);
@@ -1051,8 +1740,8 @@ mod tests {
 
     #[test]
     fn sidechain_unparsed_and_unnamed_results_are_counted_apart() {
-        let compressor = compressor();
-        let mut tally = Tally::new(&compressor, &HeuristicEstimator);
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
         feed(
             &mut tally,
             &[
@@ -1075,33 +1764,249 @@ mod tests {
             tally.usage.is_empty(),
             "the sidechain request is not billed"
         );
-        let row = tally.tools[UNKNOWN_TOOL];
+        let row = &tally.tools[UNKNOWN_TOOL];
         assert_eq!(row.results, 2, "an empty result is not a result");
-        assert_eq!(row.replaced, 0);
-        let text_parts = HeuristicEstimator.estimate("ab") as u64;
-        let plain = HeuristicEstimator.estimate("plain text, not JSON") as u64;
-        assert_eq!(row.before.total, plain + text_parts);
-        assert_eq!(row.after, row.before);
+        let plain = est("plain text, not JSON");
+        assert_eq!(row.before.total, plain + est("ab"));
         assert_eq!(row.before.written, 0, "no request followed either result");
+        for profile in super::PROFILES {
+            let at = row.profiles.get(profile);
+            assert_eq!((at.replaced, at.after), (0, row.before), "{profile:?}");
+        }
+        // Neither text is JSON, and neither is JSON Lines.
+        assert_eq!(
+            row.classes.not_json,
+            Count {
+                results: 2,
+                before: row.before.total,
+                rendering: 0
+            }
+        );
     }
 
     #[test]
     fn a_passthrough_or_longer_rendering_is_not_a_replacement() {
-        let compressor = compressor();
-        let mut tally = Tally::new(&compressor, &HeuristicEstimator);
-        feed(
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        feed_results(&mut tally, &[("Read", r#"{"a":1}"#), ("Grep", SMALL_TABLE)]);
+        let read = &tally.tools["Read"];
+        assert_eq!((read.results, read.profiles.balanced.replaced), (1, 0));
+        assert_eq!(read.profiles.balanced.after, read.before);
+        assert_eq!(read.classes.passthrough.results, 1);
+        let grep = &tally.tools["Grep"];
+        assert_eq!((grep.results, grep.profiles.balanced.replaced), (1, 0));
+        assert_eq!(grep.profiles.balanced.after, grep.before);
+        let not_shorter = grep.classes.not_shorter[&EncoderId::E5_GRID.0];
+        assert_eq!(not_shorter.results, 1);
+        assert_eq!(not_shorter.before, est(SMALL_TABLE));
+        // The encoder won on tokens, which is why the class exists.
+        assert!(
+            not_shorter.rendering < not_shorter.before,
+            "{not_shorter:?}"
+        );
+        assert!(grep.classes.replaced.is_empty());
+    }
+
+    #[test]
+    fn every_refusal_has_its_class() {
+        let counter = HeuristicEstimator;
+        let judge = |config: Config, text: &str| {
+            judge(&Compressor::new(config), &counter, text, &mut Vec::new())
+        };
+        assert_eq!(
+            judge(Config::default(), "not json"),
+            Outcome::Refused(Refusal::NotJson)
+        );
+        assert_eq!(
+            judge(Config::builder().max_input_bytes(4).build(), "[1,2,3]"),
+            Outcome::Refused(Refusal::TooLarge)
+        );
+        assert_eq!(
+            judge(Config::builder().max_depth(2).build(), "[[[1]]]"),
+            Outcome::Refused(Refusal::TooDeep)
+        );
+        assert_eq!(judge(Config::default(), r#"{"a":1}"#), Outcome::Passthrough);
+        let mut classes = Classes::default();
+        for (refusal, before) in [
+            (Refusal::NotJson, 1),
+            (Refusal::TooLarge, 2),
+            (Refusal::TooDeep, 4),
+            (Refusal::Other, 8),
+        ] {
+            classes.add(Outcome::Refused(refusal), before);
+        }
+        let one = |before| Count {
+            results: 1,
+            before,
+            rendering: 0,
+        };
+        assert_eq!(
+            [
+                classes.not_json,
+                classes.too_large,
+                classes.too_deep,
+                classes.refused_other
+            ],
+            [one(1), one(2), one(4), one(8)]
+        );
+        assert_eq!(
+            classes.refused(),
+            Count {
+                results: 4,
+                before: 15,
+                rendering: 0
+            }
+        );
+    }
+
+    /// The classes partition a row, and the named profile's tokens after are the
+    /// tokens before with each replaced result's tokens swapped for its rendering's.
+    #[test]
+    fn the_classes_partition_a_row_and_add_up_to_its_tokens_after() {
+        let compressors = compressors();
+        let refs = repeated();
+        let inputs = [
+            ("mcp__a__x", TABLE),
+            ("mcp__a__y", SMALL_TABLE),
+            ("mcp__b__z", r#"{"a":1}"#),
+            ("Bash", "total 0"),
+            ("mcp__b__z", refs.as_str()),
+        ];
+        for named in super::PROFILES {
+            let mut tally = Tally::new(&compressors, named, &HeuristicEstimator);
+            feed_results(&mut tally, &inputs);
+            let total = tally.sum(|_| true);
+            let classes = &total.classes;
+            let not_shorter = sum_counts(classes.not_shorter.values());
+            let replaced = sum_counts(classes.replaced.values());
+            let parts = sum_counts([
+                &classes.refused(),
+                &classes.passthrough,
+                &not_shorter,
+                &replaced,
+            ]);
+            assert_eq!(parts.results, total.results, "{named:?}");
+            assert_eq!(parts.before, total.before.total, "{named:?}");
+            let at = total.profiles.get(named);
+            assert_eq!(replaced.results, at.replaced, "{named:?}");
+            assert_eq!(
+                at.after.total,
+                total.before.total - replaced.before + replaced.rendering,
+                "{named:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_three_profiles_are_measured_side_by_side() {
+        let compressors = compressors();
+        let refs = repeated();
+        let inputs = [("mcp__a__x", TABLE), ("mcp__a__y", refs.as_str())];
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        feed_results(&mut tally, &inputs);
+        let replaced = |tool: &str| {
+            let profiles = &tally.tools[tool].profiles;
+            [
+                profiles.conservative.replaced,
+                profiles.balanced.replaced,
+                profiles.aggressive.replaced,
+            ]
+        };
+        assert_eq!(
+            replaced("mcp__a__x"),
+            [0, 1, 1],
+            "grid is not in conservative"
+        );
+        assert_eq!(
+            replaced("mcp__a__y"),
+            [0, 0, 1],
+            "refs is in aggressive only"
+        );
+        // The classes follow the named profile only.
+        let y = &tally.tools["mcp__a__y"];
+        assert_eq!(y.classes.passthrough.results, 1);
+        assert!(y.classes.replaced.is_empty());
+
+        let mut tally = Tally::new(&compressors, ProfileArg::Aggressive, &HeuristicEstimator);
+        feed_results(&mut tally, &inputs);
+        let y = &tally.tools["mcp__a__y"];
+        assert_eq!(y.classes.passthrough.results, 0);
+        assert_eq!(y.classes.replaced[&EncoderId::E3_REFS.0].results, 1);
+        assert_eq!(
+            y.classes.replaced[&EncoderId::E3_REFS.0].rendering,
+            y.profiles.aggressive.after.total
+        );
+    }
+
+    /// Counts calls, so a test can see a rendering counted once for two profiles.
+    struct Calls(AtomicUsize);
+
+    impl TokenEstimator for Calls {
+        fn estimate(&self, text: &str) -> usize {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            HeuristicEstimator.estimate(text)
+        }
+
+        fn tokenizer_id(&self) -> u16 {
+            HeuristicEstimator.tokenizer_id()
+        }
+    }
+
+    #[test]
+    fn a_rendering_two_profiles_share_is_counted_once() {
+        let compressors = compressors();
+        let calls = Calls(AtomicUsize::new(0));
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &calls);
+        feed_results(&mut tally, &[("mcp__a__x", TABLE)]);
+        // The result once; `balanced` and `aggressive` render it identically, and
+        // `conservative` passes it through, so its rendering once.
+        assert_eq!(calls.0.load(Ordering::Relaxed), 2);
+        let profiles = &tally.tools["mcp__a__x"].profiles;
+        assert_eq!(profiles.balanced, profiles.aggressive);
+    }
+
+    #[test]
+    fn a_server_is_the_name_between_mcp_and_the_next_double_underscore() {
+        for (tool, want) in [
+            ("mcp__srv__list", Some("srv")),
+            ("mcp__srv__a__b", Some("srv")),
+            ("mcp__srv", Some("srv")),
+            ("mcp__srv_x__y", Some("srv_x")),
+            ("mcp____y", Some("")),
+            ("mcp__", Some("")),
+            ("mcp_srv__list", None),
+            ("Read", None),
+            ("", None),
+        ] {
+            assert_eq!(server_of(tool), want, "{tool}");
+            assert_eq!(hook_matches(tool), want.is_some(), "{tool}");
+        }
+    }
+
+    #[test]
+    fn the_servers_sum_to_the_hook_matched_row() {
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        feed_results(
             &mut tally,
             &[
-                assistant("r1", Some(("t1", "Read"))),
-                result("t1", r#"{"a":1}"#),
-                assistant("r2", None),
+                ("mcp__a__x", TABLE),
+                ("mcp__a__y", SMALL_TABLE),
+                ("mcp__b__z", "short"),
+                ("mcp____q", TABLE),
+                ("Bash", TABLE),
             ],
         );
-        let row = tally.tools["Read"];
-        assert_eq!((row.results, row.replaced), (1, 0));
-        assert_eq!(row.after, row.before);
-        assert!(!hook_matches("Read"));
-        assert!(hook_matches("mcp__srv__list"));
+        let servers = tally.servers();
+        let names: Vec<(&str, u64)> = servers.iter().map(|(s, t, _)| (*s, *t)).collect();
+        // Sorted by tokens before: "a" holds two tables, "" one, "b" a short text.
+        assert_eq!(names, [("a", 2), ("", 1), ("b", 1)]);
+        let mut sum = Row::default();
+        for (_, _, row) in &servers {
+            sum.merge(row);
+        }
+        assert_eq!(sum, tally.sum(hook_matches));
+        assert_ne!(sum, tally.sum(|_| true), "Bash is in no server");
     }
 
     #[test]
@@ -1139,6 +2044,8 @@ mod tests {
 
     #[test]
     fn a_row_without_tokens_has_ratio_one() {
-        assert!((Row::default().ratio() - 1.0).abs() < f64::EPSILON);
+        for profile in super::PROFILES {
+            assert!((Row::default().ratio(profile) - 1.0).abs() < f64::EPSILON);
+        }
     }
 }

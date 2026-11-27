@@ -318,10 +318,18 @@ the chosen tokenizer's tokens, the bill in the tokens Claude reported), and the
 report says so. Every number is printed beside the tokenizer and the profile it was
 measured with; the pricing model is in the CLI README.
 
+Three breakdowns explain each ratio. The results are split by class under
+`--profile`: refused by the engine (not JSON or JSON Lines, over the size limit,
+nested too deep), accepted with no encoder winning, won by an encoder whose rendering
+is not shorter in bytes (so the hook leaves it alone), and replaced — the last two per
+encoder. The `mcp__` tools are rolled up by MCP server, the name between `mcp__` and
+the next `__`. And all three profiles are measured side by side whichever one
+`--profile` names, so one run shows what `aggressive` would add.
+
 It reads only: no standard input, no network, no file written. Symbolic links and
 special files inside the tree are skipped and counted, never opened. It prints
-aggregates and tool names, never a result, a message or a path inside the tree.
-`--tokenizer` takes the values `stats` does, and `--json` prints the report as one
+aggregates and tool and server names, never a result, a message or a path inside the
+tree. `--tokenizer` takes the values `stats` does, and `--json` prints the report as one
 line. This README quotes none of its output (see [Benchmarks](#benchmarks)): a
 transcript corpus is one person's workload, and `bench` exists so you can measure
 yours.
