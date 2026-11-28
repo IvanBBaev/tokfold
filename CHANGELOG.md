@@ -5090,6 +5090,37 @@ documentation a previous fix falsified.
   code, no behaviour and no format change.
 
 ### Tests
+- **E3's entry threshold and its reference parser were held by no test at their
+  boundaries.** `encoder/e5_grid.rs` and `encoder/e3_refs.rs` had never been
+  mutation-tested. cargo-mutants 27.1.0 (`--test-workspace true --all-features`, on
+  2026-11-28) generated 170 mutants over the two files: 161 caught, 3 unviable, 2 timed
+  out and 4 missed. All 108 E5 mutants were caught. The two timeouts replace `+=` with
+  `*=` in `count_references`, so its scan index never advances and the suite hangs; that
+  counts as detected. The four survivors were all in E3:
+  - Three were in `pays`: `>` to `>=`, and `+` to `*` or `-` on its right-hand side.
+    `pays` is the rule `count × (cost − ref_cost) > cost + 1`, and no test priced a value
+    whose saving exactly equals its legend entry's cost.
+    `an_entry_pays_only_when_the_saving_exceeds_its_legend_cost` now does:
+    `2 × (5 − 2) = 5 + 1` does not pay, `3 × (5 − 2)` does, and a value no dearer than its
+    reference never pays, however often it occurs.
+  - The fourth was in `reference_index`: `||` to `&&` in its digit check. The only
+    rejected index under test, `"$07"`, is refused by the leading-zero clause as well, so
+    the mutant still refused it. `usize::from_str` accepts a leading `+`, so `"$+5"` tells
+    the two apart. `reference_shapes` now asserts that it is not a reference, and
+    `a_signed_index_is_not_counted_as_a_reference` asserts that `count_references` does
+    not count it in a body. A signed index is not reference-shaped, so it reaches a body
+    unescaped.
+
+  Under that mutant only the second pass's count was wrong, and only ever too high. A
+  count that is too high can only keep an entry that no longer pays: that costs tokens
+  but loses no data. The public `decode` checks
+  `is_reference_shaped` before it calls `reference_index`, so it was never affected.
+  Each of the four survivors was then applied by hand, and each fails at least one of
+  the new assertions.
+
+  Both module docs named only their test module's reference decoder. Each now also
+  points at the public `decode`, which reads a `grid` or `refs` rendering the same way.
+  The production code is unchanged.
 - **`bench_counts_with_an_exact_tokenizer` failed under load on a bound meant for
   hangs.** It ran its two `bench --json --tokenizer` children through `run_bench`,
   whose ten-second bound exists so a `bench` that never returns (on a FIFO) fails
