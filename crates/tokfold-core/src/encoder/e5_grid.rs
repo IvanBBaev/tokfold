@@ -86,7 +86,8 @@
 //! all-`~` subtree can only mean the key was missing. Key order is preserved because
 //! a plain row's keys are, by definition, in header order; duplicate keys force a
 //! deviating row, which is written verbatim. The test module's reference decoder
-//! does exactly this and is held to the minified input byte for byte.
+//! does exactly this and is held to the minified input byte for byte; the public
+//! [`decode`](fn@crate::decode) reads a `grid` rendering the same way.
 //!
 //! # Determinism
 //!

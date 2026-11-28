@@ -53,7 +53,8 @@
 //! `$`, and every other value is itself. The legend holds the original lexemes, so it
 //! is a JSON array of strings, and a JSON string cannot hold a raw newline, so the
 //! legend is one line. The test module's reference decoder does exactly this and is
-//! held to the input byte for byte.
+//! held to the input byte for byte; the public [`decode`](fn@crate::decode) reads a
+//! `refs` rendering the same way.
 //!
 //! # Which values get an entry
 //!
@@ -361,7 +362,9 @@ mod tests {
         clippy::indexing_slicing
     )]
 
-    use super::{EXPLANATION, count_references, is_reference_shaped, reference_index, render};
+    use super::{
+        EXPLANATION, count_references, is_reference_shaped, pays, reference_index, render,
+    };
     use crate::encoder::e2_tabular::emit_compact;
     use crate::encoder::e5_grid::grid_reference::decode_grid_body;
     use crate::estimator::{ByteLenEstimator, HeuristicEstimator, TokenEstimator};
@@ -626,5 +629,24 @@ mod tests {
         assert_eq!(reference_index(r#""$0""#), Some(0));
         assert_eq!(reference_index(r#""$07""#), None);
         assert_eq!(reference_index(r#""$$7""#), None);
+        // `usize::from_str` accepts a leading `+`; the digit check is what refuses it.
+        assert_eq!(reference_index(r#""$+5""#), None);
+    }
+
+    #[test]
+    fn a_signed_index_is_not_counted_as_a_reference() {
+        // `"$+0"` is not reference-shaped, so it is copied into a body unescaped.
+        let body = r#"{"a":"$+0","b":"$0"}"#;
+        assert_eq!(count_references(body, 1), vec![1]);
+    }
+
+    #[test]
+    fn an_entry_pays_only_when_the_saving_exceeds_its_legend_cost() {
+        // 2 × (5 − 2) = 6 = 5 + 1: a saving equal to the entry's price does not pay.
+        assert!(!pays(2, 5, 2));
+        assert!(pays(3, 5, 2));
+        // A value no dearer than its reference never pays, however often it occurs.
+        assert!(!pays(1000, 2, 2));
+        assert!(!pays(1000, 1, 2));
     }
 }
