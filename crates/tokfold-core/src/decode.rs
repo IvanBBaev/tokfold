@@ -42,7 +42,9 @@
 //!   array), under the same [`Config`](crate::Config) limits.
 //! * **Every other text is an error or valid JSON within the limits.** The decoder
 //!   never panics, and what it returns always parses under the configured depth — one
-//!   level more for a records array, the level the array itself adds — and
+//!   level more for a records array, the level the array itself adds (an array from a
+//!   `jsonl` rendering or from JSON Lines passed through; a `jsonl` body edited into
+//!   an object gets no extra level) — and
 //!   is never longer than the configured input limit plus 2 bytes. It checks each
 //!   grammar's structure and validates the rebuilt JSON, but it does not promise to
 //!   reject every text the encoders would not have written: a body edited into
@@ -220,8 +222,11 @@ fn finish(json: String, encoder: EncoderId, depth: usize) -> Result<Decoded, Dec
 }
 
 /// The depth a rendering's rebuilt JSON is checked at: one more for the records array.
-const fn depth_for(encoder: EncoderId, limits: Limits) -> usize {
-    if encoder.0 == EncoderId::E4_JSONL.0 {
+/// Only an array gets the extra level — an array within the configured depth plus one
+/// is exactly an array of records each within the configured depth — so a `jsonl`
+/// body edited into an object is held to the configured depth like any other.
+fn depth_for(encoder: EncoderId, json: &str, limits: Limits) -> usize {
+    if encoder.0 == EncoderId::E4_JSONL.0 && json.starts_with('[') {
         limits.depth.saturating_add(1)
     } else {
         limits.depth
@@ -442,7 +447,8 @@ fn blocks<'a, R: Rows<'a>>(
 ) -> Result<Decoded, DecodeError> {
     let mut out = Out::new(limits.output, None);
     write_blocks(body, at, &mut out, rows)?;
-    finish(out.buf, encoder, depth_for(encoder, limits))
+    let depth = depth_for(encoder, &out.buf, limits);
+    finish(out.buf, encoder, depth)
 }
 
 fn write_blocks<'a, R: Rows<'a>>(

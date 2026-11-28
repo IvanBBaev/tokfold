@@ -565,6 +565,19 @@ fn decoded_nesting_past_the_limit_is_refused() {
     );
     // A records array is allowed the one level it adds.
     assert!(c.decode(b"#tkfd1 jsonl\n\n#1[\"a\"]\n+[[[1]]]\n").is_ok());
+    // An array is the only shape that level is for: a record-encoder body edited into
+    // an object is held to the configured depth.
+    assert_eq!(
+        c.decode(b"#tkfd1 jsonl\n{\"x\":\n#1[\"a\"]\n+[[1]]\n}")
+            .unwrap_err(),
+        DecodeError::DepthExceeded { depth: 4, limit: 3 }
+    );
+    assert_eq!(
+        c.decode(b"#tkfd1 jsonl\n{\"x\":\n#1[\"a\"]\n+[1]\n}")
+            .unwrap()
+            .json(),
+        "{\"x\":[{\"a\":1}]}"
+    );
     assert_eq!(
         c.decode(b"[[[1]]]\n[[[2]]]\n").unwrap().json(),
         "[[[[1]]],[[[2]]]]"
@@ -730,7 +743,8 @@ fn check_any(
         );
         // A records array (the record encoder, or JSON Lines passed through, which is
         // the one passthrough whose JSON is not the rendering) gets the level it adds.
-        let records = decoded.encoder() == EncoderId::E4_JSONL
+        // Only an array: a record-encoder body edited into an object gets no extra level.
+        let records = (decoded.encoder() == EncoderId::E4_JSONL && decoded.json().starts_with('['))
             || (decoded.encoder() == EncoderId::PASSTHROUGH && decoded.json().as_bytes() != bytes);
         let depth = if records { depth + 1 } else { depth };
         prop_assert!(
