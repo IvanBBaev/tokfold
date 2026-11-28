@@ -170,7 +170,7 @@ or a tool get back what was really there.
 | **The rendering's meaning** | The model acts on the rendering. A rendering that reads differently from the original misleads the agent, even if the archive is intact. |
 | **Availability of the host** | tokfold runs inside, or next to, an agent. A crash, a hang or a runaway allocation takes the agent's tool path down with it. |
 | **Files at the `--archive` path** | `compress` overwrites that path, and can delete it (see *Archive path handling*). |
-| **The file standard output is redirected to** | All six subcommands write there: `expand` the original bytes verbatim, `compress` the rendering, `mcp` its JSON-RPC replies, `hook` one JSON line carrying the rendering of the tool result it replaced (or nothing, when it leaves the result alone), and `stats` a report whose eight lines carry six numbers and a name-with-id for the encoder and the tokenizer (`format_stats` in `crates/tokfold-cli/src/main.rs`) and, with `--tokenizer cl100k|o200k`, four more carrying three numbers and the exact tokenizer's name-with-id (`format_exact_counts`); or with `--json` one line holding the same numbers plus the minimum-saving bar and the fidelity (`format_stats_json`, the MCP `stats` object, followed by the four exact counts under `--tokenizer cl100k|o200k`) — the one of the six that puts nothing from the input there; and `bench` counts, token sums, ratios and shares beside their tokenizer and profile, in aligned text or with `--json` in one line (`Report` in `crates/tokfold-cli/src/bench.rs`), whose only text from its input is the name of each tool it measured and the MCP server name cut from each `mcp__` one, both escaped in the text form. `--help` and `--version` land there too, through clap's printer or `write_stdout` depending on the stream (`parse_failure` in the same file). The CLI does not name that file and does not set its mode (see *Archive path handling*). Until 2026-10-14 this row named three of the four subcommands, omitting the only one whose output is content-free. |
+| **The file standard output is redirected to** | All six subcommands write there: `expand` the original bytes verbatim (with `--rendering`, the JSON the rendering describes, which is not the original bytes: see `crates/tokfold-cli/README.md`), `compress` the rendering, `mcp` its JSON-RPC replies, `hook` one JSON line carrying the rendering of the tool result it replaced (or nothing, when it leaves the result alone), and `stats` a report whose eight lines carry six numbers and a name-with-id for the encoder and the tokenizer (`format_stats` in `crates/tokfold-cli/src/main.rs`) and, with `--tokenizer cl100k|o200k`, four more carrying three numbers and the exact tokenizer's name-with-id (`format_exact_counts`); or with `--json` one line holding the same numbers plus the minimum-saving bar and the fidelity (`format_stats_json`, the MCP `stats` object, followed by the four exact counts under `--tokenizer cl100k|o200k`) — the one of the six that puts nothing from the input there; and `bench` counts, token sums, ratios and shares beside their tokenizer and profile, in aligned text or with `--json` in one line (`Report` in `crates/tokfold-cli/src/bench.rs`), whose only text from its input is the name of each tool it measured and the MCP server name cut from each `mcp__` one, both escaped in the text form. `--help` and `--version` land there too, through clap's printer or `write_stdout` depending on the stream (`parse_failure` in the same file). The CLI does not name that file and does not set its mode (see *Archive path handling*). Until 2026-10-14 this row named three of the four subcommands, omitting the only one whose output is content-free. |
 
 ## Attacker capabilities considered
 
@@ -225,7 +225,12 @@ The CLI reads its whole input into memory before the engine's size ceiling appli
 (`read_source` in `main.rs` uses `fs::read` or `read_to_end`). The 16 MiB ceiling
 therefore bounds what the engine compresses, not what the CLI reads — and not what
 it expands: `decompress` applies no size ceiling, so `expand` reads and decodes an
-archive of any size, holding the archive and the decoded copy in memory together. The CLI's input
+archive of any size, holding the archive and the decoded copy in memory together.
+`expand --rendering` is bounded on its output instead: the rendering decoder refuses
+rebuilt JSON past the input ceiling plus 2 bytes as it is built, and preallocates
+nothing from a count the rendering states, so a row count or a constant column cannot
+make it allocate without bound (`Out::raw` and the module docs in
+`crates/tokfold-core/src/decode.rs`). It still reads the whole rendering first. The CLI's input
 is chosen by the trusted invoking user, so this is recorded here rather than treated
 as a threat.
 
@@ -346,7 +351,8 @@ compresses the bytes of `real`. The same-file guards reach that path a second wa
 It is not the only file the CLI *writes*. Every command writes to standard output, and
 a redirect puts that on disk: the CLI then writes a file it never names, through a
 descriptor it inherits, and it neither creates the file, nor chooses its mode, nor can
-refuse the write. `expand` puts the original bytes there verbatim, so that file is as
+refuse the write. `expand` puts the original bytes there verbatim (with `--rendering`,
+the input's values verbatim in rebuilt JSON), so that file is as
 sensitive as the archive — measured on macOS arm64 against `cargo build --release`, a
 1,551-byte input round-tripped through `compress --archive a.tkfd` and `expand >
 restored.json` left `restored.json` equal to the input byte for byte, at `0644` under

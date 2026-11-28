@@ -582,6 +582,58 @@ fn expand_rendering_refuses_what_it_cannot_decode() {
     );
 }
 
+/// The two ceilings the CLI README gives `expand --rendering`, at the binary and at
+/// their boundaries: rebuilt JSON up to 16 777 218 bytes (the input ceiling plus a
+/// records array's brackets), nesting up to 512, and 513 for a records array whose
+/// records are each 512 deep. Each refusal exits `3`, emits nothing and prints the
+/// number it checked. Also the `--input` help, which names what it reads either way.
+#[test]
+fn expand_rendering_applies_both_ceilings_to_what_it_rebuilds() {
+    // A JSON string of `n` bytes is a passthrough rendering that decodes to itself.
+    let string_of = |n: usize| format!("\"{}\"", "a".repeat(n - 2)).into_bytes();
+    let at = string_of(16_777_218);
+    let fits = run_tokfold(&["expand", "--rendering"], &at);
+    assert_eq!(fits.status.code(), Some(0));
+    assert_eq!(fits.stdout, at);
+    let over = run_tokfold(&["expand", "--rendering"], &string_of(16_777_219));
+    assert_eq!(over.status.code(), Some(3));
+    assert!(over.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&over.stderr),
+        "tokfold: cannot decode standard input as a rendering: decoded output exceeds limit \
+         16777218 bytes\n"
+    );
+
+    let nested = |d: usize| format!("{}{}", "[".repeat(d), "]".repeat(d));
+    let deepest = nested(512);
+    let fits = run_tokfold(&["expand", "--rendering"], deepest.as_bytes());
+    assert_eq!(fits.status.code(), Some(0));
+    assert_eq!(fits.stdout, deepest.as_bytes());
+    let records = format!("{deepest}\n{deepest}\n");
+    let fits = run_tokfold(&["expand", "--rendering"], records.as_bytes());
+    assert_eq!(fits.status.code(), Some(0));
+    assert_eq!(fits.stdout, format!("[{deepest},{deepest}]").as_bytes());
+    for too_deep in [nested(513), format!("{0}\n{0}\n", nested(513))] {
+        let over = run_tokfold(&["expand", "--rendering"], too_deep.as_bytes());
+        assert_eq!(over.status.code(), Some(3));
+        assert!(over.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&over.stderr),
+            "tokfold: cannot decode standard input as a rendering: decoded nesting depth 513 \
+             exceeds limit 512\n"
+        );
+    }
+
+    let help = flatten(&run_tokfold_without_stdin(&["expand", "--help"]).stdout);
+    assert!(
+        help.contains(
+            "Read the archive (with --rendering, the rendering) from this file instead of \
+             standard input"
+        ),
+        "{help}"
+    );
+}
+
 #[test]
 fn compress_passes_invalid_json_through_and_succeeds() {
     let input = b"this is not json at all";

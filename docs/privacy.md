@@ -407,7 +407,8 @@ stale-archive deletion and no same-file guards (see
 
 ### What the CLI writes
 
-- **Standard output:** the rendering (`compress`), the restored original (`expand`),
+- **Standard output:** the rendering (`compress`), the restored original (`expand`), or with `--rendering` the JSON a
+  rendering describes, every value in it as the input wrote it,
   the measurement report (`stats`), the JSON-RPC replies (`mcp`), the hook's reply or
   its settings fragment (`hook`), the transcript report (`bench`), or `--help` and
   `--version` text. Every subcommand output but the JSON-RPC replies goes through
@@ -438,7 +439,8 @@ stale-archive deletion and no same-file guards (see
   2026-10-14 this bullet called `write_file` the only function that *opens* a file to
   write it, which both probes falsify. A redirect still puts
   standard output on disk — the *Standard output* bullet says what goes there, and on
-  `expand` it is your original bytes verbatim — but that file is the caller's: tokfold
+  `expand` it is your original bytes verbatim (with `--rendering`, your values verbatim
+  in rebuilt JSON) — but that file is the caller's: tokfold
   does not name it, create it or set its mode. Read "the `--archive` path" as *the file
   that path resolves to*: both the write and the deletion of a stale archive follow a
   symlink at that path to its target. tokfold does open one other file of its own, the
@@ -544,7 +546,8 @@ stale-archive deletion and no same-file guards (see
   from duplicates of the descriptors it inherits on standard input and standard output,
   not from a path. A file you redirect standard output into is not a temporary file of
   tokfold's — it is where you asked the output to go — but it is on disk, and on
-  `expand` it holds your original bytes verbatim.
+  `expand` it holds your original bytes verbatim (with `--rendering`, your values
+  verbatim in rebuilt JSON).
 - **A `cargo test` run is a different story, and the *None at run time* bullet is
   about the shipped binary.** The workspace's own sources name a temporary directory in two
   places: `std::env::temp_dir`, in the `#[cfg(test)]` module `archive_identity_tests`

@@ -283,10 +283,21 @@ raise it; only the library does, through `ConfigBuilder::max_input_bytes`. It al
 refuses JSON nested deeper than **512** levels: 512 is accepted and 513 is not, and
 again only the library can raise it, through `ConfigBuilder::max_depth`.
 
-Both ceilings apply to what `compress` and `stats` take in. `expand` has neither: it
-decodes an archive of any size the machine can hold, and an archive of a 20 MiB
-original expands at exit `0` (measured 2026-11-08 on a working-tree build, macOS
-arm64), holding the archive and the output in memory at once.
+Both ceilings apply to what `compress` and `stats` take in. `expand` of an archive
+has neither: it decodes an archive of any size the machine can hold, and an archive
+of a 20 MiB original expands at exit `0` (measured 2026-11-08 on a working-tree build,
+macOS arm64), holding the archive and the output in memory at once.
+
+`expand --rendering` has both, applied to the JSON it rebuilds rather than to what it
+reads. It refuses rebuilt JSON longer than **16 777 218** bytes — the ceiling plus the
+two brackets a JSON Lines input's records array adds — and nesting deeper than 512
+levels, or 513 for a records array, whose records are each held to 512. Either
+refusal exits `3` and emits nothing. Measured 2026-11-28 on a debug build of commit
+`696d6c7`, macOS arm64: a passthrough rendering of 16 777 218 bytes comes back whole
+and one of 16 777 219 is refused ("decoded output exceeds limit 16777218 bytes"); 512
+nested arrays decode and 513 are refused; two JSON Lines records 512 deep decode into
+an array 513 deep, and two 513 deep are refused. Like every input, the rendering is
+read into memory whole before any of this applies.
 
 Neither refusal is loud. `compress` forwards the input unchanged, exits `0` and
 explains itself on standard error, so a caller that pipes stdout onward and drops

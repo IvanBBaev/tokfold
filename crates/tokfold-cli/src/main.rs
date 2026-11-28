@@ -1963,7 +1963,8 @@ struct CompressArgs {
 /// Arguments for `expand`.
 #[derive(Debug, Args)]
 struct ExpandArgs {
-    /// Read the archive from this file instead of standard input.
+    /// Read the archive (with --rendering, the rendering) from this file instead of
+    /// standard input.
     #[arg(short, long, value_name = "PATH")]
     input: Option<PathBuf>,
     /// Read the input as a rendering, not an archive, and emit the JSON it describes:
