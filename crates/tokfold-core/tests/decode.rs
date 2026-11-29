@@ -105,6 +105,19 @@ fn tbl_pairs_every_cell_with_its_key_and_keeps_a_deviating_row() {
 }
 
 #[test]
+fn a_block_of_no_rows_is_an_empty_array() {
+    // `#0` is the one row count that opens with a zero and has no leading zero.
+    assert_eq!(
+        ok("#tkfd1 tbl\n\n#0[\"a\"]\n"),
+        (EncoderId::E2_TABULAR, "[]".to_owned())
+    );
+    assert_eq!(
+        ok("#tkfd1 jsonl\n\n#0[\"a\"]\n"),
+        (EncoderId::E4_JSONL, "[]".to_owned())
+    );
+}
+
+#[test]
 fn jsonl_is_the_records_array() {
     assert_eq!(
         ok("#tkfd1 jsonl\n\n#2[\"a\"]\n+[1]\n+[2]\n"),
@@ -371,6 +384,12 @@ fn every_malformed_reason_is_reported_where_it_was_found() {
             28,
             "a row cell is empty",
         ),
+        // The cell's offset is the row's plus the `+[` plus the cell's own, three here.
+        (
+            "#tkfd1 tbl\n\n#1[\"a\",\"b\"]\n+[12,]\n",
+            29,
+            "a row cell is empty",
+        ),
         (
             "#tkfd1 tbl\n\n#1[\"a\"]\n+[1,2]\n",
             20,
@@ -381,9 +400,26 @@ fn every_malformed_reason_is_reported_where_it_was_found() {
             20,
             "a deviating row is not an object",
         ),
+        // Either brace alone is not enough.
+        (
+            "#tkfd1 tbl\n\n#1[\"a\"]\n*{\"a\":1}]\n",
+            20,
+            "a deviating row is not an object",
+        ),
+        (
+            "#tkfd1 tbl\n\n#1[\"a\"]\n*[1]}\n",
+            20,
+            "a deviating row is not an object",
+        ),
         (
             "#tkfd1 grid\n\n#1[\"a]\n+1\n",
             16,
+            "a column key is not a closed string",
+        ),
+        // A later segment's key is reported at that segment, two bytes in.
+        (
+            "#tkfd1 grid\n\n#1[a.\"b]\n+1\n",
+            18,
             "a column key is not a closed string",
         ),
         (
@@ -620,6 +656,41 @@ fn output_past_the_limit_plus_two_is_refused_for_every_tag() {
     assert_eq!(c.decode(refs.as_bytes()).unwrap_err(), too_large);
     // At the limit exactly, it decodes.
     assert_eq!(c.decode(b"[1,2,3,4]\n").unwrap().json().len(), 10);
+}
+
+#[test]
+fn output_of_exactly_the_limit_decodes_on_every_bounded_path() {
+    // Each bounded path is held at its own boundary: the limit is 12, and every
+    // first rendering below rebuilds exactly 12 bytes, every second one 13.
+    let c = limited(10);
+    let too_large = DecodeError::OutputTooLarge { limit: 12 };
+    for (at_limit, past_it) in [
+        // JSON Lines passthrough: the records array is longer than the text.
+        ("1\n2\n3\n4\n55", "1\n2\n3\n4\n5\n6"),
+        // `min`: the body is the output.
+        ("#tkfd1 min\n[1,2,3,4,55]", "#tkfd1 min\n[1,2,3,4,555]"),
+        // A block body, built piece by piece.
+        (
+            "#tkfd1 jsonl\n\n#1[\"a\"]\n+[1234]\n",
+            "#tkfd1 jsonl\n\n#1[\"a\"]\n+[12345]\n",
+        ),
+        (
+            "#tkfd1 tbl\n\n#1[\"a\"]\n+[1234]\n",
+            "#tkfd1 tbl\n\n#1[\"a\"]\n+[12345]\n",
+        ),
+    ] {
+        let decoded = c.decode(at_limit.as_bytes());
+        assert_eq!(
+            decoded.as_ref().map(|d| d.json().len()),
+            Ok(12),
+            "{at_limit:?} -> {decoded:?}"
+        );
+        assert_eq!(
+            c.decode(past_it.as_bytes()).unwrap_err(),
+            too_large,
+            "{past_it:?}"
+        );
+    }
 }
 
 #[test]
