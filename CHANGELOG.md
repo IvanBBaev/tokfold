@@ -5090,6 +5090,57 @@ documentation a previous fix falsified.
   code, no behaviour and no format change.
 
 ### Tests
+- **The rendering decoder's limits, its empty block and three of its error paths
+  were held by no test at their boundaries.** `decode.rs` (added in `1248650`) was
+  mutation-tested with cargo-mutants 27.1.0 (`--test-workspace true --all-features`,
+  2026-11-28, on the source of `1248650`). It generated 202 mutants: 173 caught, 11
+  unviable, 4 timed out, 13 missed, and 1 never ran because the session ended. That one
+  replaces `i += 1` with `i -= 1` in `Grid::column`; applied by hand, it hangs the suite.
+  The four timeouts replace `+=` with `*=` in a scan loop, so the index never advances.
+  Both a hang and a timeout count as detected. Nine of the thirteen survivors are
+  killed by the tests of `6ee7b7c`:
+  - Five were the size-limit comparisons in `passthrough`, `minified` and `Out::raw`
+    (`>` to `>=` or `==`, and the passthrough guard to `false`). Every limit test decoded
+    an output well under the limit or past it, never exactly at it.
+    `output_of_exactly_the_limit_decodes_on_every_bounded_path` rebuilds exactly the
+    limit and one byte more through JSON Lines passthrough, `min`, `jsonl` and `tbl`.
+  - `block_header`'s leading-zero check (`>` to `>=`) refused `#0`, a valid count no
+    test used. `a_block_of_no_rows_is_an_empty_array` decodes `#0` to `[]` for `tbl`
+    and for `jsonl`.
+  - Three were offsets and a condition in error paths:
+    - an empty cell's offset in `Table::row` (`+` to `*`), held now by a cell three
+      bytes into its row;
+    - `deviating`'s two-brace check (`||` to `&&`), held now by a row with only one of
+      the two braces, on each side;
+    - a later path segment's offset in `Grid::column` (`+` to `-`), held now by an
+      unclosed key in the second segment.
+    Each is a new row of `every_malformed_reason_is_reported_where_it_was_found`, with
+    its offset pinned.
+
+  The other four survivors are equivalent:
+  - The `ArrayEnd if node.depth == 0` guards in `Table::header` and in `refs`'s legend
+    read a list that `tape::parse(list, 1)` has already parsed. That parser refuses
+    anything nested, so every `ArrayEnd` they see is at depth 0, and replacing the
+    guard with `true` changes nothing.
+  - Two mutants make `segment_key` strip the quotes from every quoted segment
+    (the guard to `true`, and its `&&` to `||`). A key is used only to compare segments
+    and in `Grid::emit`, which writes a key back verbatim if it opens with `"` and wraps
+    it in quotes otherwise. The content of a closed string never opens with an
+    unescaped `"`, so stripping more segments emits the same bytes. It also merges no
+    two keys that were distinct: a stripped key never opens with `"`, and the content
+    of a quoted segment that could not have been written bare is never a valid bare
+    segment.
+
+  cargo-mutants never mutates a function named `new`, so the constructors were mutated
+  by hand. Eight were killed. Two are equivalent:
+  - a `Column` starting with the generation mark at `u64::MAX`: the generation counter
+    is incremented before each row and cannot reach that value;
+  - a `Column` starting with a non-empty cell: `mark` always sets a leaf's cell before
+    `emit` reads it.
+
+  `depth_for`, added in `696d6c7` after the run, was mutated by hand too, with four
+  mutants. `decoded_nesting_past_the_limit_is_refused` kills each of them. The
+  production code is unchanged.
 - **E3's entry threshold and its reference parser were held by no test at their
   boundaries.** `encoder/e5_grid.rs` and `encoder/e3_refs.rs` had never been
   mutation-tested. cargo-mutants 27.1.0 (`--test-workspace true --all-features`, on
