@@ -790,11 +790,19 @@ released says so, and names what `0.0.1` does in the same case.
   minified (a passthrough one is the input as written), and a JSON Lines input comes
   back as its records array. Anything else is a `DecodeError`
   (`NotUtf8`, `NotARendering`, `UnknownTag`, `Malformed` with the byte offset and the
-  reason, `BadReference`, `InvalidJson`, `DepthExceeded`, `OutputTooLarge`), never a
+  reason, `BadReference`, `InvalidJson`, `DepthExceeded`, `OutputTooLarge`,
+  `PassthroughTooLarge`), never a
   panic; the rebuilt JSON is validated, nests within the configured depth (one level
   more for a records array) and is refused as soon as it would pass the configured
   input limit plus 2 bytes, so a row count or a constant column cannot expand without
-  bound. The free function applies the default limits, `Compressor::decode` its
+  bound. A passthrough body — the whole text without a sentinel, or what follows a
+  `raw` frame line — is held to the same number on its own length before it is
+  parsed (`PassthroughTooLarge`), and a `raw` frame whose body is neither JSON nor
+  JSON Lines is `Malformed`, since its frame line is a sentinel. What `compress`
+  prints for an input it rejects is that input unchanged and is refused like any
+  other text, except JSON or JSON Lines rejected only for being one or two bytes
+  over the input limit (JSON Lines only when its records array fits). The free
+  function applies the default limits, `Compressor::decode` its
   `Config`'s. It checks each grammar's structure but does not promise to reject every
   body the encoders would not have written. `tokfold expand --rendering` prints what
   `decode` returns with no newline added and exits `3`, printing nothing on stdout,

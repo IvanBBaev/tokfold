@@ -52,8 +52,10 @@
 //! * **Bounded work.** Decoding is linear in the rendering plus the output, and the
 //!   output is refused as soon as it would pass the limit, so a row count or a
 //!   constant column that would expand without bound is
-//!   [`OutputTooLarge`](DecodeError::OutputTooLarge), not an allocation. Nothing is
-//!   preallocated from a count the text states.
+//!   [`OutputTooLarge`](DecodeError::OutputTooLarge), not an allocation; a
+//!   passthrough body longer than the limit is
+//!   [`PassthroughTooLarge`](DecodeError::PassthroughTooLarge) before it is parsed.
+//!   Nothing is preallocated from a count the text states.
 //!
 //! The archive is still the only byte-exact path back: see
 //! [`Compressor::decompress`](crate::Compressor::decompress).
@@ -160,7 +162,15 @@ pub(crate) fn decode_with(
         let at = LEGACY_OPEN.len() + line.len() + 1;
         let body = text.get(at..).unwrap_or_default();
         return match tag {
-            "raw" => passthrough(body, at, limits),
+            // The frame line is a sentinel, so a body that is neither JSON nor JSON
+            // Lines breaks the frame's grammar rather than being "not a rendering".
+            "raw" => passthrough(body, at, limits).map_err(|e| match e {
+                DecodeError::NotARendering { byte_offset, .. } => malformed(
+                    byte_offset,
+                    "a legacy raw frame's body is neither JSON nor JSON Lines",
+                ),
+                other => other,
+            }),
             "min" => minified(body, limits),
             "tbl" => blocks(
                 body,
@@ -233,10 +243,13 @@ fn depth_for(encoder: EncoderId, json: &str, limits: Limits) -> usize {
     }
 }
 
-/// No sentinel: the text is the input itself, one JSON document or JSON Lines.
+/// A passthrough body — no sentinel, or behind a legacy `raw` frame — is the input
+/// itself, one JSON document or JSON Lines. A body longer than the limit is refused
+/// on its length, unparsed (see [`DecodeError::PassthroughTooLarge`]).
 fn passthrough(text: &str, at: usize, limits: Limits) -> Result<Decoded, DecodeError> {
     if text.len() > limits.output {
-        return Err(DecodeError::OutputTooLarge {
+        return Err(DecodeError::PassthroughTooLarge {
+            len: text.len(),
             limit: limits.output,
         });
     }

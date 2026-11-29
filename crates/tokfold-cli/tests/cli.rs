@@ -459,7 +459,8 @@ fn expand_restores_an_archive_whose_bytes_are_not_utf8() {
 /// rendering of it decodes to.
 const WHITESPACE_JSON_MINIFIED: &[u8] = br#"{"service":"gateway","version":"1.4.2","healthy":true,"replicas":3,"endpoints":["https://example.invalid/a","https://example.invalid/b"],"limits":{"cpu":"500m","memory":"512Mi","timeout":30},"labels":{"tier":"edge","owner":"platform"}}"#;
 
-/// What `compress` prints, `expand --rendering` reads back: under every profile, for
+/// What `compress` prints for an input it accepts, `expand --rendering` reads back
+/// (for one it rejects, see the test after the two ceilings): under every profile, for
 /// every input in this file that reaches a distinct encoder, with no newline added: a
 /// sentinel rendering to the input minified, a passthrough rendering to the input as
 /// written, and for JSON Lines to the array of its records. The encoder
@@ -583,19 +584,34 @@ fn expand_rendering_refuses_what_it_cannot_decode() {
 }
 
 /// The two ceilings the CLI README gives `expand --rendering`, at the binary and at
-/// their boundaries: rebuilt JSON up to 16 777 218 bytes (the input ceiling plus a
-/// records array's brackets), nesting up to 512, and 513 for a records array whose
-/// records are each 512 deep. Each refusal exits `3`, emits nothing and prints the
-/// number it checked. Also the `--input` help, which names what it reads either way.
+/// their boundaries: 16 777 218 bytes (the input ceiling plus a records array's
+/// brackets) on the JSON a sentinel rendering rebuilds and on a passthrough text as
+/// read, nesting up to 512, and 513 for a records array whose records are each 512
+/// deep. Each refusal exits `3`, emits nothing and prints the number it checked. Also
+/// the `--input` help, which names what it reads either way.
 #[test]
-fn expand_rendering_applies_both_ceilings_to_what_it_rebuilds() {
+fn expand_rendering_applies_both_ceilings_at_their_boundaries() {
     // A JSON string of `n` bytes is a passthrough rendering that decodes to itself.
     let string_of = |n: usize| format!("\"{}\"", "a".repeat(n - 2)).into_bytes();
     let at = string_of(16_777_218);
     let fits = run_tokfold(&["expand", "--rendering"], &at);
     assert_eq!(fits.status.code(), Some(0));
     assert_eq!(fits.stdout, at);
+    // A passthrough text is refused on its own length, before it is parsed.
     let over = run_tokfold(&["expand", "--rendering"], &string_of(16_777_219));
+    assert_eq!(over.status.code(), Some(3));
+    assert!(over.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&over.stderr),
+        "tokfold: cannot decode standard input as a rendering: passthrough body is 16777219 \
+         bytes, over the 16777218-byte limit\n"
+    );
+    // A sentinel rendering is held to the same number on the JSON it rebuilds.
+    let minified = |n: usize| [b"#tkfd1 min\n".as_slice(), &string_of(n)].concat();
+    let fits = run_tokfold(&["expand", "--rendering"], &minified(16_777_218));
+    assert_eq!(fits.status.code(), Some(0));
+    assert_eq!(fits.stdout, at);
+    let over = run_tokfold(&["expand", "--rendering"], &minified(16_777_219));
     assert_eq!(over.status.code(), Some(3));
     assert!(over.stdout.is_empty());
     assert_eq!(
@@ -632,6 +648,41 @@ fn expand_rendering_applies_both_ceilings_to_what_it_rebuilds() {
         ),
         "{help}"
     );
+}
+
+/// What `compress` prints for an input it rejects is that input unchanged, and
+/// `expand --rendering` refuses it as the CLI README says: text that is not JSON or
+/// JSON Lines, bytes that are not UTF-8, and nesting deeper than 512 each exit `3`
+/// with nothing on stdout and the check that failed on stderr.
+#[test]
+fn expand_rendering_refuses_what_compress_printed_for_an_input_it_rejected() {
+    let deep = format!("{}{}", "[".repeat(513), "]".repeat(513));
+    for (input, reason) in [
+        (
+            b"hello world".to_vec(),
+            "not a tokfold rendering: no sentinel line, and not JSON or JSON Lines (invalid \
+             JSON at byte 0: expected a JSON value)",
+        ),
+        (
+            b"{\"a\":\"\xFF\"}".to_vec(),
+            "rendering is not valid UTF-8 at byte 6",
+        ),
+        (
+            deep.into_bytes(),
+            "decoded nesting depth 513 exceeds limit 512",
+        ),
+    ] {
+        let compressed = run_tokfold(&["compress"], &input);
+        assert_eq!(compressed.status.code(), Some(0), "{reason}");
+        assert_eq!(compressed.stdout, input, "{reason}");
+        let refused = run_tokfold(&["expand", "--rendering"], &compressed.stdout);
+        assert_eq!(refused.status.code(), Some(3), "{reason}");
+        assert!(refused.stdout.is_empty(), "{reason}");
+        assert_eq!(
+            String::from_utf8_lossy(&refused.stderr),
+            format!("tokfold: cannot decode standard input as a rendering: {reason}\n")
+        );
+    }
 }
 
 #[test]

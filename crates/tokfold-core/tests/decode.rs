@@ -243,12 +243,26 @@ fn text_that_is_neither_a_rendering_nor_json_says_where_json_failed() {
             "not a tokfold rendering: no sentinel line, and not JSON or JSON Lines (invalid JSON at byte 0: {msg})"
         )
     );
-    // Behind a legacy `raw` frame the offset counts the frame line.
+}
+
+#[test]
+fn a_legacy_raw_frame_with_a_body_that_is_not_json_is_malformed() {
+    // The frame line is a sentinel, so the text is a rendering whose body breaks the
+    // frame's grammar, not "no sentinel line". The offset counts the frame line and
+    // is where parsing the body as one JSON document failed.
     let frame = "\u{27E6}tkfd:v1:raw\u{27E7}\n";
-    let DecodeError::NotARendering { byte_offset, .. } = err(&format!("{frame}[1,x]")) else {
-        panic!("not NotARendering");
-    };
-    assert_eq!(byte_offset, frame.len() + 3);
+    let reason = "a legacy raw frame's body is neither JSON nor JSON Lines";
+    assert_eq!(
+        malformed(&format!("{frame}[1,x]")),
+        (frame.len() + 3, reason)
+    );
+    assert_eq!(malformed(&format!("{frame}hello")), (frame.len(), reason));
+    // An empty body ends the text where the body would start.
+    assert_eq!(malformed(frame), (frame.len(), reason));
+    assert_eq!(
+        err(&format!("{frame}[1,x]")).to_string(),
+        format!("malformed rendering at byte {}: {reason}", frame.len() + 3)
+    );
 }
 
 #[test]
@@ -639,8 +653,6 @@ fn output_past_the_limit_plus_two_is_refused_for_every_tag() {
         "decoded output exceeds limit 10 bytes"
     );
     for rendering in [
-        "[1,2,3,4,5]",
-        "[1]\n[2]\n[3]\n[4]\n",
         "#tkfd1 min\n[1,2,3,4,5]",
         "#tkfd1 tbl\n\n#2[\"a\"]\n+[1]\n+[2]\n",
         "#tkfd1 jsonl\n\n#2[\"a\"]\n+[1]\n+[2]\n",
@@ -656,6 +668,37 @@ fn output_past_the_limit_plus_two_is_refused_for_every_tag() {
     assert_eq!(c.decode(refs.as_bytes()).unwrap_err(), too_large);
     // At the limit exactly, it decodes.
     assert_eq!(c.decode(b"[1,2,3,4]\n").unwrap().json().len(), 10);
+}
+
+#[test]
+fn a_passthrough_body_past_the_limit_is_refused_on_its_length() {
+    // Refused before it is parsed, so the refusal names the body's length, not an
+    // output: neither JSON, nor JSON Lines whose records array would fit, nor text
+    // that is not JSON at all decodes past it.
+    let c = limited(8);
+    let frame = "\u{27E6}tkfd:v1:raw\u{27E7}\n";
+    for (body, len) in [
+        ("[1,2,3,4,5]", 11),
+        ("[1]\n[2]\n[3]\n[4]\n", 16),
+        // Its records array, `[1,2]`, is 5 bytes.
+        ("1\n\n\n\n\n\n\n\n\n2", 11),
+        ("hello world", 11),
+    ] {
+        let expected = DecodeError::PassthroughTooLarge { len, limit: 10 };
+        assert_eq!(c.decode(body.as_bytes()).unwrap_err(), expected, "{body:?}");
+        let framed = format!("{frame}{body}");
+        assert_eq!(
+            c.decode(framed.as_bytes()).unwrap_err(),
+            expected,
+            "{framed:?}"
+        );
+    }
+    assert_eq!(
+        DecodeError::PassthroughTooLarge { len: 11, limit: 10 }.to_string(),
+        "passthrough body is 11 bytes, over the 10-byte limit"
+    );
+    // At the limit exactly, the same JSON Lines body decodes.
+    assert_eq!(c.decode(b"1\n\n\n\n\n\n\n\n2").unwrap().json(), "[1,2]");
 }
 
 #[test]

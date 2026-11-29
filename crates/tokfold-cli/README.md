@@ -54,7 +54,8 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   file (or standard input) it read; a failure of the output write names the stream
   instead and exits `2`.
   `tokfold expand --rendering` reads a *rendering* instead — the text `compress`
-  printed, or the part of a transcript that holds it — and prints the JSON it
+  printed for an input it accepted, or the part of a transcript that holds it — and
+  prints the JSON it
   describes, with no newline added: semantically equal to the compressed input
   (every value lexeme as written, key order kept) and minified — except a passthrough
   rendering, which is the input itself and comes back as written — and for a JSON
@@ -62,6 +63,14 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   a rendering carries none; only the archive gives the original bytes back. A text it
   cannot decode exits `3` with the reason (`tokfold: cannot decode standard input as
   a rendering: unknown rendering tag "nope"`), and emits nothing.
+  What `compress` prints for an input it *rejects* is that input unchanged, not a
+  rendering, and `expand --rendering` refuses it the same way: text that is not JSON
+  or JSON Lines, bytes that are not UTF-8, and nesting deeper than 512 each exit `3`.
+  The rejected inputs it does read back are JSON and JSON Lines of 16 777 217 or
+  16 777 218 bytes, refused by `compress` for their size alone: a JSON document
+  always comes back as itself, a JSON Lines text only when the records array it
+  rebuilds fits the 16 777 218-byte limit (see
+  [the size ceiling](#the-size-ceiling-is-16-mib-and-reaching-it-is-quiet)).
 - `tokfold stats` — report what a compression pass would achieve, without emitting
   the payload. On the passthrough path the `after` figures are *set* equal to the
   `before` figures, and that is exact: a passthrough rendering is the input itself,
@@ -288,13 +297,20 @@ has neither: it decodes an archive of any size the machine can hold, and an arch
 of a 20 MiB original expands at exit `0` (measured 2026-11-08 on a working-tree build,
 macOS arm64), holding the archive and the output in memory at once.
 
-`expand --rendering` has both, applied to the JSON it rebuilds rather than to what it
-reads. It refuses rebuilt JSON longer than **16 777 218** bytes — the ceiling plus the
-two brackets a JSON Lines input's records array adds — and nesting deeper than 512
-levels, or 513 for a records array, whose records are each held to 512. Either
-refusal exits `3` and emits nothing. Measured 2026-11-28 on a debug build of commit
-`696d6c7`, macOS arm64: a passthrough rendering of 16 777 218 bytes comes back whole
-and one of 16 777 219 is refused ("decoded output exceeds limit 16777218 bytes"); 512
+`expand --rendering` has both, with one number for size: **16 777 218** bytes, the
+ceiling plus the two brackets a JSON Lines input's records array adds. It refuses
+rebuilt JSON longer than that, and a passthrough text — one with no sentinel line, or
+the body after a legacy `⟦tkfd:v1:raw⟧` line — longer than that on its own length,
+before parsing it, so a JSON Lines text whose blank lines would drop out of a shorter
+records array is refused too. A passthrough JSON Lines text within it is then held to
+the limit on the array it rebuilds as well, which can be up to two bytes longer than
+the text. Nesting is refused deeper than 512 levels, or 513 for a records array,
+whose records are each held to 512. Every refusal exits `3` and emits nothing.
+Measured 2026-11-29 on a debug build of the working tree on top of commit `84200d8`,
+macOS arm64: a passthrough rendering of 16 777 218 bytes comes back whole and one of
+16 777 219 is refused ("passthrough body is 16777219 bytes, over the 16777218-byte
+limit"); a `#tkfd1 min` rendering that rebuilds 16 777 218 bytes decodes and one that
+rebuilds 16 777 219 is refused ("decoded output exceeds limit 16777218 bytes"); 512
 nested arrays decode and 513 are refused; two JSON Lines records 512 deep decode into
 an array 513 deep, and two 513 deep are refused. Like every input, the rendering is
 read into memory whole before any of this applies.

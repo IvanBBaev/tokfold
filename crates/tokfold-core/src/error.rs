@@ -192,7 +192,9 @@ pub enum DecodeError {
     #[error("malformed rendering at byte {byte_offset}: {reason}")]
     Malformed {
         /// Byte offset into the rendering of the line, cell or path where the grammar
-        /// was broken, or the rendering's length when the text ended too early.
+        /// was broken, or the rendering's length when the text ended too early. For a
+        /// legacy `raw` frame's body it is where parsing that body as one JSON
+        /// document failed, as for [`NotARendering`](Self::NotARendering).
         byte_offset: usize,
         /// Which rule was broken.
         reason: &'static str,
@@ -239,6 +241,25 @@ pub enum DecodeError {
         /// plus 2, the most a JSON Lines input's records array is longer than the
         /// input (its brackets); or `u32::MAX` when the text cannot be addressed by
         /// the parser's `u32` offsets.
+        limit: usize,
+    },
+
+    /// A passthrough body — the whole text when it opens with no sentinel line, or
+    /// what follows a legacy `⟦tkfd:v1:raw⟧` frame line — is longer than the limit
+    /// [`OutputTooLarge`](Self::OutputTooLarge) names. It is refused on its own
+    /// length, before it is parsed, so this says nothing about what it would decode
+    /// to, or whether it would decode at all. A JSON document passed through decodes
+    /// to itself, so for one the bound is the output's; a JSON Lines body is held to
+    /// it too, although the records array it would rebuild can be shorter (its empty
+    /// and whitespace-only lines drop out). No passthrough rendering
+    /// [`Compressor::compress`](crate::Compressor::compress) writes reaches it: that
+    /// refuses an input longer than
+    /// [`ConfigBuilder::max_input_bytes`](crate::ConfigBuilder::max_input_bytes).
+    #[error("passthrough body is {len} bytes, over the {limit}-byte limit")]
+    PassthroughTooLarge {
+        /// The length of the body in bytes.
+        len: usize,
+        /// The limit in bytes, the same as [`OutputTooLarge`](Self::OutputTooLarge)'s.
         limit: usize,
     },
 }
