@@ -839,6 +839,45 @@ fn compressor_decode_reads_what_that_compressor_writes_at_its_limits() {
     assert!(json_semantically_eq(&input, decoded.json()));
 }
 
+#[test]
+fn a_min_rendering_gives_back_canonical_escapes_and_every_other_the_inputs() {
+    // Minification canonicalizes string escapes in what it writes and the decoder
+    // copies the rendering's lexemes, so a `min` rendering loses the input's escapes
+    // and a `grid` one keeps them. A number keeps its spelling under both.
+    let rows: Vec<String> = (0..12)
+        .map(|i| format!("{{\"id\":{i},\"s\":\"\\u0041\\/{}\",\"n\":1.0E+2}}", i % 2))
+        .collect();
+    let input = format!("[{}]", rows.join(","));
+    let escaped = "\"s\":\"\\u0041\\/0\"";
+    let canonical = "\"s\":\"A/0\"";
+    for (profile, encoder, kept, lost) in [
+        (
+            Profile::Conservative,
+            EncoderId::E1_MINIFY,
+            canonical,
+            escaped,
+        ),
+        (Profile::Balanced, EncoderId::E5_GRID, escaped, canonical),
+        (Profile::Aggressive, EncoderId::E5_GRID, escaped, canonical),
+    ] {
+        let c = Compressor::new(Config::builder().profile(profile).build());
+        let rendering = c.compress(input.as_bytes()).unwrap().rendering;
+        let decoded = decode(rendering.as_bytes()).unwrap();
+        let json = decoded.json();
+        assert_eq!(decoded.encoder(), encoder, "{profile:?}");
+        assert!(
+            json.contains(kept) && !json.contains(lost),
+            "{profile:?}: {json}"
+        );
+        assert_eq!(
+            json.matches("\"n\":1.0E+2").count(),
+            12,
+            "{profile:?}: {json}"
+        );
+        assert!(json_semantically_eq(&input, json), "{profile:?}: {json}");
+    }
+}
+
 // ---------------------------------------------------------------- no input panics
 
 /// The decode contract for text that is not a rendering compress wrote: an error,

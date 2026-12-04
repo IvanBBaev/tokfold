@@ -10,16 +10,21 @@
 //! # What it returns
 //!
 //! The JSON the rendering describes, **semantically equal to the input, not
-//! necessarily equal to its bytes**. Every value lexeme is copied verbatim, so numbers
-//! keep their spelling (`1.0` stays `1.0`), strings their escapes, objects their key
-//! order and duplicate keys; what is lost is the input's insignificant whitespace,
+//! necessarily equal to its bytes**. Every value lexeme is copied verbatim from the
+//! rendering, so numbers keep the input's spelling (`1.0` stays `1.0`) and objects
+//! their key order and duplicate keys, whichever encoder wrote it. Strings keep the
+//! input's escapes under every encoder but one: minification canonicalizes string
+//! escapes before the decoder sees them, so a `min` rendering writes, and gives back,
+//! `"\u0041\/"` as `"A/"`. It leaves two kinds of string as written: one that
+//! [`never_compress`](crate::never_compress) protects, and one holding a lone surrogate
+//! escape. What is lost besides is the input's insignificant whitespace,
 //! because every encoder but passthrough writes minified JSON. A passthrough rendering
 //! of one document is the input itself and comes back byte for byte. For each tag:
 //!
 //! | rendering | [`Decoded::encoder`] | [`Decoded::json`] |
 //! |---|---|---|
 //! | no sentinel (passthrough) | [`EncoderId::PASSTHROUGH`] | the text itself when it is one JSON document; the records array when it is JSON Lines |
-//! | `#tkfd1 min` | [`EncoderId::E1_MINIFY`] | the body, which is the minified input |
+//! | `#tkfd1 min` | [`EncoderId::E1_MINIFY`] | the body, which is the minified input with its string escapes canonicalized |
 //! | `#tkfd1 tbl` | [`EncoderId::E2_TABULAR`] | the minified input |
 //! | `#tkfd1 jsonl` | [`EncoderId::E4_JSONL`] | the minified records array |
 //! | `#tkfd1 grid` | [`EncoderId::E5_GRID`] | the minified input |

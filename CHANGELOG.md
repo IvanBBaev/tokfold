@@ -786,7 +786,9 @@ released says so, and names what `0.0.1` does in the same case.
   `⟦tkfd:v1:<tag>⟧` frames written before that sentinel (`raw`, `min`, `tbl`,
   `jsonl`). It returns a `Decoded` (`encoder()`, `json()`, `into_json()`) whose JSON
   is semantically equal to the compressed input, not necessarily equal to its bytes:
-  value lexemes are copied verbatim, every rendering but passthrough comes back
+  value lexemes are copied from the rendering verbatim — so as the input wrote them,
+  except the string escapes a `min` rendering has already canonicalized
+  (`"\u0041"` comes back as `"A"`) — every rendering but passthrough comes back
   minified (a passthrough one is the input as written), and a JSON Lines input comes
   back as its records array. Anything else is a `DecodeError`
   (`NotUtf8`, `NotARendering`, `UnknownTag`, `Malformed` with the byte offset and the

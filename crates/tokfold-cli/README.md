@@ -57,7 +57,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   printed for an input it accepted, or the part of a transcript that holds it — and
   prints the JSON it
   describes, with no newline added: semantically equal to the compressed input
-  (every value lexeme as written, key order kept) and minified — except a passthrough
+  (every value lexeme as the input wrote it, except a string escape a `min` rendering
+  has already canonicalized — `"\u0041"` comes back as `"A"` — and key order kept)
+  and minified — except a passthrough
   rendering, which is the input itself and comes back as written — and for a JSON
   Lines input the array of its records, each record as the rendering holds it. It is not byte-exact and checks no checksum, since
   a rendering carries none; only the archive gives the original bytes back. A text it
