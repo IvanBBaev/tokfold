@@ -40,6 +40,9 @@ const MAX_INPUT_BYTES: usize = 4096;
 /// The depth limit both halves run under: below the oracle's own cap, above every
 /// document's nesting.
 const MAX_DEPTH: usize = 16;
+/// The line that opens a passthrough rendering written before the `#tkfd1 <tag>`
+/// sentinel; its body is the passthrough text.
+const RAW_FRAME_LINE: &[u8] = "⟦tkfd:v1:raw⟧\n".as_bytes();
 
 static COMPRESSOR: OnceLock<Compressor> = OnceLock::new();
 static RENDERINGS: OnceLock<Vec<Written>> = OnceLock::new();
@@ -181,11 +184,15 @@ fn bounded(bytes: &[u8]) -> Option<(EncoderId, String)> {
         "decoded {} bytes under a {MAX_INPUT_BYTES}-byte limit",
         json.len()
     );
-    // A records array is the only output one level deeper than the limit: E4's
-    // always, passthrough's when the text was JSON Lines rather than one document,
-    // which is exactly when what came back is not the text itself.
-    let records = decoded.encoder() == EncoderId::E4_JSONL
-        || (decoded.encoder() == EncoderId::PASSTHROUGH && json.as_bytes() != bytes);
+    // A records array is the only output allowed one level deeper than the limit.
+    // From E4 that is an output that opens with `[`: a record-encoder body edited
+    // into an object gets no extra level. From passthrough it is the output of a
+    // JSON Lines body, which is exactly when what came back is not that body: the
+    // whole text, or what follows a legacy `raw` frame line. Comparing with the whole
+    // text would count a framed single document as records.
+    let body = bytes.strip_prefix(RAW_FRAME_LINE).unwrap_or(bytes);
+    let records = (decoded.encoder() == EncoderId::E4_JSONL && json.starts_with('['))
+        || (decoded.encoder() == EncoderId::PASSTHROUGH && json.as_bytes() != body);
     let depth = if records { MAX_DEPTH + 1 } else { MAX_DEPTH };
     assert!(
         tape::parse(json, depth).is_ok(),

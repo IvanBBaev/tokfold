@@ -5100,6 +5100,23 @@ documentation a previous fix falsified.
   code, no behaviour and no format change.
 
 ### Tests
+- **The `decode` fuzz target checked the depth promise more loosely than the decoder
+  makes it.** The target allowed one extra level of nesting to every output of a
+  `jsonl` rendering and to every passthrough output that differed from the whole
+  input. `tokfold_core::decode` grants that level only to a records array: a `jsonl`
+  output that opens with `[` (a `jsonl` body edited into an object gets none), or a
+  JSON Lines body passed through. A legacy `⟦tkfd:v1:raw⟧` frame around one document
+  always differs from the whole input, so the target counted it as records. The
+  target now checks the rule the module docs state, comparing a passthrough output
+  with the body after any `raw` frame line. Two new seeds in `fuzz/seeds/decode/`
+  reach the difference: `jsonl-object-17.txt`, a `jsonl` body edited into an object
+  that nests a block 17 levels deep, and `legacy-raw-17.txt`, one document 17 levels
+  deep behind a `raw` frame line. Under the target's depth limit of 16 the decoder
+  refuses both as `DepthExceeded`. Each was checked against a hand-made mutant of
+  `decode.rs` that grants the extra level: one mutant drops the `[` check from the
+  `jsonl` depth, and one lets a `raw` body parse one level deeper. Each mutant
+  accepts its seed. The new target fails on it, and the old target let it through.
+  Fuzzing only; the decoder is unchanged.
 - **The rendering decoder's limits, its empty block and three of its error paths
   were held by no test at their boundaries.** `decode.rs` (added in `1248650`) was
   mutation-tested with cargo-mutants 27.1.0 (`--test-workspace true --all-features`,

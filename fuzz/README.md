@@ -130,21 +130,21 @@ oracle's half of a check is skipped, and the code under test still runs.
 
 `seeds/` holds two kinds of input.
 
-104 hand-built inputs, spread over the six `seeds/<target>/` directories. Seventy of
+106 hand-built inputs, spread over the six `seeds/<target>/` directories. Seventy of
 them come from fourteen originals -- seven JSON documents (`object`, `table` a
 table-shaped array, `pretty` pretty-printed, `scalar`, `number`, `nested`, `empty` an
 empty object) and seven MCP sessions (handshake, discover, compress, estimate,
 decompress, batch and a malformed line) -- each copied once per selector byte the target
 is worth driving under. That is what turns fourteen originals into seventy files; each
 table's `Selector byte` column was read off the files, and what each one selects follows
-from "Selector bytes". The other 34 carry no document at all. Six are the
+from "Selector bytes". The other 36 carry no document at all. Six are the
 `patch-*.bin` files under `seeds/decompress/`, three and four bytes each, and each one
-names a branch of `decompress` by derivation rather than a document. The other 28 are
+names a branch of `decompress` by derivation rather than a document. The other 30 are
 `seeds/decode/`, which holds renderings and edits to renderings, not documents:
 
 | Directory | Files | Originals x selectors | Selector byte, and what it selects |
 |---|---:|---|---|
-| `seeds/decode/` | 28 | none: 9 renderings, plus 19 edit inputs | The nine text files are renderings, one per tag (`passthrough.json`, `passthrough.jsonl`, `min.txt`, `tbl.txt`, `refs.txt`, `jsonl.txt`, `grid.txt`), plus `legacy-tbl.txt` in the `⟦tkfd:v1:tbl⟧` frame 0.0.1 wrote and `grid-amplify.txt`, 70 empty grid rows under a 60-character constant column: 223 bytes that decode to 4 831 (measured with `tokfold expand --rendering`), past the target's 4 096 + 2, so the first half reaches `OutputTooLarge`. The first half decodes each as written; the second reads its first byte as a selector like any other input. `patch-noop-0.bin` to `patch-noop-15.bin` are `N 0x00 0x00`: an overwrite of rendering `N` (modulo the count) with nothing, so each drives the unedited-rendering assertion. `patch-insert.bin` (`0xC3 0x00 0x08 #`), `patch-truncate.bin` (`0x83 0x00 0x10`) and `patch-overwrite.bin` (`0x05 0x00 0x0C $`) insert, cut and overwrite one rendering each |
+| `seeds/decode/` | 30 | none: 9 renderings, 2 depth probes, plus 19 edit inputs | Nine of the text files are renderings, one per tag (`passthrough.json`, `passthrough.jsonl`, `min.txt`, `tbl.txt`, `refs.txt`, `jsonl.txt`, `grid.txt`), plus `legacy-tbl.txt` in the `⟦tkfd:v1:tbl⟧` frame 0.0.1 wrote and `grid-amplify.txt`, 70 empty grid rows under a 60-character constant column: 223 bytes that decode to 4 831 (measured with `tokfold expand --rendering`), past the target's 4 096 + 2, so the first half reaches `OutputTooLarge`. The other two are depth probes that no encoder writes: `jsonl-object-17.txt`, a `jsonl` body edited into an object that nests a block 17 levels deep, and `legacy-raw-17.txt`, one document 17 levels deep behind a `⟦tkfd:v1:raw⟧` frame line. Neither output is a records array, so both are `DepthExceeded` under the target's depth limit of 16, and a decoder that granted either the records array's extra level fails the first half's depth check. The first half decodes each as written; the second reads its first byte as a selector like any other input. `patch-noop-0.bin` to `patch-noop-15.bin` are `N 0x00 0x00`: an overwrite of rendering `N` (modulo the count) with nothing, so each drives the unedited-rendering assertion. `patch-insert.bin` (`0xC3 0x00 0x08 #`), `patch-truncate.bin` (`0x83 0x00 0x10`) and `patch-overwrite.bin` (`0x05 0x00 0x0C $`) insert, cut and overwrite one rendering each |
 | `seeds/decompress/` | 13 | 7 documents x 1, plus 6 branch inputs | The seven `.tkfd` files choose nothing: each is a valid archive of one document, not the document, and the second half reads its selector off the archive's own leading bytes -- which, since every archive opens with `TKFD`, is the *same* selector for all seven. The six `patch-*.bin` files are three or four bytes: a selector, a two-byte offset, and in four of the six one replacement byte. All thirteen select document index 2, which is the `decompress` target's own third document and not the `table` original in this directory. Derivations and the branch each one reaches: "What the thirteen `decompress` seeds reach" |
 | `seeds/mcp_json/` | 7 | 7 documents x 1 | none: the target reads the whole input as text |
 | `seeds/tape_parse/` | 14 | 7 documents x 2 | `0x80` (`<doc>.json`): the unbounded parse alone, no bounded one. `0x02` (`<doc>-d2.json`): a bounded parse at depth limit 2 beside it |
@@ -155,8 +155,8 @@ Re-derive any row of that table with the imported cases excluded, because one of
 them collides with the selector suffix: `find seeds/roundtrip -name '*-01.json'`
 gives eight files, the eighth being `jsonts-n_number_-01.json`, an imported case
 whose own name ends in `-01`. `! -name 'jsonts-*'` gives the seven the table
-claims, and the same exclusion is what makes the `Files` column come out at 28, 13,
-7, 14, 28 and 14 rather than 28, 13, 323, 330, 344 and 330.
+claims, and the same exclusion is what makes the `Files` column come out at 30, 13,
+7, 14, 28 and 14 rather than 30, 13, 323, 330, 344 and 330.
 
 1 264 files named `jsonts-*`, 17 040 bytes in total: 316 of the 318 cases in the
 [JSONTestSuite](https://github.com/nst/JSONTestSuite) `test_parsing/` directory
