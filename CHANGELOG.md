@@ -19,6 +19,20 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Fixed
 
+- **No gate checked the formatting of the `fuzz/` workspace, and two of its targets
+  were not formatted.** `fuzz/` is its own cargo workspace and not a member of the root
+  one, so `ci.yml`'s `cargo fmt --all --check` never reaches it. `decode.rs` and
+  `roundtrip.rs` in `fuzz/fuzz_targets/` had been failing
+  `cargo fmt --manifest-path fuzz/Cargo.toml --check` since `1248650`. Both are now
+  formatted, which changes their layout and nothing else. The `fmt` job runs that
+  command as a second step. It runs on stable, because rustfmt does not need the
+  nightly toolchain that building the targets needs, and it resolves no dependency
+  graph: it passes offline with an empty `CARGO_HOME`. The job legend at the top of
+  `ci.yml` quotes both steps. The `--locked` paragraph there counted 16 cargo
+  invocations, and five of them without `--locked`. The first count had been false
+  since `1c685ea` added the examples loop. Its own command now finds 18 invocations,
+  six of them without `--locked`. The new step is one of the six, and it is exempt for
+  the same reason as the other `cargo fmt` check: it has no graph to lock.
 - **On macOS, a `/dev/fd/N` spelling is no longer asked its file type by `stat`.**
   macOS answers a `stat` of `/dev/fd/N` from one `fdesc` node shared with every other
   process's descriptor `N`, and while another process `stat`s its own descriptor 3 the

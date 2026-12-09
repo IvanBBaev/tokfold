@@ -13,6 +13,7 @@
 #   actionlint  -- lints this workflow itself, so a malformed job fails loudly
 #                  instead of being skipped or ignored by the runner
 #   fmt         -- cargo fmt --all --check
+#                  cargo fmt --manifest-path fuzz/Cargo.toml --check
 #   clippy      -- cargo clippy --workspace --all-targets --all-features
 #                  --locked -- -D warnings
 #   docs        -- cargo doc --workspace --all-features --no-deps --locked,
@@ -25,14 +26,15 @@
 #                  nightly and runs each for 60 seconds, or for 600 seconds
 #                  on a scheduled or manual run (see that job)
 #
-# Where a line above gives a command, it is that job's `run:` verbatim (the
-# `docs` line names its RUSTDOCFLAGS separately, because that one is an
-# environment variable and not an argument), so a reader can paste it and get
-# what the runner gets. The shortened spellings this list carried until
-# 2026-09-22 were not shorter ways of saying the same thing: the one it gave for
-# clippy, `cargo clippy --all-targets --all-features -D warnings`, is refused by
-# cargo outright -- "unexpected argument '-D' found", because `-D warnings` is an
-# argument for the lint driver and has to follow a `--`. A legend nobody can run
+# Where a line above gives a command, it is that job's `run:` verbatim (`fmt`
+# runs two, and gives one per line; the `docs` line names its RUSTDOCFLAGS
+# separately, because that one is an environment variable and not an
+# argument), so a reader can paste it and get what the runner gets. The
+# shortened spellings this list carried until 2026-09-22 were not shorter ways
+# of saying the same thing: the one it gave for clippy, `cargo clippy
+# --all-targets --all-features -D warnings`, is refused by cargo outright --
+# "unexpected argument '-D' found", because `-D warnings` is an argument for
+# the lint driver and has to follow a `--`. A legend nobody can run
 # cannot be checked against the job it claims to summarize, which is the only
 # thing a legend is for. Four lines describe rather than quote: `doc-drift`,
 # `launcher` and `fuzz` point at their own job (`fuzz` has five `run:` steps and
@@ -117,14 +119,15 @@
 # Every cargo invocation that resolves a dependency graph passes `--locked`: CI
 # must fail when the committed Cargo.lock no longer matches the manifests,
 # instead of silently resolving a fresh graph that nobody has reviewed or
-# audited. Five invocations in this file carry no `--locked`, and not one of
-# the five is an exception to that rule. Check it with
+# audited. Six invocations in this file carry no `--locked`, and not one of
+# the six is an exception to that rule. Check it with
 #
 #   grep -n 'cargo ' .github/workflows/ci.yml | grep -v '#' | grep -v 'Cache cargo'
 #
-# which lists 16 invocations today, and again with `| grep -v -- --locked`, which
-# leaves those five. One of them is outside the rule: `cargo fmt --all --check`
-# never touches the graph, so it has no graph to lock. The other four cannot take
+# which lists 18 invocations today, and again with `| grep -v -- --locked`, which
+# leaves those six. Two of them are outside the rule: the two `cargo fmt` checks
+# never touch the graph, so they have no graph to lock (the `fuzz/` one passes
+# offline with an empty CARGO_HOME). The other four cannot take
 # the flag. `cargo audit` rejects it outright (it reads the committed Cargo.lock
 # directly), as its own job comment explains. `cargo fuzz` (0.13.2) has no such
 # option on `build`, `run` or `list`, and the `fuzz` job runs all three -- so it
@@ -301,6 +304,12 @@ jobs:
 
       - name: Format check
         run: cargo fmt --all --check
+
+      - name: Format check (fuzz workspace)
+        # `fuzz/` is its own workspace and not a member of the root one, so
+        # `--all` above never reaches it. Stable rustfmt formats it like any
+        # other crate; only building and running the targets needs nightly.
+        run: cargo fmt --manifest-path fuzz/Cargo.toml --check
 
   clippy:
     if: github.event_name != 'schedule'

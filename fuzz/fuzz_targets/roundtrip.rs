@@ -94,7 +94,11 @@ fuzz_target!(|data: &[u8]| {
             let decoded = compressor
                 .decode(artifact.rendering.as_bytes())
                 .expect("a rendering compress just wrote does not decode");
-            assert_eq!(decoded.encoder(), stats.encoder, "decode named another encoder");
+            assert_eq!(
+                decoded.encoder(),
+                stats.encoder,
+                "decode named another encoder"
+            );
             if oracle_valid(text) == Some(true) {
                 if let Some(eq) = oracle_eq(text, decoded.json()) {
                     assert!(eq, "the rendering decodes to other JSON");

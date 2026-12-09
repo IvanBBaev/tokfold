@@ -89,9 +89,7 @@ fn documents() -> Vec<(String, String)> {
 
     let nested: Vec<String> = (0..6)
         .map(|row| {
-            format!(
-                r#"{{"id":{row},"user":{{"name":"u{row}","tags":["a","b"]}},"score":{row}.5}}"#
-            )
+            format!(r#"{{"id":{row},"user":{{"name":"u{row}","tags":["a","b"]}},"score":{row}.5}}"#)
         })
         .collect();
     let nested = format!(r#"{{"page":1,"items":[{}]}}"#, nested.join(","));
@@ -119,7 +117,10 @@ fn documents() -> Vec<(String, String)> {
 
     vec![
         ("{}".to_owned(), "{}".to_owned()),
-        ("{\"a\":1}\n{\"a\":2}\n".to_owned(), "[{\"a\":1},{\"a\":2}]".to_owned()),
+        (
+            "{\"a\":1}\n{\"a\":2}\n".to_owned(),
+            "[{\"a\":1},{\"a\":2}]".to_owned(),
+        ),
         (pretty.clone(), pretty),
         (table.clone(), table),
         (sparse.clone(), sparse),
@@ -134,7 +135,11 @@ fn documents() -> Vec<(String, String)> {
 fn renderings() -> &'static [Written] {
     RENDERINGS.get_or_init(|| {
         let mut written: Vec<Written> = Vec::new();
-        for profile in [Profile::Conservative, Profile::Balanced, Profile::Aggressive] {
+        for profile in [
+            Profile::Conservative,
+            Profile::Balanced,
+            Profile::Aggressive,
+        ] {
             let compressor = Compressor::new(
                 Config::builder()
                     .profile(profile)
