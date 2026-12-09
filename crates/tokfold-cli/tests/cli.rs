@@ -532,7 +532,7 @@ fn expand_rendering_reads_back_what_compress_printed() {
 fn expand_rendering_refuses_what_it_cannot_decode() {
     let refused = run_tokfold(&["expand", "--rendering"], b"#tkfd1 nope\n");
     assert_eq!(refused.status.code(), Some(3));
-    assert!(refused.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&refused.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&refused.stderr),
         "tokfold: cannot decode standard input as a rendering: unknown rendering tag \"nope\"\n"
@@ -542,7 +542,7 @@ fn expand_rendering_refuses_what_it_cannot_decode() {
     // itself, and that is no rendering of anything.
     let not_json = run_tokfold(&["expand", "--rendering"], b"this is not json at all");
     assert_eq!(not_json.status.code(), Some(3));
-    assert!(not_json.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&not_json.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&not_json.stderr),
         "tokfold: cannot decode standard input as a rendering: not a tokfold rendering: no \
@@ -552,7 +552,7 @@ fn expand_rendering_refuses_what_it_cannot_decode() {
 
     let empty = run_tokfold(&["expand", "--rendering"], b"");
     assert_eq!(empty.status.code(), Some(3));
-    assert!(empty.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&empty.stdout), "");
 
     let dir = scratch_dir("expand-rendering-refuses");
     let archive = dir.join("a.tkfd");
@@ -572,7 +572,7 @@ fn expand_rendering_refuses_what_it_cannot_decode() {
     let from_archive =
         run_tokfold_without_stdin(&["expand", "--rendering", "-i", path_str(&archive)]);
     assert_eq!(from_archive.status.code(), Some(3));
-    assert!(from_archive.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&from_archive.stdout), "");
     let stderr = String::from_utf8_lossy(&from_archive.stderr);
     assert!(
         stderr.starts_with(&format!(
@@ -600,7 +600,7 @@ fn expand_rendering_applies_both_ceilings_at_their_boundaries() {
     // A passthrough text is refused on its own length, before it is parsed.
     let over = run_tokfold(&["expand", "--rendering"], &string_of(16_777_219));
     assert_eq!(over.status.code(), Some(3));
-    assert!(over.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&over.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&over.stderr),
         "tokfold: cannot decode standard input as a rendering: passthrough body is 16777219 \
@@ -613,7 +613,7 @@ fn expand_rendering_applies_both_ceilings_at_their_boundaries() {
     assert_eq!(fits.stdout, at);
     let over = run_tokfold(&["expand", "--rendering"], &minified(16_777_219));
     assert_eq!(over.status.code(), Some(3));
-    assert!(over.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&over.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&over.stderr),
         "tokfold: cannot decode standard input as a rendering: decoded output exceeds limit \
@@ -632,7 +632,7 @@ fn expand_rendering_applies_both_ceilings_at_their_boundaries() {
     for too_deep in [nested(513), format!("{0}\n{0}\n", nested(513))] {
         let over = run_tokfold(&["expand", "--rendering"], too_deep.as_bytes());
         assert_eq!(over.status.code(), Some(3));
-        assert!(over.stdout.is_empty());
+        assert_eq!(String::from_utf8_lossy(&over.stdout), "");
         assert_eq!(
             String::from_utf8_lossy(&over.stderr),
             "tokfold: cannot decode standard input as a rendering: decoded nesting depth 513 \
@@ -5216,9 +5216,9 @@ fn hook_honours_the_profile_flag() {
     let event = hook_event(std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8 fixture"));
     let out = run_tokfold(&["hook", "--profile", "conservative"], &event);
     assert_eq!(out.status.code(), Some(0));
-    assert!(out.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     let out = run_tokfold(&["hook", "--profile", "balanced"], &event);
-    assert!(!out.stdout.is_empty());
+    assert_ne!(String::from_utf8_lossy(&out.stdout), "");
 }
 
 /// A table array the byte rule and the token rule disagree on: its grid rendering is
@@ -5394,7 +5394,7 @@ fn an_undeliverable_hook_reply_still_exits_zero_but_print_config_does_not() {
         "{}",
         String::from_utf8_lossy(&hook.stderr)
     );
-    assert!(hook.stderr.is_empty());
+    assert_eq!(String::from_utf8_lossy(&hook.stderr), "");
 
     // The input side's mirror: a standard input open for writing only is a read
     // failure, which every payload subcommand reports with `2`. A hook stays silent.
@@ -5413,7 +5413,7 @@ fn an_undeliverable_hook_reply_still_exits_zero_but_print_config_does_not() {
         "{}",
         String::from_utf8_lossy(&unreadable.stderr)
     );
-    assert!(unreadable.stderr.is_empty());
+    assert_eq!(String::from_utf8_lossy(&unreadable.stderr), "");
     assert!(
         fs::read(dir.join("out2"))
             .expect("read the sink")
@@ -5979,7 +5979,7 @@ fn bench_never_opens_a_fifo_or_follows_a_link() {
 
     let out = run_bench(&[path_str(&fifo)]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(out.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
         format!(
@@ -5997,7 +5997,7 @@ fn bench_refuses_a_tree_without_transcripts() {
     fs::write(dir.join("notes.txt"), "x").expect("write notes");
     let out = run_bench(&[path_str(&dir)]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(out.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
         format!("tokfold: no .jsonl transcript under {}\n", dir.display())
@@ -6005,7 +6005,7 @@ fn bench_refuses_a_tree_without_transcripts() {
 
     let out = run_bench(&["/nonexistent/tokfold-bench-tree"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(out.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 }
 
 /// A build without the `tiktoken` feature refuses an exact tokenizer on `bench` with

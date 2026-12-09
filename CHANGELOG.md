@@ -19,6 +19,19 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Fixed
 
+- **CI's `clippy` job had failed on every push since `1c685ea`.** Clippy 1.100.0,
+  the stable toolchain `ci.yml` installs, added the `assert_is_empty` lint. It fires on
+  an `assert!(x.is_empty())` or `assert!(!x.is_empty())` that carries no message, and
+  the job's `-D warnings` makes it an error. `92e49f8` was green under the same clippy.
+  The push of `1c685ea` brought the first seven such asserts in
+  `crates/tokfold-cli/tests/cli.rs`: four from the hook tests of `56ac228` and three
+  from the bench tests of `7de2309`. Later commits added seven more: four in `1248650`,
+  two in `e53bacf` and one in `feed9ba`. All fourteen now compare the bytes, read as
+  text, with `""`. The condition is unchanged, because lossy text is empty exactly when
+  the bytes are, and a failure now prints what the stream held. The weekly scheduled run
+  skips the `clippy` job along with every other push-only job, so `main` showed green
+  scheduled runs throughout. The pushes since `1c685ea` were red on `clippy` alone,
+  except `a21a26a`, which was also red on one test, a race in a test helper.
 - **No gate checked the formatting of the `fuzz/` workspace, and two of its targets
   were not formatted.** `fuzz/` is its own cargo workspace and not a member of the root
   one, so `ci.yml`'s `cargo fmt --all --check` never reaches it. `decode.rs` and
