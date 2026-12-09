@@ -57,6 +57,13 @@ const SENTINEL_PREFIX: &[u8] = b"#tkfd1 ";
 
 /// Run the built `tokfold` binary with `args`, feeding `stdin_bytes` on standard
 /// input, and capture its output and exit status.
+///
+/// A `BrokenPipe` on that write is not a failure of the test: a command refused on
+/// its arguments (`stats --tokenizer cl100k` in a build without `tiktoken`) exits
+/// without reading standard input, and when it exits before the write lands, the
+/// write fails. That race failed the 1.85 default-features leg of CI once, on
+/// `a21a26a`. What the child did is still in the returned `Output`, and every caller
+/// asserts on that; any other write error still panics.
 fn run_tokfold(args: &[&str], stdin_bytes: &[u8]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tokfold"))
         .args(args)
@@ -65,12 +72,18 @@ fn run_tokfold(args: &[&str], stdin_bytes: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn tokfold");
-    child
+    let written = child
         .stdin
         .take()
         .expect("child stdin")
-        .write_all(stdin_bytes)
-        .expect("write child stdin");
+        .write_all(stdin_bytes);
+    if let Err(error) = written {
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe,
+            "write child stdin: {error}"
+        );
+    }
     child.wait_with_output().expect("wait for tokfold")
 }
 
@@ -78,8 +91,9 @@ fn run_tokfold(args: &[&str], stdin_bytes: &[u8]) -> Output {
 ///
 /// Every test that feeds the binary through `--input` wants this rather than
 /// `run_tokfold`: the child never reads stdin, so a piped-and-written stdin races the
-/// child's exit and can fail the *parent's* write with `BrokenPipe`. Handing the child
-/// `/dev/null` removes the race without hiding anything the test cares about.
+/// child's exit and can fail the *parent's* write with `BrokenPipe`, which
+/// `run_tokfold` then has to tolerate. Handing the child `/dev/null` removes the race
+/// without hiding anything the test cares about.
 fn run_tokfold_without_stdin(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tokfold"))
         .args(args)

@@ -32,6 +32,16 @@ released says so, and names what `0.0.1` does in the same case.
   skips the `clippy` job along with every other push-only job, so `main` showed green
   scheduled runs throughout. The pushes since `1c685ea` were red on `clippy` alone,
   except `a21a26a`, which was also red on one test, a race in a test helper.
+- **A CLI test could fail on a race in its helper.** `run_tokfold` in
+  `crates/tokfold-cli/tests/cli.rs` wrote the test's standard input to the child and
+  panicked on any write error. A command refused on its arguments exits without reading
+  standard input — `stats --tokenizer cl100k` in a build without `tiktoken` does — and
+  when it exits before the write lands, the write fails with `BrokenPipe`. That failed
+  `stats_refuses_an_exact_tokenizer_this_build_lacks` on the 1.85 default-features leg
+  of the push of `a21a26a` (`write child stdin: … BrokenPipe`); every later push passed
+  it. The helper now tolerates `BrokenPipe` on that write and still panics on any other
+  write error; what the child did is still in the returned output, and every caller
+  asserts on that.
 - **No gate checked the formatting of the `fuzz/` workspace, and two of its targets
   were not formatted.** `fuzz/` is its own cargo workspace and not a member of the root
   one, so `ci.yml`'s `cargo fmt --all --check` never reaches it. `decode.rs` and
