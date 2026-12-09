@@ -130,14 +130,23 @@ oracle's half of a check is skipped, and the code under test still runs.
 
 `seeds/` holds two kinds of input.
 
-106 hand-built inputs, spread over the six `seeds/<target>/` directories. Seventy of
+109 hand-built inputs, spread over the six `seeds/<target>/` directories. Seventy of
 them come from fourteen originals -- seven JSON documents (`object`, `table` a
 table-shaped array, `pretty` pretty-printed, `scalar`, `number`, `nested`, `empty` an
 empty object) and seven MCP sessions (handshake, discover, compress, estimate,
 decompress, batch and a malformed line) -- each copied once per selector byte the target
 is worth driving under. That is what turns fourteen originals into seventy files; each
 table's `Selector byte` column was read off the files, and what each one selects follows
-from "Selector bytes". The other 36 carry no document at all. Six are the
+from "Selector bytes". Three more are documents chosen for the encoder they reach,
+under `seeds/roundtrip/` only: under the target's four selectors the seven originals
+are written as passthrough, `min` or `grid` and nothing else, so `sparse-01.json`
+(24 objects in six four-key shapes, which E5 declines and E2 renders as `tbl`),
+`lines-01.json` (six JSON Lines records, `jsonl`) and `refs-02.json` (twelve rows
+whose two string fields each take one of two values, `refs` under the aggressive
+profile) carry the other three encoders' paths into the corpus from the first run.
+Measured with `-runs=0` on 2026-12-09 (`nightly-2026-09-28`), the three raise the
+initial coverage of `seeds/roundtrip/` from 2 707 edges to 3 268. The other 36 carry
+no document at all. Six are the
 `patch-*.bin` files under `seeds/decompress/`, three and four bytes each, and each one
 names a branch of `decompress` by derivation rather than a document. The other 30 are
 `seeds/decode/`, which holds renderings and edits to renderings, not documents:
@@ -148,15 +157,16 @@ names a branch of `decompress` by derivation rather than a document. The other 3
 | `seeds/decompress/` | 13 | 7 documents x 1, plus 6 branch inputs | The seven `.tkfd` files choose nothing: each is a valid archive of one document, not the document, and the second half reads its selector off the archive's own leading bytes -- which, since every archive opens with `TKFD`, is the *same* selector for all seven. The six `patch-*.bin` files are three or four bytes: a selector, a two-byte offset, and in four of the six one replacement byte. All thirteen select document index 2, which is the `decompress` target's own third document and not the `table` original in this directory. Derivations and the branch each one reaches: "What the thirteen `decompress` seeds reach" |
 | `seeds/mcp_json/` | 7 | 7 documents x 1 | none: the target reads the whole input as text |
 | `seeds/tape_parse/` | 14 | 7 documents x 2 | `0x80` (`<doc>.json`): the unbounded parse alone, no bounded one. `0x02` (`<doc>-d2.json`): a bounded parse at depth limit 2 beside it |
-| `seeds/roundtrip/` | 28 | 7 documents x 4 | `0x00` (`<doc>-00.json`): conservative, no override. `0x01` (`-01`): balanced. `0x02` (`-02`): aggressive. `0x84` (`-84`): conservative with `min_saving_bps` overridden to 0 -- the do-no-harm gate off -- and `max_depth` lowered to 4 |
+| `seeds/roundtrip/` | 31 | 7 documents x 4, plus 3 encoder inputs | `0x00` (`<doc>-00.json`): conservative, no override. `0x01` (`-01`): balanced. `0x02` (`-02`): aggressive. `0x84` (`-84`): conservative with `min_saving_bps` overridden to 0 -- the do-no-harm gate off -- and `max_depth` lowered to 4. The three encoder inputs use the same suffixes: `sparse-01.json` and `lines-01.json` balanced, `refs-02.json` aggressive |
 | `seeds/mcp_handle_line/` | 14 | 7 sessions x 2 | `0x00` (`<session>.txt`): the 32 MiB frame limit. `0x50` (`<session>-small.txt`): a 351-byte limit, from `95 + 16 * (0x50 - 64)` |
 
 Re-derive any row of that table with the imported cases excluded, because one of
 them collides with the selector suffix: `find seeds/roundtrip -name '*-01.json'`
-gives eight files, the eighth being `jsonts-n_number_-01.json`, an imported case
-whose own name ends in `-01`. `! -name 'jsonts-*'` gives the seven the table
-claims, and the same exclusion is what makes the `Files` column come out at 30, 13,
-7, 14, 28 and 14 rather than 30, 13, 323, 330, 344 and 330.
+gives ten files, one of them `jsonts-n_number_-01.json`, an imported case whose own
+name ends in `-01`. `! -name 'jsonts-*'` gives the nine the table claims -- seven
+originals plus `sparse-01.json` and `lines-01.json` -- and the same exclusion is what
+makes the `Files` column come out at 30, 13, 7, 14, 31 and 14 rather than 30, 13,
+323, 330, 347 and 330.
 
 1 264 files named `jsonts-*`, 17 040 bytes in total: 316 of the 318 cases in the
 [JSONTestSuite](https://github.com/nst/JSONTestSuite) `test_parsing/` directory
@@ -233,7 +243,8 @@ cargo +nightly fuzz run <target> corpus/<target> seeds/<target> -- \
 
 The command is not reproducible as written, because `seeds/<target>` has grown since:
 the 316 `jsonts-*` files were added to the four JSON targets on 2026-09-30, and the six
-`patch-*.bin` files to `seeds/decompress` later the same day. What this campaign read
+`patch-*.bin` files to `seeds/decompress` later the same day, and the three encoder
+inputs to `seeds/roundtrip` on 2026-12-09. What this campaign read
 was 28 seeds for `roundtrip`, 14 each for `tape_parse` and `mcp_handle_line`, 7 for
 `mcp_json`, and for `decompress` the 7 `.tkfd` archives.
 

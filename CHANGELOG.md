@@ -5143,6 +5143,20 @@ documentation a previous fix falsified.
   code, no behaviour and no format change.
 
 ### Tests
+- **The `roundtrip` fuzz target's seeds reached three of the six encoders.** Under its
+  four selector bytes the seven seed documents are written as passthrough, `min` or
+  `grid` and nothing else, so `tbl`, `jsonl` and `refs` were left for the fuzzer to
+  find by mutation. Three seeds now carry those paths from the first run:
+  `sparse-01.json` (24 objects in six four-key shapes, which `grid` declines and `tbl`
+  renders, balanced), `lines-01.json` (six JSON Lines records, `jsonl`, balanced) and
+  `refs-02.json` (twelve rows whose two string fields each take one of two values,
+  `refs`, aggressive), the same documents the `decode` target renders. Each was
+  checked with the release CLI under every profile and run through the target.
+  Measured with `-runs=0` on 2026-12-09 (`nightly-2026-09-28`), they raise the initial
+  coverage of `seeds/roundtrip/` from 2 707 edges to 3 268. `fuzz/README.md` recounts
+  its seed tables: 109 hand-built inputs, `roundtrip` 31 files (347 with the imported
+  cases), and `find seeds/roundtrip -name '*-01.json'` gives ten — so the counts in the
+  `### Documentation` entry on that command are the counts of the day it was written.
 - **The `decode` fuzz target checked the depth promise more loosely than the decoder
   makes it.** The target allowed one extra level of nesting to every output of a
   `jsonl` rendering and to every passthrough output that differed from the whole
