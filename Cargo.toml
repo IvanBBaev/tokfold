@@ -35,7 +35,6 @@ authors = ["Ivan Baev <ivanbbaev@gmail.com>"]
 keywords = ["llm", "compression", "tokens", "agent", "mcp"]
 categories = ["compression", "text-processing"]
 repository = "https://github.com/IvanBBaev/tokfold"
-homepage = "https://github.com/IvanBBaev/tokfold"
 
 [workspace.dependencies]
 tokfold-core = { path = "crates/tokfold-core", version = "0.0.1" }

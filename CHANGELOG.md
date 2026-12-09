@@ -1221,6 +1221,12 @@ released says so, and names what `0.0.1` does in the same case.
   nothing read — not at `HEAD`, and not through any manifest's `files` list, so they
   never shipped — while duplicating `release.yml`'s build matrix as an unchecked
   second source of truth.
+- `homepage` from the three crate manifests and from `[workspace.package]`. It held the
+  same URL as `repository`, and cargo 1.100 warns on every build that it is redundant
+  (`cargo::redundant_homepage`). It was added on 2026-07-13 to answer `cargo publish`'s
+  "no documentation, homepage or repository" warning, which `repository` and
+  `documentation` each answer on their own. Packaged manifests still carry both. The
+  npm `package.json` files keep their `homepage`; this change does not touch them.
 
 ### Documentation
 - **The root README documents `tokfold hook`, `tokfold bench`, `stats --json` and

@@ -13,7 +13,6 @@ keywords.workspace = true
 # that changes.
 categories = ["command-line-utilities", "compression", "text-processing"]
 repository.workspace = true
-homepage.workspace = true
 # See tokfold-core/Cargo.toml: README plus symlinked licence texts, because
 # `cargo package` ships only what lives inside the package root.
 readme = "README.md"
