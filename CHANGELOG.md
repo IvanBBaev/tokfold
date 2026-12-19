@@ -815,6 +815,13 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Added
 
+- **`tokfold hook --print-config --matcher REGEX`.** Per-server profiles already
+  worked through one `PostToolUse` entry per server, but nothing printed one: the
+  snippet always said `mcp__.*`. `--matcher` puts its value in the snippet's `matcher`
+  field instead, written as a JSON string and otherwise unchecked, and leaves it out of
+  the installed command, which still carries only `--profile` and `--tokenizer`.
+  Outside `--print-config` it is a usage error, exit `2`, like any flag a hook run does
+  not take. Without it the snippet is byte for byte what it was.
 - **`tokfold stats --explain` and `Stats::candidates`: why a pass came out as it did.**
   `Stats` carried one boolean about the candidates, `gate_rejected_candidate`, which
   said that some encoder was refused but not which one or why. `Stats::candidates`

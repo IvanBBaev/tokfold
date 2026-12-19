@@ -6243,3 +6243,73 @@ fn stats_json_explain_puts_the_candidates_after_the_exact_counts() {
         )
     );
 }
+
+/// The `matcher` and `command` of the one entry a `--print-config` snippet installs.
+fn printed_hook_entry(flags: &[&str]) -> (Option<String>, Option<String>) {
+    let mut args = vec!["hook", "--print-config"];
+    args.extend(flags);
+    let out = run_tokfold_without_stdin(&args);
+    assert_eq!(out.status.code(), Some(0), "{flags:?}");
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    let settings = tokfold_mcp::json::parse(text.trim_end()).expect("the fragment is JSON");
+    let entry = settings
+        .get("hooks")
+        .and_then(|h| h.get("PostToolUse"))
+        .and_then(|a| a.as_array())
+        .and_then(|a| a.first())
+        .cloned()
+        .expect("a PostToolUse entry");
+    let matcher = entry
+        .get("matcher")
+        .and_then(|m| m.as_str())
+        .map(str::to_owned);
+    let command = entry
+        .get("hooks")
+        .and_then(|h| h.as_array())
+        .and_then(|a| a.first())
+        .and_then(|h| h.get("command"))
+        .and_then(|c| c.as_str())
+        .map(str::to_owned);
+    (matcher, command)
+}
+
+/// `--matcher` replaces the snippet's `mcp__.*` with the value as given and stays out
+/// of the installed command, so one server can get its own `--profile`.
+#[test]
+fn hook_print_config_matcher_selects_the_tools_and_stays_out_of_the_command() {
+    assert_eq!(
+        printed_hook_entry(&[]),
+        (Some("mcp__.*".to_owned()), Some("tokfold hook".to_owned()))
+    );
+    assert_eq!(
+        printed_hook_entry(&[
+            "--matcher",
+            "mcp__servicenow__.*",
+            "--profile",
+            "aggressive"
+        ]),
+        (
+            Some("mcp__servicenow__.*".to_owned()),
+            Some("tokfold hook --profile aggressive".to_owned())
+        )
+    );
+    // Printed unchecked: a quote and a backslash come back as the same string.
+    assert_eq!(
+        printed_hook_entry(&["--matcher", "a\"b\\c"]).0.as_deref(),
+        Some("a\"b\\c")
+    );
+}
+
+/// `--matcher` belongs to the setup step. A hook run given it is a usage error -- exit
+/// `2`, nothing on stdout -- like any other flag the hook does not take.
+#[test]
+fn hook_matcher_without_print_config_is_a_usage_error() {
+    let out = run_tokfold(&["hook", "--matcher", "mcp__.*"], b"{}");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--print-config"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

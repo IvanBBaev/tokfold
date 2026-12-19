@@ -254,7 +254,17 @@ and merge the printed object into `~/.claude/settings.json` or a project's
 `.claude/settings.json`. The matcher `mcp__.*` is a regular expression; narrow it to
 one server with `mcp__<server>__.*`. A matcher made only of letters, digits, `_` and
 `|` is compared exactly, so `mcp__` alone matches no tool. `--profile` selects the
-encoders as it does for `compress` (default `balanced`).
+encoders as it does for `compress` (default `balanced`). `--matcher REGEX` prints the
+fragment with `REGEX` in place of `mcp__.*`, as given and unchecked, so one server can
+get its own profile:
+
+```sh
+tokfold hook --print-config --matcher 'mcp__servicenow__.*' --profile aggressive
+```
+
+Merge each such entry into the `PostToolUse` list, and keep the matchers disjoint so
+that one tool is handled by one entry. `--matcher` is not written into the command,
+and outside `--print-config` it is a usage error (exit `2`).
 
 `--tokenizer` decides what "cheaper" means. Under `heuristic`, the default, the
 rendering must be shorter in bytes. Under `cl100k` or `o200k` it must have strictly

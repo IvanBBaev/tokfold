@@ -311,7 +311,8 @@ prints the `settings.json` fragment that installs it for every MCP tool (event
 `~/.claude/settings.json` or a project's `.claude/settings.json`. The command is
 looked up on `PATH`, so it must resolve to a build that has `hook`: the npm `0.0.1`
 binary exits `2` on it. `--profile` selects the encoders as it does for `compress`
-(default `balanced`).
+(default `balanced`). `--matcher 'mcp__<server>__.*'` prints the fragment for one
+server instead, so each server can be given its own `--profile`.
 
 ### `tokfold bench <PATH>` — what the hook would save, on your transcripts
 

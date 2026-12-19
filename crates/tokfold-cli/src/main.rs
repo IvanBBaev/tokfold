@@ -167,7 +167,8 @@ const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard inp
      count with its --tokenizer or if it cannot write the snippet.\n\n\
      Install: tokfold hook --print-config, and merge the printed object into \
      ~/.claude/settings.json or a project's .claude/settings.json. The command it prints \
-     carries --profile and --tokenizer when they differ from their defaults.";
+     carries --profile and --tokenizer when they differ from their defaults; --matcher \
+     REGEX installs it for the tools REGEX selects instead of every MCP tool.";
 
 /// The contract for `bench`, which reads a tree of transcripts rather than one input.
 const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH itself, when it \
@@ -1389,7 +1390,8 @@ fn cmd_mcp() -> Result<ExitCode> {
 fn cmd_hook(args: &HookArgs) -> Result<ExitCode> {
     if args.print_config {
         exact_tokenizer(args.tokenizer)?;
-        write_stdout(hook::settings_snippet(&hook_command(args)).as_bytes())?;
+        let matcher = args.matcher.as_deref().unwrap_or(hook::DEFAULT_MATCHER);
+        write_stdout(hook::settings_snippet(&hook_command(args), matcher).as_bytes())?;
     } else {
         let price = match args.tokenizer {
             TokenizerArg::Heuristic => hook::Price::Bytes,
@@ -1998,6 +2000,19 @@ struct HookArgs {
     /// alone and exits 0.
     #[arg(long, value_enum, default_value = "heuristic")]
     tokenizer: TokenizerArg,
+
+    /// With --print-config, the matcher the snippet installs the hook for, instead of
+    /// `mcp__.*` (every MCP tool).
+    ///
+    /// Claude Code reads it as a regular expression over the tool name, and tools of an
+    /// MCP server are named `mcp__<server>__<tool>`, so `mcp__<server>__.*` selects one
+    /// server; a value of letters, digits, `_` and `|` alone is compared exactly
+    /// instead. Printed as given, unchecked, and not added to the installed command.
+    /// Give a server its own --profile by printing one snippet per server and merging
+    /// each entry into the `PostToolUse` list. Only with --print-config; a hook run
+    /// refuses it as a usage error.
+    #[arg(long, value_name = "REGEX", requires = "print_config")]
+    matcher: Option<String>,
 }
 
 /// Arguments for `compress`.

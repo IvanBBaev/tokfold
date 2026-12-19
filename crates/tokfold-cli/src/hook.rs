@@ -57,23 +57,29 @@ use tokfold_mcp::json::{self, Object, Value};
 /// The only hook event whose output this module knows how to shape.
 pub const EVENT: &str = "PostToolUse";
 
+/// The matcher `--print-config` prints when `--matcher` is not given: every MCP tool.
+pub const DEFAULT_MATCHER: &str = "mcp__.*";
+
 /// The `settings.json` fragment `tokfold hook --print-config` prints, installing
 /// `command` (`tokfold hook` followed by any flag the caller gave a value other than
-/// its default).
+/// its default) for the tools `matcher` selects. Both are written as JSON strings, so
+/// any text survives the snippet; neither is checked.
 ///
-/// The matcher is a regular expression over the tool name, and `mcp__.*` selects
-/// every MCP tool and nothing else: Claude Code names MCP tools
+/// The matcher is a regular expression over the tool name, and [`DEFAULT_MATCHER`]
+/// selects every MCP tool and nothing else: Claude Code names MCP tools
 /// `mcp__<server>__<tool>`, and a matcher of letters, digits, `_` and `|` alone is
 /// compared exactly rather than as a pattern, so `mcp__` by itself would match no
-/// tool. Narrow it to one server with `mcp__<server>__.*`.
-pub fn settings_snippet(command: &str) -> String {
+/// tool. Narrow it to one server with `mcp__<server>__.*`, which is what `--matcher`
+/// is for: one snippet per server, each with its own `--profile`.
+pub fn settings_snippet(command: &str, matcher: &str) -> String {
     let command = Value::string(command);
+    let matcher = Value::string(matcher);
     format!(
         r#"{{
   "hooks": {{
     "PostToolUse": [
       {{
-        "matcher": "mcp__.*",
+        "matcher": {matcher},
         "hooks": [
           {{
             "type": "command",
@@ -167,7 +173,7 @@ pub fn run(profile: Profile, price: Price) {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-    use super::{EVENT, Price, respond, settings_snippet};
+    use super::{DEFAULT_MATCHER, EVENT, Price, respond, settings_snippet};
     use std::cell::Cell;
     use std::rc::Rc;
     use tokfold_core::{Compressor, Config, Profile, TokenEstimator};
@@ -434,7 +440,8 @@ mod tests {
 
     #[test]
     fn the_settings_snippet_is_json_with_the_documented_matcher() {
-        let settings = json::parse(&settings_snippet("tokfold hook")).expect("the snippet is JSON");
+        let settings = json::parse(&settings_snippet("tokfold hook", DEFAULT_MATCHER))
+            .expect("the snippet is JSON");
         let entry = &settings
             .get("hooks")
             .and_then(|h| h.get(EVENT))
@@ -455,5 +462,23 @@ mod tests {
             hook.get("command").and_then(Value::as_str),
             Some("tokfold hook")
         );
+    }
+
+    /// Whatever `--matcher` holds reaches the snippet as the same string: a quote, a
+    /// backslash and a newline are escaped, not spliced into the JSON.
+    #[test]
+    fn the_matcher_is_written_as_a_json_string() {
+        for matcher in [DEFAULT_MATCHER, "mcp__github__.*", "a\"b\\c\nd", ""] {
+            let settings = json::parse(&settings_snippet("tokfold hook", matcher))
+                .expect("the snippet is JSON");
+            let written = settings
+                .get("hooks")
+                .and_then(|h| h.get(EVENT))
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|e| e.get("matcher"))
+                .and_then(Value::as_str);
+            assert_eq!(written, Some(matcher));
+        }
     }
 }
