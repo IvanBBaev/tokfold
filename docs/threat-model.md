@@ -133,7 +133,11 @@ or a tool get back what was really there.
   other text from the event. It is the only text from the event that reaches disk, and
   it is written as a JSON string. A path that does not resolve to a regular file, or
   to nothing, is skipped before the open, so a reader-less FIFO does not hang the hook
-  and `/dev/stdout` does not put a line into the reply; the opened file is checked again.
+  and, under Claude Code, whose stdout is a pipe, `/dev/stdout` does not put a line into
+  the reply; the opened file is checked again. The log is never compared with the
+  hook's own streams. Run by hand with stdout redirected to a regular file,
+  `--log /dev/stdout` appends the line after the reply, and `--log ev.json < ev.json`
+  appends it to the event file.
   A FIFO swapped in between the check and the open blocks the hook: not closed, the
   same window `bench` documents. A new file is created `0600` on Unix; an existing
   file's mode and owner are left alone, and a symlink is followed. Every failure is

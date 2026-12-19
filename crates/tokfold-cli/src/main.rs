@@ -2058,8 +2058,9 @@ struct HookArgs {
     ///
     /// No result or rendering is written, only the tool name and numbers. It is written
     /// after the reply, created with mode 0600 on Unix, and skipped without a word when
-    /// it cannot be written or is not a regular file (a FIFO, a device, /dev/stdout), so
-    /// it never fails the tool call. With --print-config it is made absolute and added
+    /// it cannot be written or is not a regular file (a FIFO, a device, or /dev/stdout
+    /// while standard output is a pipe, as under Claude Code), so it never fails the
+    /// tool call. With --print-config it is made absolute and added
     /// to the installed command.
     #[arg(long, value_name = "PATH")]
     log: Option<PathBuf>,
@@ -2163,8 +2164,9 @@ struct StatsArgs {
 
     /// Also list every encoder the profile offered and what became of it: declined
     /// (it does not apply to this input), not a win (refused by the do-no-harm gate:
-    /// estimated at least as many tokens as the input), lost (cleared the gate, another
-    /// was cheaper) or won, with its estimate and byte length.
+    /// estimated at least as many tokens as the input), lost (cleared the gate; another
+    /// was preferred, with a lower estimate or an equal one and a lower id) or won, with
+    /// its estimate and byte length.
     ///
     /// The estimates are the heuristic ones the encoder was chosen by, whatever
     /// --tokenizer names. The text report adds a `min saving:` row, the margin the gate

@@ -55,12 +55,17 @@
 //! No result, rendering or other text from the event is written but the tool name.
 //! The log obeys the policy above: it is written after the reply, every failure to
 //! write it is silent, and it never changes the reply or the exit code. A path that is
-//! not a regular file once it is resolved — a FIFO, a device, a directory, a
-//! descriptor spelling such as `/dev/stdout` — is skipped rather than opened, so that
-//! a reader-less FIFO cannot hang the hook and the hook's own standard output cannot
-//! receive a log line. The type is checked on the path before the open and on the
-//! opened file after it; a FIFO swapped in between the two blocks the open. That
-//! window is the same one `bench` documents, and it is not closed.
+//! not a regular file once it is resolved — a FIFO, a device, a directory, or
+//! `/dev/stdout` while standard output is a pipe, as it always is under Claude Code —
+//! is skipped rather than opened, so that a reader-less FIFO cannot hang the hook and
+//! a log line cannot land in the reply Claude Code reads. The type is checked on the
+//! path before the open and on the opened file after it; a FIFO swapped in between
+//! the two blocks the open. That window is the same one `bench` documents, and it is
+//! not closed. The log is never compared with the hook's own streams, so a hook run by
+//! hand can reach them: with standard output redirected to a regular file,
+//! `--log /dev/stdout` resolves to that file and the line follows the reply there
+//! (measured on macOS, 2026-12-19), and `--log ev.json < ev.json` appends the line to
+//! the event file it read.
 
 use std::fs;
 use std::io::{self, Read as _, Write as _};
@@ -304,7 +309,8 @@ pub fn run(profile: Profile, price: Price, log: Option<&Path>) {
 }
 
 /// Append `record` to the log at `path`, or do nothing: see "The log" in the module
-/// docs. Created with mode `0600` on Unix when it does not exist; an existing file's
+/// docs. Created with mode `0600` on Unix when it does not exist — the mode asked for,
+/// which the umask can only narrow; an existing file's
 /// mode is left alone. A symbolic link is followed, as for `--archive`.
 fn append_log(path: &Path, record: &Record) {
     match fs::metadata(path) {

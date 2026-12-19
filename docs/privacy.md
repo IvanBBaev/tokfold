@@ -434,7 +434,8 @@ stale-archive deletion and no same-file guards (see
   event's `tool_name` (written as a JSON string), an outcome code, and byte and token
   counts. A tool result and a rendering never reach it. It opens nothing that does not
   resolve to a regular file or to nothing: the type is checked before the open and on
-  the opened file after it. A file it creates gets mode `0600` on Unix; one that exists
+  the opened file after it. A file it creates is asked for mode `0600` on Unix, which the
+  umask can only narrow; one that exists
   keeps its mode. Every failure to write it is silent.
 - **The `--archive` path, and nothing else tokfold opens to write** — beside the log
   above. `write_file` in `main.rs` is the only function that *writes* any other file.

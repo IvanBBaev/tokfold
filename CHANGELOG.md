@@ -824,8 +824,12 @@ released says so, and names what `0.0.1` does in the same case.
   `not_a_string`, `other_event`, `unreadable` and `panicked`. The tool name is the only
   text from the event that reaches the file. A new log is created `0600` on Unix.
   Every failure to write it is silent and leaves the reply and the exit code as they
-  were. A path that is not a regular file once resolved — a directory, a FIFO, a device,
-  `/dev/stdout` — is skipped before the open, and the opened file is checked again. A
+  were. A path that is not a regular file once resolved is skipped before the open:
+  a directory, a FIFO, a device, or `/dev/stdout` while standard output is a pipe, as
+  under Claude Code. The opened file is checked again. The log is not compared with
+  the hook's own streams, so a hook run by hand with standard output redirected to a
+  regular file puts the line after its reply, and `--log ev.json < ev.json` appends it
+  to the event file. A
   FIFO swapped in between the two still blocks; that window is documented, as `bench`'s
   is. A test with the pre-open check removed hangs on a reader-less FIFO and fails at its
   10 s bound. `--print-config --log` writes the path into the installed command, made

@@ -105,7 +105,8 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   `candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes`. The verdict is
   `declined` (the encoder does not apply to this input; no numbers follow), `not a win`
   (refused by the do-no-harm gate: estimated at least as many tokens as the input),
-  `lost` (cleared the gate, another encoder was cheaper) or `won`. A JSON Lines input
+  `lost` (cleared the gate; another encoder was preferred, with a lower estimate or an
+  equal one and a lower id) or `won`. A JSON Lines input
   under `conservative` is offered nothing and gets one `candidates:          none
   offered` row. With `--json` the line gains a last key, `candidates`, an array of
   `{"encoder", "encoderId", "verdict", "estTokens", "bytes"}` with the MCP encoder
@@ -282,8 +283,12 @@ The tool name is the only text from the event in the line; the result and the re
 are never written. A new log is created with mode `0600` on Unix. A log that cannot be
 written is skipped without a word and costs the call nothing — exit `0` and the same
 reply. That includes a path that is not a regular file once resolved: a directory, a
-FIFO (which would block the open) or `/dev/stdout` (which would put the line into the
-reply). With `--print-config` the path is made absolute against the current directory
+FIFO (which would block the open), or `/dev/stdout` while standard output is a pipe, as
+it always is under Claude Code (otherwise the line would go into the reply). The log
+is not compared with the hook's own streams, so a hook run by hand can write into them.
+With standard output redirected to a regular file, `--log /dev/stdout` resolves to that
+file, and the line follows the reply there. `--log ev.json < ev.json` appends the line
+to the event file the hook read. With `--print-config` the path is made absolute against the current directory
 and written, shell-quoted, into the installed command, because the hook runs wherever
 Claude Code starts it. A path that is not UTF-8 is refused there with exit `2`.
 
