@@ -2219,25 +2219,32 @@ mod tests {
     //!
     //! Nearly everything else in this binary is covered end to end from
     //! `tests/cli.rs`, which is the better place to assert behaviour; the exceptions
-    //! are here and in `reader_gone_tests` and `archive_identity_tests` below. Three
-    //! things live here. The two id→name tables translate *frozen wire ids*, and
-    //! `stats` can only ever print the ids the shipped configuration produces.
-    //! Nothing on the command line selects a token estimator — `stats --tokenizer`
-    //! only counts beside it — so ids 1 and 4 have no end-to-end path at all, and ids
-    //! 2 and 3 have one only through `--tokenizer`'s `real tokenizer:` row in a build
-    //! with the `tiktoken` feature — yet an archive written by another build (or by a
-    //! library caller that swapped the estimator) can carry them, which is precisely
-    //! why the pairings must not drift. Testing them here is the only way to pin
-    //! them in every build. The exit-code line every screen that claims the contract repeats — all
-    //! but `mcp`, which is excluded on purpose — is the second: `exit_codes!()`
-    //! spells its numbers inside a string literal, so `EXIT_BAD_INPUT` and
-    //! `EXIT_CORRUPT` could change without a single screen following, and
-    //! `tests/cli.rs` can only check the screen against the numbers the process
-    //! returns one case at a time. The `--profile` spellings are the third: two of
-    //! the three profiles are identical in v0.0.1, so nothing the process prints can
-    //! tell them apart. The fourth is `stats --tokenizer`: a build without the
-    //! `tiktoken` feature refuses two of its three spellings, so in that build only
-    //! these tests reach their parse and the rows `format_exact_counts` prints.
+    //! are here and in `reader_gone_tests` and `archive_identity_tests` below. What
+    //! lives here, and why each cannot be pinned end to end:
+    //!
+    //! - The two id→name tables. They translate *frozen wire ids*, and `stats` can only
+    //!   ever print the ids the shipped configuration produces. Nothing on the command
+    //!   line selects a token estimator — `stats --tokenizer` only counts beside it — so
+    //!   ids 1 and 4 have no end-to-end path at all, and ids 2 and 3 have one only
+    //!   through `--tokenizer`'s `real tokenizer:` row in a build with the `tiktoken`
+    //!   feature — yet an archive written by another build (or by a library caller that
+    //!   swapped the estimator) can carry them, which is precisely why the pairings must
+    //!   not drift. Testing them here is the only way to pin them in every build.
+    //! - The exit-code line every screen that claims the contract repeats — all but
+    //!   `mcp`, which is excluded on purpose. `exit_codes!()` spells its numbers inside a
+    //!   string literal, so `EXIT_BAD_INPUT` and `EXIT_CORRUPT` could change without a
+    //!   single screen following, and `tests/cli.rs` can only check the screen against
+    //!   the numbers the process returns one case at a time.
+    //! - The `--profile` spellings. `balanced` and `aggressive` differ only by E3, so
+    //!   on every input without a repeated value worth a legend they print the same;
+    //!   reading the parser is the only check that each spelling selects its own
+    //!   profile.
+    //! - `stats --tokenizer`. A build without the `tiktoken` feature refuses two of its
+    //!   three spellings, so in that build only these tests reach their parse and the
+    //!   rows `format_exact_counts` prints.
+    //! - The candidate verdict wording of `stats --explain`. `UnderMargin` needs a
+    //!   margin above `0`, which no command sets, so its text and code are reached only
+    //!   here.
 
     use super::{
         Cli, Command, EXIT_BAD_INPUT, EXIT_CORRUPT, Parser, Profile, TokenizerArg, encoder_name,
