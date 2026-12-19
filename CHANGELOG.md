@@ -5198,6 +5198,59 @@ documentation a previous fix falsified.
   code, no behaviour and no format change.
 
 ### Tests
+- **The candidate report, `hook --log` and `--print-config`'s quoting are
+  mutation-tested.** The audit covered the code from `b60eac1` to `27804aa`:
+  `select_from` in `encoder/mod.rs`, `decide`, `Record::to_line` and `append_log` in
+  `hook.rs`, and `hook_command`, `shell_quote`, `format_candidates`, `verdict_text`,
+  `verdict_code`, `candidate_value` and `format_stats_json` in `main.rs`. cargo-mutants
+  27.1.0 (`--test-workspace true --all-features`, on 2026-12-19) generated 56 mutants
+  over those functions: 48 caught, 2 unviable and 6 missed. At `--timeout 40 -j 3` the
+  six were reported as timeouts. Rerun at `--timeout 180 -j 1`, each passed the suite.
+  - Two were in `shell_quote`: deleting the `!` before `text.is_empty()`, and `||` to `&&`
+    in its character test. Both quote every path. The only test used a path with a
+    space and a `'`, which is quoted either way.
+    `hook_print_config_leaves_a_plain_log_path_unquoted` now checks that a plain path,
+    and one with each of `+@%,=:`, is written without quotes, and that a space still
+    quotes it.
+  - Two deleted the `UnderMargin` arm of `verdict_text` and of `verdict_code`. That
+    verdict falls through to `unknown`. No command sets a minimum saving, so no CLI test
+    can reach it. `each_candidate_verdict_has_its_own_text_and_code`, in `main.rs`'s unit
+    tests, pins all five pairs.
+  - One was `<` to `<=` in `decide`'s byte price. No test had a rendering exactly as long
+    as the result. `a_byte_price_replaces_only_on_strictly_fewer_bytes` now uses one:
+    `[{"f": 1}, {"f": 1}]` with five trailing spaces, 25 bytes like its grid and 18
+    estimated tokens to its 15. That result is left alone as `not_cheaper`, and with one
+    more byte it is replaced.
+  - One is equivalent: `append_log`'s `NotFound` guard replaced with `true`. A
+    `metadata` error of any other kind (`EACCES`, `ENOTDIR`, `ELOOP`, `ENAMETOOLONG`)
+    comes from resolving the path. The mutant then opens the same path, which resolves
+    the same components under the same permissions and fails the same way, so nothing
+    is written. Only a path changed between the two calls can tell them apart. Even
+    then, the check after the open still refuses anything but a regular file.
+
+  `Stats::candidates` is a field, and cargo-mutants does not mutate struct literals or
+  statements. So 15 more mutants were applied by hand:
+  - the field emptied;
+  - a candidate starting `Won`, or the winner marked `Lost`;
+  - a declined candidate given an estimate;
+  - `bytes` set to the estimate;
+  - the winner's index off by one;
+  - the under-margin test at `<=`;
+  - the log created `0644`;
+  - the check after the open removed;
+  - `Record::only` dropping its outcome;
+  - the `none offered` row never printed;
+  - estimate and bytes swapped in the text and in the JSON;
+  - `candidates` in every `--json` line;
+  - `to_line` without its newline.
+
+  Fourteen are caught. The fifteenth, the check after the open replaced with `true`, is
+  equivalent outside two cases no test can arrange. Before the open, `metadata` said
+  the path was a regular file or did not exist, and an `O_CREAT` open of a missing path
+  creates a regular file. So the open's own `fstat` can disagree only if the path
+  changed between the calls. The other case is a macOS `/dev/fd/N`, whose `stat` can
+  report another process's descriptor (see the `### Fixed` entry on `/dev/fd`). The
+  check is kept for those two cases. The production code is unchanged.
 - **The `roundtrip` fuzz target's seeds reached three of the six encoders.** Under its
   four selector bytes the seven seed documents are written as passthrough, `min` or
   `grid` and nothing else, so `tbl`, `jsonl` and `refs` were left for the fuzzer to

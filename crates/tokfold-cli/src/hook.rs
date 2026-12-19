@@ -651,6 +651,39 @@ mod tests {
         }
     }
 
+    /// The byte price is strict too: a rendering exactly as long as the result is not
+    /// cheaper, even when it saves estimated tokens. Five trailing spaces make this
+    /// array 25 bytes, the length of its 25-byte grid (18 estimated tokens to 15).
+    #[test]
+    fn a_byte_price_replaces_only_on_strictly_fewer_bytes() {
+        let tie = r#"[{"f": 1}, {"f": 1}]     "#;
+        let rendering = Compressor::new(Config::default())
+            .compress(tie.as_bytes())
+            .unwrap()
+            .rendering;
+        assert!(rendering.starts_with("#tkfd1 grid\n"), "{rendering}");
+        assert_eq!(rendering.len(), tie.len(), "{rendering:?}");
+        let (reply, record) = decide(
+            event(Value::string(tie)).as_bytes(),
+            Profile::Balanced,
+            Price::Bytes,
+        );
+        assert_eq!(reply, None);
+        assert_eq!(record.outcome, "not_cheaper");
+        assert_eq!(record.est_tokens_before, Some(18));
+        assert_eq!(record.est_tokens_after, Some(15));
+        // One byte more in the result and the same rendering is a win.
+        let longer = format!("{tie} ");
+        assert!(
+            respond(
+                event(Value::string(&longer)).as_bytes(),
+                Profile::Balanced,
+                Price::Bytes,
+            )
+            .is_some()
+        );
+    }
+
     /// The record of a run, from the event built by [`event`].
     fn record(response: Value, price: Price) -> Record {
         decide(event(response).as_bytes(), Profile::Balanced, price).1

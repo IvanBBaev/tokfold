@@ -2241,10 +2241,32 @@ mod tests {
 
     use super::{
         Cli, Command, EXIT_BAD_INPUT, EXIT_CORRUPT, Parser, Profile, TokenizerArg, encoder_name,
-        exact_counts, format_exact_counts, tokenizer_name,
+        exact_counts, format_exact_counts, tokenizer_name, verdict_code, verdict_text,
     };
     use tokfold_core::estimator::ids;
-    use tokfold_core::{ByteLenEstimator, Compressor, Config, EncoderId};
+    use tokfold_core::{ByteLenEstimator, CandidateVerdict, Compressor, Config, EncoderId};
+
+    /// Every verdict has its own wording in the text report and its own JSON code.
+    /// `UnderMargin` is the one `tests/cli.rs` cannot reach: no command sets a
+    /// minimum saving, so the gate never refuses a win for being under it.
+    #[test]
+    fn each_candidate_verdict_has_its_own_text_and_code() {
+        let table = [
+            (CandidateVerdict::Declined, "declined", "declined"),
+            (CandidateVerdict::NotAWin, "not a win", "not_a_win"),
+            (
+                CandidateVerdict::UnderMargin,
+                "under the margin",
+                "under_margin",
+            ),
+            (CandidateVerdict::Lost, "lost", "lost"),
+            (CandidateVerdict::Won, "won", "won"),
+        ];
+        for (verdict, text, code) in table {
+            assert_eq!(verdict_text(verdict), text, "{verdict:?}");
+            assert_eq!(verdict_code(verdict), code, "{verdict:?}");
+        }
+    }
 
     #[test]
     fn the_help_spells_the_exit_codes_the_binary_returns() {
