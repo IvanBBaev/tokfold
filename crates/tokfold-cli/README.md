@@ -266,6 +266,27 @@ Merge each such entry into the `PostToolUse` list, and keep the matchers disjoin
 that one tool is handled by one entry. `--matcher` is not written into the command,
 and outside `--print-config` it is a usage error (exit `2`).
 
+`--log PATH` makes every run append one line of JSON to `PATH`, after the reply:
+
+```json
+{"tool":"mcp__demo__query","outcome":"replaced","encoder":"grid","bytesBefore":153,"bytesAfter":81,"estTokensBefore":105,"estTokensAfter":48,"realTokensBefore":null,"realTokensAfter":null}
+```
+
+The `outcome` is `replaced`, `not_cheaper` (an encoder won, but its rendering was not
+cheaper by the `--tokenizer` measure), `passthrough` (no encoder won), `rejected` (the
+engine refused the string), `no_tokenizer`, `not_a_string` (every built-in tool's
+object result), `other_event`, `unreadable` or `panicked`. A number the run did not
+measure is `null`: the bytes and the engine's estimates exist once the engine accepted
+the string, and the `real` counts only where `cl100k` or `o200k` priced a rendering.
+The tool name is the only text from the event in the line; the result and the rendering
+are never written. A new log is created with mode `0600` on Unix. A log that cannot be
+written is skipped without a word and costs the call nothing — exit `0` and the same
+reply. That includes a path that is not a regular file once resolved: a directory, a
+FIFO (which would block the open) or `/dev/stdout` (which would put the line into the
+reply). With `--print-config` the path is made absolute against the current directory
+and written, shell-quoted, into the installed command, because the hook runs wherever
+Claude Code starts it. A path that is not UTF-8 is refused there with exit `2`.
+
 `--tokenizer` decides what "cheaper" means. Under `heuristic`, the default, the
 rendering must be shorter in bytes. Under `cl100k` or `o200k` it must have strictly
 fewer tokens in that tokenizer than the original string; a tie leaves the result

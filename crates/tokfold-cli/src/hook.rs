@@ -45,11 +45,27 @@
 //! `--print-config` is where a build that lacks the tokenizer says so (exit `2`):
 //! it is a setup step a person types, so failing there costs no tool call.
 //!
-//! [`respond`] is that policy as a pure function, so the unit tests below reach every
+//! [`decide`] is that policy as a pure function, so the unit tests below reach every
 //! branch without a process; `tests/cli.rs` drives the binary end to end.
+//!
+//! # The log
+//!
+//! With `--log PATH` a run also appends one line of JSON to `PATH` saying what it did
+//! ([`Record`]): the tool's name, an outcome code, and the sizes and counts behind it.
+//! No result, rendering or other text from the event is written but the tool name.
+//! The log obeys the policy above: it is written after the reply, every failure to
+//! write it is silent, and it never changes the reply or the exit code. A path that is
+//! not a regular file once it is resolved — a FIFO, a device, a directory, a
+//! descriptor spelling such as `/dev/stdout` — is skipped rather than opened, so that
+//! a reader-less FIFO cannot hang the hook and the hook's own standard output cannot
+//! receive a log line. The type is checked on the path before the open and on the
+//! opened file after it; a FIFO swapped in between the two blocks the open. That
+//! window is the same one `bench` documents, and it is not closed.
 
-use std::io::{self, Read as _};
+use std::fs;
+use std::io::{self, Read as _, Write as _};
 use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
 
 use tokfold_core::{Compressor, Config, EncoderId, Profile, TokenEstimator};
 use tokfold_mcp::json::{self, Object, Value};
@@ -104,40 +120,142 @@ pub enum Price {
     Tokens(Box<dyn FnOnce() -> Option<Box<dyn TokenEstimator>>>),
 }
 
+/// What one hook run did: the line `--log` appends.
+///
+/// `outcome` is one of `replaced`, `not_cheaper` (an encoder won, the rendering was not
+/// cheaper by the `--tokenizer` measure), `passthrough` (no encoder won), `rejected`
+/// (the engine refused the string), `no_tokenizer` (an exact tokenizer was needed and
+/// could not be loaded), `not_a_string` (`tool_response` is missing, empty or not a
+/// string — every built-in tool), `other_event`, `unreadable` (standard input is not
+/// UTF-8 JSON, or could not be read) and `panicked`. The numbers are present only
+/// where the run measured them: the bytes and the engine's estimates once the engine
+/// accepted the string, the exact counts only where an exact tokenizer priced a
+/// rendering.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Record {
+    tool: Option<String>,
+    outcome: &'static str,
+    encoder: Option<EncoderId>,
+    bytes_before: Option<usize>,
+    bytes_after: Option<usize>,
+    est_tokens_before: Option<usize>,
+    est_tokens_after: Option<usize>,
+    real_tokens_before: Option<usize>,
+    real_tokens_after: Option<usize>,
+}
+
+impl Record {
+    /// A record that carries no numbers: the run stopped before the engine measured.
+    fn only(tool: Option<String>, outcome: &'static str) -> Self {
+        Self {
+            tool,
+            outcome,
+            ..Self::default()
+        }
+    }
+
+    /// The record as one line of JSON, newline included. Keys are always present, in
+    /// this order; a number the run did not measure is `null`.
+    pub fn to_line(&self) -> String {
+        let count = |n: Option<usize>| {
+            n.map_or(Value::Null, |n| {
+                Value::Int(i64::try_from(n).unwrap_or(i64::MAX))
+            })
+        };
+        let object = Object::new()
+            .set(
+                "tool",
+                self.tool.as_deref().map_or(Value::Null, Value::string),
+            )
+            .set("outcome", Value::string(self.outcome))
+            .set(
+                "encoder",
+                self.encoder.map_or(Value::Null, |e| {
+                    Value::string(tokfold_mcp::tools::encoder_name(e))
+                }),
+            )
+            .set("bytesBefore", count(self.bytes_before))
+            .set("bytesAfter", count(self.bytes_after))
+            .set("estTokensBefore", count(self.est_tokens_before))
+            .set("estTokensAfter", count(self.est_tokens_after))
+            .set("realTokensBefore", count(self.real_tokens_before))
+            .set("realTokensAfter", count(self.real_tokens_after))
+            .build();
+        format!("{object}\n")
+    }
+}
+
 /// Apply the hook policy to the bytes Claude Code wrote on standard input.
 ///
 /// Returns the line to print — the hook output object followed by a newline — or
-/// `None` when the original result should stand. It never fails: every reason to
-/// leave the result alone is a `None`, an exact tokenizer that cannot be loaded
-/// among them.
-pub fn respond(stdin: &[u8], profile: Profile, price: Price) -> Option<String> {
-    let text = std::str::from_utf8(stdin).ok()?;
-    let event = json::parse(text).ok()?;
+/// `None` when the original result should stand, together with the [`Record`] of
+/// what it decided. It never fails: every reason to leave the result alone is a
+/// `None`, an exact tokenizer that cannot be loaded among them.
+pub fn decide(stdin: &[u8], profile: Profile, price: Price) -> (Option<String>, Record) {
+    let Some(event) = std::str::from_utf8(stdin)
+        .ok()
+        .and_then(|text| json::parse(text).ok())
+    else {
+        return (None, Record::only(None, "unreadable"));
+    };
+    let tool = event
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     if event
         .get("hook_event_name")
         .is_some_and(|name| name.as_str() != Some(EVENT))
     {
-        return None;
+        return (None, Record::only(tool, "other_event"));
     }
-    let original = event.get("tool_response")?.as_str()?;
-    if original.is_empty() {
-        return None;
-    }
+    let Some(original) = event
+        .get("tool_response")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
+        return (None, Record::only(tool, "not_a_string"));
+    };
     let compressor = Compressor::new(Config::builder().profile(profile).build());
-    let artifact = compressor.compress(original.as_bytes()).ok()?;
-    if artifact.stats.encoder == EncoderId::PASSTHROUGH {
-        return None;
+    let Ok(artifact) = compressor.compress(original.as_bytes()) else {
+        let mut record = Record::only(tool, "rejected");
+        record.bytes_before = Some(original.len());
+        return (None, record);
+    };
+    let stats = &artifact.stats;
+    let mut record = Record {
+        tool,
+        outcome: "passthrough",
+        encoder: None,
+        bytes_before: Some(stats.bytes_before),
+        bytes_after: Some(stats.bytes_after),
+        est_tokens_before: Some(stats.est_tokens_before),
+        est_tokens_after: Some(stats.est_tokens_after),
+        real_tokens_before: None,
+        real_tokens_after: None,
+    };
+    if stats.encoder == EncoderId::PASSTHROUGH {
+        return (None, record);
     }
+    record.encoder = Some(stats.encoder);
     let cheaper = match price {
         Price::Bytes => artifact.rendering.len() < original.len(),
         Price::Tokens(load) => {
-            let counter = load()?;
-            counter.estimate(&artifact.rendering) < counter.estimate(original)
+            let Some(counter) = load() else {
+                record.outcome = "no_tokenizer";
+                return (None, record);
+            };
+            let before = counter.estimate(original);
+            let after = counter.estimate(&artifact.rendering);
+            record.real_tokens_before = Some(before);
+            record.real_tokens_after = Some(after);
+            after < before
         }
     };
     if !cheaper {
-        return None;
+        record.outcome = "not_cheaper";
+        return (None, record);
     }
+    record.outcome = "replaced";
     let output = Object::new()
         .set(
             "hookSpecificOutput",
@@ -147,10 +265,10 @@ pub fn respond(stdin: &[u8], profile: Profile, price: Price) -> Option<String> {
                 .build(),
         )
         .build();
-    Some(format!("{output}\n"))
+    (Some(format!("{output}\n")), record)
 }
 
-/// Run the hook: read standard input, apply [`respond`], print what it returns.
+/// Run the hook: read standard input, apply [`decide`], print what it returns.
 ///
 /// Nothing here can fail the process. A read error, a panic anywhere in the engine
 /// or the tokenizer (none is known — the bulkhead is there because a hook that aborts
@@ -158,14 +276,54 @@ pub fn respond(stdin: &[u8], profile: Profile, price: Price) -> Option<String> {
 /// write all end in the same place as "nothing to replace": exit `0`. A write that fails part-way can
 /// leave a truncated object on standard output; Claude Code cannot parse it as hook
 /// output and shows the original result.
-pub fn run(profile: Profile, price: Price) {
+///
+/// With `log`, the run's [`Record`] is appended there after the reply has been
+/// written — a panic is recorded as `panicked`, a read error as `unreadable` — and a
+/// log that cannot be written is skipped without a word.
+pub fn run(profile: Profile, price: Price, log: Option<&Path>) {
     let mut stdin = Vec::new();
     if io::stdin().lock().read_to_end(&mut stdin).is_err() {
+        if let Some(path) = log {
+            append_log(path, &Record::only(None, "unreadable"));
+        }
         return;
     }
-    let reply = panic::catch_unwind(AssertUnwindSafe(|| respond(&stdin, profile, price)));
-    if let Ok(Some(line)) = reply {
-        let _ = crate::write_stdout(line.as_bytes());
+    let decided = panic::catch_unwind(AssertUnwindSafe(|| decide(&stdin, profile, price)));
+    let record = match decided {
+        Ok((reply, record)) => {
+            if let Some(line) = reply {
+                let _ = crate::write_stdout(line.as_bytes());
+            }
+            record
+        }
+        Err(_) => Record::only(None, "panicked"),
+    };
+    if let Some(path) = log {
+        append_log(path, &record);
+    }
+}
+
+/// Append `record` to the log at `path`, or do nothing: see "The log" in the module
+/// docs. Created with mode `0600` on Unix when it does not exist; an existing file's
+/// mode is left alone. A symbolic link is followed, as for `--archive`.
+fn append_log(path: &Path, record: &Record) {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        _ => return,
+    }
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let Ok(mut file) = options.open(path) else {
+        return;
+    };
+    if file.metadata().is_ok_and(|meta| meta.is_file()) {
+        let _ = file.write_all(record.to_line().as_bytes());
     }
 }
 
@@ -173,11 +331,16 @@ pub fn run(profile: Profile, price: Price) {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-    use super::{DEFAULT_MATCHER, EVENT, Price, respond, settings_snippet};
+    use super::{DEFAULT_MATCHER, EVENT, Price, Record, decide, settings_snippet};
     use std::cell::Cell;
     use std::rc::Rc;
     use tokfold_core::{Compressor, Config, Profile, TokenEstimator};
     use tokfold_mcp::json::{self, Object, Value};
+
+    /// The reply [`decide`] gives, without its record.
+    fn respond(stdin: &[u8], profile: Profile, price: Price) -> Option<String> {
+        decide(stdin, profile, price).0
+    }
 
     /// A homogeneous array a table encoder wins on: E5's grid, which also hoists the
     /// constant `active` column into its header.
@@ -480,5 +643,95 @@ mod tests {
                 .and_then(Value::as_str);
             assert_eq!(written, Some(matcher));
         }
+    }
+
+    /// The record of a run, from the event built by [`event`].
+    fn record(response: Value, price: Price) -> Record {
+        decide(event(response).as_bytes(), Profile::Balanced, price).1
+    }
+
+    /// One fixture per outcome code the module docs list (all but `panicked`, which
+    /// needs a panic), with every number pinned.
+    #[test]
+    fn each_outcome_is_recorded_with_the_numbers_the_run_measured() {
+        let tool = Some("mcp__demo__query".to_owned());
+        let measured = |outcome, encoder, bytes: (usize, usize), est: (usize, usize)| Record {
+            tool: tool.clone(),
+            outcome,
+            encoder,
+            bytes_before: Some(bytes.0),
+            bytes_after: Some(bytes.1),
+            est_tokens_before: Some(est.0),
+            est_tokens_after: Some(est.1),
+            real_tokens_before: None,
+            real_tokens_after: None,
+        };
+        let grid = Some(tokfold_core::EncoderId::E5_GRID);
+
+        assert_eq!(
+            record(Value::string(TABLE), Price::Bytes),
+            measured("replaced", grid, (153, 81), (105, 48))
+        );
+        assert_eq!(
+            record(Value::string(LONGER_IN_BYTES), Price::Bytes),
+            measured("not_cheaper", grid, (39, 40), (33, 25))
+        );
+        assert_eq!(
+            record(Value::string("{\"a\":1}"), Price::Bytes),
+            measured("passthrough", None, (7, 7), (7, 7))
+        );
+        let mut rejected = Record::only(tool.clone(), "rejected");
+        rejected.bytes_before = Some(8);
+        assert_eq!(record(Value::string("not json"), Price::Bytes), rejected);
+
+        let (cheaper, _) = priced(9, 10);
+        let mut exact = measured("replaced", grid, (153, 81), (105, 48));
+        exact.real_tokens_before = Some(10);
+        exact.real_tokens_after = Some(9);
+        assert_eq!(record(Value::string(TABLE), cheaper), exact);
+        let (tie, _) = priced(10, 10);
+        exact.outcome = "not_cheaper";
+        exact.real_tokens_after = Some(10);
+        assert_eq!(record(Value::string(TABLE), tie), exact);
+        let unloaded = measured("no_tokenizer", grid, (153, 81), (105, 48));
+        assert_eq!(
+            record(Value::string(TABLE), Price::Tokens(Box::new(|| None))),
+            unloaded
+        );
+
+        for response in [Value::string(""), Object::new().build(), Value::Int(1)] {
+            assert_eq!(
+                record(response, Price::Bytes),
+                Record::only(tool.clone(), "not_a_string")
+            );
+        }
+        let other = event(Value::string(TABLE)).replace(EVENT, "PreToolUse");
+        assert_eq!(
+            decide(other.as_bytes(), Profile::Balanced, Price::Bytes).1,
+            Record::only(tool.clone(), "other_event")
+        );
+        for stdin in [&b"\xff"[..], b"not json", b""] {
+            assert_eq!(
+                decide(stdin, Profile::Balanced, Price::Bytes).1,
+                Record::only(None, "unreadable")
+            );
+        }
+    }
+
+    /// The log line: every key present, in order, `null` where nothing was measured.
+    #[test]
+    fn a_record_is_one_line_of_json_with_every_key() {
+        assert_eq!(
+            record(Value::string(TABLE), Price::Bytes).to_line(),
+            "{\"tool\":\"mcp__demo__query\",\"outcome\":\"replaced\",\"encoder\":\"grid\",\
+             \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":105,\
+             \"estTokensAfter\":48,\"realTokensBefore\":null,\"realTokensAfter\":null}\n"
+        );
+        assert_eq!(
+            Record::only(None, "unreadable").to_line(),
+            "{\"tool\":null,\"outcome\":\"unreadable\",\"encoder\":null,\
+             \"bytesBefore\":null,\"bytesAfter\":null,\"estTokensBefore\":null,\
+             \"estTokensAfter\":null,\"realTokensBefore\":null,\"realTokensAfter\":null}\n"
+        );
     }
 }

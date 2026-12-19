@@ -163,11 +163,16 @@ const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard inp
      result. A built-in tool's result arrives as an object and is always left alone.\n\n\
      Exit code: always 0 as a hook, so it can never fail the tool call; a malformed \
      event, a read error, a rejected input and a --tokenizer this build cannot count \
-     with all leave the result unchanged. --print-config exits 2 if this build cannot \
-     count with its --tokenizer or if it cannot write the snippet.\n\n\
+     with all leave the result unchanged, and so does a --log that cannot be written, \
+     which is skipped without a word. --print-config exits 2 if this build cannot count \
+     with its --tokenizer, if a --log path is not UTF-8, or if it cannot write the \
+     snippet.\n\n\
+     Log: with --log PATH each run appends one line of JSON to PATH -- the tool's name, \
+     an outcome code and the byte and token counts, never the result itself.\n\n\
      Install: tokfold hook --print-config, and merge the printed object into \
      ~/.claude/settings.json or a project's .claude/settings.json. The command it prints \
-     carries --profile and --tokenizer when they differ from their defaults; --matcher \
+     carries --profile and --tokenizer when they differ from their defaults and --log \
+     as an absolute path; --matcher \
      REGEX installs it for the tools REGEX selects instead of every MCP tool.";
 
 /// The contract for `bench`, which reads a tree of transcripts rather than one input.
@@ -1391,21 +1396,26 @@ fn cmd_hook(args: &HookArgs) -> Result<ExitCode> {
     if args.print_config {
         exact_tokenizer(args.tokenizer)?;
         let matcher = args.matcher.as_deref().unwrap_or(hook::DEFAULT_MATCHER);
-        write_stdout(hook::settings_snippet(&hook_command(args), matcher).as_bytes())?;
+        write_stdout(hook::settings_snippet(&hook_command(args)?, matcher).as_bytes())?;
     } else {
         let price = match args.tokenizer {
             TokenizerArg::Heuristic => hook::Price::Bytes,
             exact => hook::Price::Tokens(Box::new(move || exact_tokenizer(exact).ok().flatten())),
         };
-        hook::run(args.profile.into(), price);
+        hook::run(args.profile.into(), price, args.log.as_deref());
     }
     Ok(ExitCode::SUCCESS)
 }
 
 /// The command `--print-config` installs: `tokfold hook`, followed by `--profile` and
-/// `--tokenizer` when either was given a value other than its default, so the hook
-/// that runs is the one the person configured.
-fn hook_command(args: &HookArgs) -> String {
+/// `--tokenizer` when either was given a value other than its default, and `--log`
+/// when it was given, so the hook that runs is the one the person configured.
+///
+/// The log path is made absolute against the current directory, because the installed
+/// hook runs in whatever directory Claude Code starts it in, and shell-quoted
+/// ([`shell_quote`]), because Claude Code runs the command through a shell. A path
+/// that is not UTF-8 cannot be written into the JSON string and is refused (exit `2`).
+fn hook_command(args: &HookArgs) -> Result<String> {
     let mut command = String::from("tokfold hook");
     if !matches!(args.profile, ProfileArg::Balanced) {
         push_flag(&mut command, "--profile", &args.profile);
@@ -1413,7 +1423,34 @@ fn hook_command(args: &HookArgs) -> String {
     if args.tokenizer != TokenizerArg::Heuristic {
         push_flag(&mut command, "--tokenizer", &args.tokenizer);
     }
-    command
+    if let Some(log) = &args.log {
+        let absolute = std::path::absolute(log)
+            .with_context(|| format!("cannot make --log {} absolute", log.display()))?;
+        let Some(text) = absolute.to_str() else {
+            bail!(
+                "--log {} is not UTF-8, so it cannot be written into the settings fragment",
+                absolute.display()
+            );
+        };
+        command.push_str(" --log ");
+        command.push_str(&shell_quote(text));
+    }
+    Ok(command)
+}
+
+/// `text` as one POSIX shell word: unchanged when every character is one no shell
+/// treats specially (ASCII letters, digits and `/._-+:@%,=`), otherwise inside single
+/// quotes, with each `'` written as `'\''`.
+fn shell_quote(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c));
+    if plain {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
 }
 
 /// Append ` <flag> <value>` to `command`, `value` in the spelling clap parses back.
@@ -2013,6 +2050,19 @@ struct HookArgs {
     /// refuses it as a usage error.
     #[arg(long, value_name = "REGEX", requires = "print_config")]
     matcher: Option<String>,
+
+    /// Append one line of JSON per run to this file: the tool's name, an outcome code
+    /// (`replaced`, `not_cheaper`, `passthrough`, `rejected`, `no_tokenizer`,
+    /// `not_a_string`, `other_event`, `unreadable`, `panicked`) and the byte and token
+    /// counts behind it.
+    ///
+    /// No result or rendering is written, only the tool name and numbers. It is written
+    /// after the reply, created with mode 0600 on Unix, and skipped without a word when
+    /// it cannot be written or is not a regular file (a FIFO, a device, /dev/stdout), so
+    /// it never fails the tool call. With --print-config it is made absolute and added
+    /// to the installed command.
+    #[arg(long, value_name = "PATH")]
+    log: Option<PathBuf>,
 }
 
 /// Arguments for `compress`.

@@ -127,6 +127,17 @@ or a tool get back what was really there.
   and a panic (caught by `catch_unwind` in `run`) all end with nothing on standard output
   (a panic still prints Rust's default panic message on standard error). It writes no
   archive.
+- **`--log PATH`.** Off unless the flag is in the installed command. Each run then
+  appends one JSON line to `PATH` after the reply (`append_log` in `hook.rs`): the event's
+  `tool_name`, an outcome code and counts — never `tool_response`, the rendering or any
+  other text from the event. It is the only text from the event that reaches disk, and
+  it is written as a JSON string. A path that does not resolve to a regular file, or
+  to nothing, is skipped before the open, so a reader-less FIFO does not hang the hook
+  and `/dev/stdout` does not put a line into the reply; the opened file is checked again.
+  A FIFO swapped in between the check and the open blocks the hook: not closed, the
+  same window `bench` documents. A new file is created `0600` on Unix; an existing
+  file's mode and owner are left alone, and a symlink is followed. Every failure is
+  silent and leaves the reply and the exit code as they were.
 - **Trust boundary.** Claude Code writes the event and is trusted for its envelope;
   the `tool_response` text inside it is tool output, so A1 applies to it as it does to
   any input.
@@ -307,8 +318,9 @@ What the code does, and does not do, about it:
 
 ### Archive path handling (CLI)
 
-The only file the CLI *writes* by name is the `--archive` path, through `write_file` in
-`main.rs`. It deletes only a stale archive at that same path, through
+The only file the CLI *writes* by name, besides the `hook --log` path that
+`append_log` in `hook.rs` only appends to (§4), is the `--archive` path, through
+`write_file` in `main.rs`. It deletes only a stale archive at that same path, through
 `clear_stale_archive`. Both resolve a symlink at that path and act on its target, so
 "that same path" names the file the path resolves to and not always the file you
 typed: through a chain `l1 -> l2 -> real` it is `real` that is written or removed,

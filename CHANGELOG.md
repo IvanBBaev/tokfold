@@ -815,6 +815,24 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Added
 
+- **`tokfold hook --log PATH`: what the hook did, one JSON line per tool call.**
+  The savings a user got were visible only by running `bench` afterwards. With `--log`
+  each run appends `{"tool", "outcome", "encoder", "bytesBefore", "bytesAfter",
+  "estTokensBefore", "estTokensAfter", "realTokensBefore", "realTokensAfter"}` after
+  its reply. `null` marks a number that run did not measure. The outcome codes are
+  `replaced`, `not_cheaper`, `passthrough`, `rejected`, `no_tokenizer`,
+  `not_a_string`, `other_event`, `unreadable` and `panicked`. The tool name is the only
+  text from the event that reaches the file. A new log is created `0600` on Unix.
+  Every failure to write it is silent and leaves the reply and the exit code as they
+  were. A path that is not a regular file once resolved — a directory, a FIFO, a device,
+  `/dev/stdout` — is skipped before the open, and the opened file is checked again. A
+  FIFO swapped in between the two still blocks; that window is documented, as `bench`'s
+  is. A test with the pre-open check removed hangs on a reader-less FIFO and fails at its
+  10 s bound. `--print-config --log` writes the path into the installed command, made
+  absolute and shell-quoted, and refuses a non-UTF-8 path with exit `2`.
+  `docs/privacy.md` and `docs/threat-model.md` said `--archive` was the one file
+  tokfold writes; both now name the log beside it. Internally `hook::respond` became
+  `hook::decide`, which returns the reply together with the `Record`.
 - **`tokfold hook --print-config --matcher REGEX`.** Per-server profiles already
   worked through one `PostToolUse` entry per server, but nothing printed one: the
   snippet always said `mcp__.*`. `--matcher` puts its value in the snippet's `matcher`

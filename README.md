@@ -312,7 +312,10 @@ prints the `settings.json` fragment that installs it for every MCP tool (event
 looked up on `PATH`, so it must resolve to a build that has `hook`: the npm `0.0.1`
 binary exits `2` on it. `--profile` selects the encoders as it does for `compress`
 (default `balanced`). `--matcher 'mcp__<server>__.*'` prints the fragment for one
-server instead, so each server can be given its own `--profile`.
+server instead, so each server can be given its own `--profile`. `--log PATH` makes the
+hook append one JSON line per tool call to `PATH`: the tool's name, what it did and the
+byte and token counts, never the result. A log that cannot be written is skipped and
+costs the call nothing.
 
 ### `tokfold bench <PATH>` — what the hook would save, on your transcripts
 

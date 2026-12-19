@@ -6313,3 +6313,145 @@ fn hook_matcher_without_print_config_is_a_usage_error() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Run `tokfold hook` with `args` over `stdin`, bounded at ten seconds, and return its
+/// output; a run that outlives the bound fails the test instead of stalling it.
+fn hook_within_ten_seconds(args: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tokfold"))
+        .arg("hook")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn tokfold");
+    let _ = child.stdin.take().expect("child stdin").write_all(stdin);
+    assert!(
+        finished_within_ten_seconds(&mut child),
+        "hook {args:?} did not finish: a hook that hangs costs the tool call"
+    );
+    child.wait_with_output().expect("collect the hook's output")
+}
+
+/// `--log` appends one line per run after the reply, and the reply is the one a run
+/// without `--log` prints. Two runs give two lines in order: a replacement with its
+/// numbers, then a built-in tool's object result with none.
+#[test]
+fn hook_log_appends_one_line_per_run_and_leaves_the_reply_alone() {
+    let dir = scratch_dir("hook_log_lines");
+    let log = dir.join("hook.jsonl");
+    let event = hook_event(std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8"));
+    let plain = hook_within_ten_seconds(&[], &event);
+    let logged = hook_within_ten_seconds(&["--log", path_str(&log)], &event);
+    assert_eq!(logged.status.code(), Some(0));
+    assert_eq!(logged.stdout, plain.stdout, "--log changed the reply");
+    assert!(!logged.stdout.is_empty(), "the fixture is a replacement");
+    assert_eq!(String::from_utf8_lossy(&logged.stderr), "");
+
+    let builtin = String::from_utf8(event.clone()).expect("utf-8").replace(
+        &format!(
+            "\"tool_response\":{}",
+            tokfold_mcp::json::Value::string(std::str::from_utf8(COMPRESSIBLE_JSON).unwrap())
+        ),
+        "\"tool_response\":{\"stdout\":\"\"}",
+    );
+    assert_ne!(builtin.as_bytes(), &event[..], "the fixture edit applied");
+    let second = hook_within_ten_seconds(&["--log", path_str(&log)], builtin.as_bytes());
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&second.stdout), "");
+
+    assert_eq!(
+        fs::read_to_string(&log).expect("read the log"),
+        "{\"tool\":\"mcp__demo__query\",\"outcome\":\"replaced\",\"encoder\":\"grid\",\
+         \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":105,\"estTokensAfter\":48,\
+         \"realTokensBefore\":null,\"realTokensAfter\":null}\n\
+         {\"tool\":\"mcp__demo__query\",\"outcome\":\"not_a_string\",\"encoder\":null,\
+         \"bytesBefore\":null,\"bytesAfter\":null,\"estTokensBefore\":null,\
+         \"estTokensAfter\":null,\"realTokensBefore\":null,\"realTokensAfter\":null}\n"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&log)
+            .expect("stat the log")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "a new log is private to its owner");
+    }
+}
+
+/// A log that cannot be written costs the call nothing: exit `0`, the same reply,
+/// nothing on standard error. A directory and a missing parent are skipped; on Unix
+/// so are a read-only file, which is left as it was, a FIFO with no reader, which
+/// would otherwise block the open forever, and `/dev/stdout`, which would otherwise
+/// put a log line into the reply Claude Code parses.
+#[test]
+fn hook_log_that_cannot_be_written_costs_the_call_nothing() {
+    let dir = scratch_dir("hook_log_unwritable");
+    let event = hook_event(std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8"));
+    let plain = hook_within_ten_seconds(&[], &event);
+    let mut paths = vec![dir.clone(), dir.join("missing").join("hook.jsonl")];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let read_only = dir.join("read-only.jsonl");
+        fs::write(&read_only, "kept\n").expect("write the read-only log");
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o444)).expect("chmod 444");
+        paths.push(read_only);
+        let fifo = dir.join("pipe");
+        if Command::new("mkfifo")
+            .arg(path_str(&fifo))
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            paths.push(fifo);
+        }
+        paths.push(PathBuf::from("/dev/stdout"));
+    }
+    for path in &paths {
+        let out = hook_within_ten_seconds(&["--log", path_str(path)], &event);
+        assert_eq!(out.status.code(), Some(0), "{path:?}");
+        assert_eq!(out.stdout, plain.stdout, "{path:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{path:?}");
+    }
+    assert!(!dir.join("missing").exists());
+    #[cfg(unix)]
+    assert_eq!(
+        fs::read_to_string(dir.join("read-only.jsonl")).expect("read it back"),
+        "kept\n"
+    );
+}
+
+/// `--print-config --log` writes the path into the installed command, made absolute
+/// against the working directory and quoted for the shell Claude Code runs it in.
+#[test]
+fn hook_print_config_carries_the_log_path_absolute_and_quoted() {
+    let dir = scratch_dir("hook_log_print_config");
+    let out = Command::new(env!("CARGO_BIN_EXE_tokfold"))
+        .args(["hook", "--print-config", "--log", "it's here.jsonl"])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run tokfold");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    let settings = tokfold_mcp::json::parse(text.trim_end()).expect("the fragment is JSON");
+    let command = settings
+        .get("hooks")
+        .and_then(|h| h.get("PostToolUse"))
+        .and_then(|a| a.as_array())
+        .and_then(|a| a.first())
+        .and_then(|e| e.get("hooks"))
+        .and_then(|h| h.as_array())
+        .and_then(|a| a.first())
+        .and_then(|h| h.get("command"))
+        .and_then(|c| c.as_str())
+        .map(str::to_owned);
+    let absolute = std::path::absolute(dir.join("it's here.jsonl")).expect("absolute");
+    let quoted = format!("'{}'", path_str(&absolute).replace('\'', "'\\''"));
+    assert_eq!(command, Some(format!("tokfold hook --log {quoted}")));
+    assert!(
+        !dir.join("it's here.jsonl").exists(),
+        "the setup step writes no log"
+    );
+}

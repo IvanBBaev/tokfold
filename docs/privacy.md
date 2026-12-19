@@ -73,6 +73,11 @@ stale-archive deletion and no same-file guards (see
   read at all. The quoted phrase was this bullet's alone: the note that attributed it
   to all three was written by `7a005e3` itself, and only its last clause held of the
   other two. See *What the CLI reads*.
+- `tokfold hook --log PATH` appends one line of JSON per tool call to `PATH`: the
+  tool's name, an outcome code and byte and token counts. It writes no tool result and
+  no rendering. The tool name is the only text from Claude Code's event that reaches the
+  file. It is off unless you put the flag in the installed command, and a new file is
+  created with mode `0600` on Unix. See *What the CLI writes*.
 - `tokfold bench <PATH>` is the one subcommand that opens files it was not given by
   name: every regular `*.jsonl` file under the directory you name, which are Claude
   Code transcripts and hold your conversations. It only reads them, writes no file,
@@ -424,9 +429,16 @@ stale-archive deletion and no same-file guards (see
 - **Standard error:** diagnostics, all through one function (`warn` in `main.rs`).
   These can include the paths you passed and sizes. The `mcp` subcommand also prints
   its experimental notice there on start-up.
-- **The `--archive` path, and nothing else tokfold opens to write.** `write_file` in
-  `main.rs` is the only function that *writes* a file. Two others open one to write and
-  write nothing: `archive_identity`, which asks the archive path the way the write
+- **The `hook --log` path**, when that flag is given. `append_log` in `hook.rs` opens
+  it to append and create — never to truncate — and writes one JSON line per run: the
+  event's `tool_name` (written as a JSON string), an outcome code, and byte and token
+  counts. A tool result and a rendering never reach it. It opens nothing that does not
+  resolve to a regular file or to nothing: the type is checked before the open and on
+  the opened file after it. A file it creates gets mode `0600` on Unix; one that exists
+  keeps its mode. Every failure to write it is silent.
+- **The `--archive` path, and nothing else tokfold opens to write** — beside the log
+  above. `write_file` in `main.rs` is the only function that *writes* any other file.
+  Two others open one to write and write nothing: `archive_identity`, which asks the archive path the way the write
   reaches it, and the writability check in `inspect_descriptor_slot`. Both open
   write-only, without `create` and without `truncate`, so neither can bring a file into
   being, change its mode or shorten it, and neither is reached for anything but a
@@ -513,9 +525,10 @@ stale-archive deletion and no same-file guards (see
 
 ### Caches and temporary files
 
-- **None at run time.** The CLI opens no file of its own other than the two you name —
-  the `--archive` path and the `--input` path, or, through a symlink at either, that
-  path's target. The input is only ever read. The archive takes four verbs, not the two
+- **None at run time.** The CLI opens no file of its own other than the ones you name —
+  the `--archive` path, the `--input` path and the `hook --log` path, or, through a
+  symlink at any of them, that path's target. The input is only ever read, and the log
+  only appended to (*What the CLI writes*). The archive takes four verbs, not the two
   this bullet used to give it: a successful pass truncates it and writes the archive; a
   rejected pass opens it and reads **at most** four bytes, the `TKFD` magic (*What the
   CLI reads*); if those four bytes are the magic the file is **deleted** (*What the CLI
