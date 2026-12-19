@@ -467,11 +467,27 @@ with the feature on. `tokfold-core` pins the two halves in
 `the_catalogue_lists_every_tool_in_a_fixed_order` pins. The server is unhardened and
 unaudited. It shipped in `0.0.1` in that state, labelled rather than held back —
 hardening is a milestone still owed, not one this release passed.
-Reserved but **not implemented** in v0.0.1: legend folding (added after it, not yet
-released, as the `refs` encoder of the `Aggressive` profile), Hugging Face tokenizer backends,
-language bindings, and the MCP *proxy* shape — an upstream connection and a
-content-addressed archive store, which needs its own threat model. This is a skeleton;
-treat every part of it as subject to change.
+Reserved but **not implemented** in v0.0.1: legend folding, Hugging Face tokenizer
+backends, language bindings, and the MCP *proxy* shape — an upstream connection and a
+content-addressed archive store, which needs its own threat model.
+
+On `main` since v0.0.1, and **unreleased** — the `0.0.1` packages on npm have none
+of it (the [CHANGELOG](CHANGELOG.md)'s `Unreleased` section has each in full):
+
+- Two encoders. E5 `grid` (id 5), a lighter table syntax over the ordered union of
+  the elements' keys, competes with E1 and E2 under `Balanced` and `Aggressive`.
+  E3 `refs` (id 3) is the legend folding reserved above: a value dictionary in front
+  of E5, offered only under `Aggressive`. `Conservative` still runs E1 alone.
+- JSON Lines input, rendered behind `#tkfd1 jsonl` (see above).
+- The `#tkfd1 <tag>` sentinel, and a passthrough rendering with no sentinel line.
+- A rendering decoder, `tokfold_core::decode` and `tokfold expand --rendering`.
+- `tokfold hook` (with `--log` and `--print-config`), `tokfold bench`,
+  `stats --json`, `stats --tokenizer` and `stats --explain` — see
+  [Command line](#command-line).
+
+None of this changes the archive: it is still the passthrough recovery blob
+described above. Hugging Face backends, language bindings and the MCP proxy remain
+unimplemented. This is a skeleton; treat every part of it as subject to change.
 
 ---
 

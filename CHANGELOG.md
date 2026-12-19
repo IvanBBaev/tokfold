@@ -1279,6 +1279,11 @@ released says so, and names what `0.0.1` does in the same case.
   npm `package.json` files keep their `homepage`; this change does not touch them.
 
 ### Documentation
+- **The root README's "What is in v0.0.1" lists what `main` added since.** It still
+  called legend folding unimplemented although E3 `refs` is in the `Aggressive`
+  profile, and named neither E5 `grid`, JSON Lines input, the `#tkfd1` sentinel,
+  the rendering decoder nor the new commands and flags. A new list names each as
+  unreleased and says the archive is still a passthrough blob.
 - **The root README documents `tokfold hook`, `tokfold bench`, `stats --json` and
   `stats --tokenizer`.** A new *Command line* section covers what each does, how the
   hook is installed, what `bench` reads and never prints, and that the exact
