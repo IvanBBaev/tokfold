@@ -10,6 +10,8 @@
 //! Must never panic. On success the Option B contract must hold — the archive
 //! decompresses to the input byte for byte, and the rendering the encoder vouches for
 //! is `json_semantically_eq` to it — and so must the do-no-harm gate and determinism.
+//! Every entry of `Stats::candidates` must carry the verdict its own estimate earns
+//! under the margin the pass reports, and the one that won must be the rendering.
 //! Every rendering decodes through `Compressor::decode` with the encoder that wrote
 //! it, and for a single JSON document to JSON semantically equal to the input.
 //! On failure the error must be the right one: the engine is total on valid JSON
@@ -19,7 +21,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use tokfold_core::{
-    CompressError, Compressor, Config, HeuristicEstimator, Profile, TokenEstimator,
+    CandidateVerdict, CompressError, Compressor, Config, HeuristicEstimator, Profile,
+    TokenEstimator,
 };
 use tokfold_fuzz::{oracle_eq, oracle_valid};
 
@@ -127,10 +130,68 @@ fuzz_target!(|data: &[u8]| {
                 );
             }
 
+            // The candidates: each verdict recomputed from its estimate, the winner
+            // matched against the rendering, the gate flag against the refusals.
+            let before = stats.est_tokens_before as u128;
+            let bar = before * u128::from(stats.min_saving_bps);
+            let winner = stats
+                .candidates
+                .iter()
+                .find(|c| c.verdict == CandidateVerdict::Won);
+            assert_eq!(
+                stats
+                    .candidates
+                    .iter()
+                    .filter(|c| c.verdict == CandidateVerdict::Won)
+                    .count(),
+                usize::from(stats.encoder.0 != 0),
+                "a winner exactly when an encoder won"
+            );
+            if let Some(winner) = winner {
+                assert_eq!(winner.encoder, stats.encoder);
+                assert_eq!(winner.est_tokens, Some(stats.est_tokens_after));
+                assert_eq!(winner.bytes, Some(stats.bytes_after));
+            }
+            let mut refused = false;
+            for candidate in &stats.candidates {
+                assert_ne!(candidate.encoder.0, 0, "passthrough listed as a candidate");
+                let (Some(est), Some(_)) = (candidate.est_tokens, candidate.bytes) else {
+                    assert_eq!(candidate.verdict, CandidateVerdict::Declined);
+                    assert_eq!((candidate.est_tokens, candidate.bytes), (None, None));
+                    continue;
+                };
+                let est = est as u128;
+                let expected = if est >= before {
+                    CandidateVerdict::NotAWin
+                } else if (before - est) * 10_000 < bar {
+                    CandidateVerdict::UnderMargin
+                } else if candidate.verdict == CandidateVerdict::Won {
+                    CandidateVerdict::Won
+                } else {
+                    let best = winner
+                        .and_then(|w| w.est_tokens)
+                        .expect("a candidate cleared the gate and nothing won")
+                        as u128;
+                    let best_id = winner.map_or(0, |w| w.encoder.0);
+                    assert!(
+                        best < est || (best == est && best_id < candidate.encoder.0),
+                        "a losing candidate was preferable to the winner"
+                    );
+                    CandidateVerdict::Lost
+                };
+                assert_eq!(candidate.verdict, expected, "{candidate:?}");
+                refused |= matches!(
+                    expected,
+                    CandidateVerdict::NotAWin | CandidateVerdict::UnderMargin
+                );
+            }
+            assert_eq!(refused, stats.gate_rejected_candidate);
+
             // Determinism: the same bytes under the same config, byte-identical output.
             let again = compressor.compress(input).expect("second compress failed");
             assert_eq!(again.rendering, artifact.rendering);
             assert_eq!(again.archive, artifact.archive);
+            assert_eq!(again.stats.candidates, artifact.stats.candidates);
         }
         Err(CompressError::NotUtf8 { byte_offset }) => {
             let err = std::str::from_utf8(input).expect_err("NotUtf8 on valid UTF-8");

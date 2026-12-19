@@ -815,6 +815,27 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Added
 
+- **`tokfold stats --explain` and `Stats::candidates`: why a pass came out as it did.**
+  `Stats` carried one boolean about the candidates, `gate_rejected_candidate`, which
+  said that some encoder was refused but not which one or why. `Stats::candidates`
+  now lists every encoder the profile offered, in the order they were tried, as a
+  `Candidate` (`encoder`, `verdict`, `est_tokens`, `bytes`). The `CandidateVerdict`
+  is `Declined`, `NotAWin`, `UnderMargin`, `Lost` or `Won`, and the estimate and length
+  are the framed rendering's, `None` for a declined encoder. `Stats` was already
+  `#[non_exhaustive]`, so the field is additive. `gate_rejected_candidate` is `true`
+  exactly when some entry is `NotAWin` or `UnderMargin`. One entry is `Won` exactly
+  when the encoder is not passthrough, and its numbers are `est_tokens_after` and
+  `bytes_after`. Unit tests pin one fixture per verdict and read those rules back
+  over the corpus under every profile and three margins. The `roundtrip` fuzz target
+  recomputes every verdict from its estimate (1 261 459 executions in 121 s on
+  2026-12-19, no failure). `tokfold stats --explain` prints the list: a `min
+  saving:` row and one `candidate:` row per encoder in the text report, a
+  `candidates` array as the last key under `--json`. Without `--explain` both forms
+  are byte for byte what they were. `UnderMargin` cannot occur through the CLI,
+  whose margin is always `0 bps`. The MCP `stats` object and `tokfold hook` are
+  unchanged. `tokfold_mcp::tools::encoder_name` is now public, so the CLI's JSON
+  names each candidate as the MCP object names the winner. The rustdoc of the CLI's
+  `format_stats_json` listed four of those six names; it lists all six now.
 - **A rendering decoder: `tokfold_core::decode`, `Compressor::decode` and
   `tokfold expand --rendering`.** `decode` takes a rendering's text and rebuilds the
   JSON it describes without the archive, for a caller that kept only what the model

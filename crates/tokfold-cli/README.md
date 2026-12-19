@@ -99,6 +99,20 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   `realTokenRatio` and `realTokenizerId` (`2` for `cl100k`, `3` for `o200k`);
   without it the line is the MCP object exactly. A rejected input still exits `2`
   with nothing on stdout.
+  `--explain` lists every encoder the profile offered, in the order it was tried,
+  and what became of it. The text report gains a `min saving:` row (the gate's margin,
+  always `0 bps` from this command) and one row per encoder, such as
+  `candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes`. The verdict is
+  `declined` (the encoder does not apply to this input; no numbers follow), `not a win`
+  (refused by the do-no-harm gate: estimated at least as many tokens as the input),
+  `lost` (cleared the gate, another encoder was cheaper) or `won`. A JSON Lines input
+  under `conservative` is offered nothing and gets one `candidates:          none
+  offered` row. With `--json` the line gains a last key, `candidates`, an array of
+  `{"encoder", "encoderId", "verdict", "estTokens", "bytes"}` with the MCP encoder
+  names, the verdicts `declined`, `not_a_win`, `lost` and `won`, and `null` numbers for
+  a declined encoder. The estimates are the heuristic ones the encoder was chosen by,
+  whatever `--tokenizer` names. The library's fifth verdict, `under the margin`
+  (`under_margin`), needs a margin above `0` and does not occur here.
 - `tokfold mcp` — EXPERIMENTAL. Serves the engine as Model Context Protocol tools
   (`tokfold_compress`, `tokfold_decompress`, `tokfold_estimate`) over stdio, one
   JSON-RPC message per line, until the client closes the stream. A warning goes to

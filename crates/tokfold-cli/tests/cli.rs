@@ -6092,3 +6092,154 @@ fn bench_counts_with_an_exact_tokenizer() {
         );
     }
 }
+
+/// Four objects pretty-printed one per line. Under `balanced` E1 ties the input's
+/// estimate of 73 and is not a win, E2 clears the gate and loses to E5, which wins.
+const PRETTY_ROWS: &[u8] = b"[\n  {\"id\": 1, \"name\": \"a\"},\n  {\"id\": 2, \"name\": \"b\"},\n  {\"id\": 3, \"name\": \"c\"},\n  {\"id\": 4, \"name\": \"d\"}\n]";
+
+/// Run `stats` with `args` over `input` and return stdout, asserting success.
+fn stats_with(args: &[&str], input: &[u8]) -> String {
+    let out = run_tokfold(args, input);
+    assert!(
+        out.status.success(),
+        "{args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("stats output is utf-8")
+}
+
+/// `stats --explain` is the plain report, unchanged, with the margin row and one row per
+/// candidate appended, in the order the profile tries them. Every estimate and byte
+/// length is pinned: they are the numbers the help says the rows carry.
+#[test]
+fn stats_explain_appends_the_candidates_to_the_unchanged_report() {
+    let cases: [(&str, &str); 3] = [
+        (
+            "conservative",
+            "min saving:         0 bps\n\
+             candidate:          e1-minify (id 1): not a win, est 73 tokens, 92 bytes\n",
+        ),
+        (
+            "balanced",
+            "min saving:         0 bps\n\
+             candidate:          e1-minify (id 1): not a win, est 73 tokens, 92 bytes\n\
+             candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes\n\
+             candidate:          e5-grid (id 5): won, est 38 tokens, 53 bytes\n",
+        ),
+        (
+            "aggressive",
+            "min saving:         0 bps\n\
+             candidate:          e1-minify (id 1): not a win, est 73 tokens, 92 bytes\n\
+             candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes\n\
+             candidate:          e3-refs (id 3): declined\n\
+             candidate:          e5-grid (id 5): won, est 38 tokens, 53 bytes\n",
+        ),
+    ];
+    for (profile, appended) in cases {
+        let plain = stats_report(profile, PRETTY_ROWS);
+        let explained = stats_with(&["stats", "--explain", "--profile", profile], PRETTY_ROWS);
+        assert_eq!(
+            explained,
+            format!("{plain}{appended}"),
+            "--profile {profile}"
+        );
+    }
+    // The winner's row repeats the report's own `after` rows.
+    let plain = stats_report("balanced", PRETTY_ROWS);
+    for row in [
+        "bytes after:        53",
+        "est tokens after:   38",
+        "encoder:            e5-grid (id 5)",
+    ] {
+        assert!(
+            plain.lines().any(|line| line == row),
+            "{row:?} not in {plain}"
+        );
+    }
+}
+
+/// A JSON Lines input under `conservative` is offered no encoder at all, and the report
+/// says so in one row rather than listing nothing.
+#[test]
+fn stats_explain_says_when_the_profile_offered_no_candidate() {
+    let records = b"{\"a\":1}\n{\"a\":2}\n";
+    let plain = stats_report("conservative", records);
+    let explained = stats_with(
+        &["stats", "--explain", "--profile", "conservative"],
+        records,
+    );
+    assert_eq!(
+        explained,
+        format!("{plain}min saving:         0 bps\ncandidates:         none offered\n")
+    );
+    let json = stats_with(
+        &["stats", "--json", "--explain", "--profile", "conservative"],
+        records,
+    );
+    assert!(json.ends_with(",\"candidates\":[]}\n"), "{json}");
+}
+
+/// `stats --json --explain` is the `--json` line with a `candidates` array as its last
+/// key, `null` for a declined encoder's estimate and length; the encoder names are the
+/// MCP object's.
+#[test]
+fn stats_json_explain_appends_the_candidates_last() {
+    let plain = stats_with(&["stats", "--json", "--profile", "aggressive"], PRETTY_ROWS);
+    let explained = stats_with(
+        &["stats", "--json", "--explain", "--profile", "aggressive"],
+        PRETTY_ROWS,
+    );
+    let object = plain.strip_suffix("}\n").expect("one object, one newline");
+    assert_eq!(
+        explained,
+        format!(
+            "{object},\"candidates\":[\
+             {{\"encoder\":\"minify\",\"encoderId\":1,\"verdict\":\"not_a_win\",\"estTokens\":73,\"bytes\":92}},\
+             {{\"encoder\":\"tabular\",\"encoderId\":2,\"verdict\":\"lost\",\"estTokens\":49,\"bytes\":64}},\
+             {{\"encoder\":\"refs\",\"encoderId\":3,\"verdict\":\"declined\",\"estTokens\":null,\"bytes\":null}},\
+             {{\"encoder\":\"grid\",\"encoderId\":5,\"verdict\":\"won\",\"estTokens\":38,\"bytes\":53}}]}}\n"
+        )
+    );
+}
+
+/// With an exact tokenizer too, the four `real...` keys keep their place right after
+/// the MCP object and the candidates come after them; the candidates' estimates stay
+/// the heuristic's, since the exact tokenizer never prices a candidate.
+#[cfg(feature = "tiktoken")]
+#[test]
+fn stats_json_explain_puts_the_candidates_after_the_exact_counts() {
+    let exact = stats_with(
+        &[
+            "stats",
+            "--json",
+            "--tokenizer",
+            "o200k",
+            "--profile",
+            "balanced",
+        ],
+        PRETTY_ROWS,
+    );
+    let both = stats_with(
+        &[
+            "stats",
+            "--json",
+            "--explain",
+            "--tokenizer",
+            "o200k",
+            "--profile",
+            "balanced",
+        ],
+        PRETTY_ROWS,
+    );
+    let object = exact.strip_suffix("}\n").expect("one object, one newline");
+    assert!(object.ends_with(",\"realTokenizerId\":3"), "{object}");
+    assert_eq!(
+        both,
+        format!(
+            "{object},\"candidates\":[\
+             {{\"encoder\":\"minify\",\"encoderId\":1,\"verdict\":\"not_a_win\",\"estTokens\":73,\"bytes\":92}},\
+             {{\"encoder\":\"tabular\",\"encoderId\":2,\"verdict\":\"lost\",\"estTokens\":49,\"bytes\":64}},\
+             {{\"encoder\":\"grid\",\"encoderId\":5,\"verdict\":\"won\",\"estTokens\":38,\"bytes\":53}}]}}\n"
+        )
+    );
+}

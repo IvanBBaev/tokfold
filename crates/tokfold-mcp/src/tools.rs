@@ -451,12 +451,14 @@ fn usize_value(value: usize) -> Value {
     Value::Int(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-/// Names the encoder that shaped a rendering.
+/// Names the encoder that shaped a rendering: the `encoder` string of
+/// [`stats_value`], and of each candidate `tokfold stats --json --explain` lists.
 ///
 /// Written as comparisons rather than a `match`: [`EncoderId`] is `#[non_exhaustive]`,
 /// so a downstream crate cannot name its variants in a pattern. An id this build does
-/// not know still reports its number through `encoderId`.
-fn encoder_name(encoder: EncoderId) -> &'static str {
+/// not know is named `unknown` and still reports its number through `encoderId`.
+#[must_use]
+pub fn encoder_name(encoder: EncoderId) -> &'static str {
     if encoder == EncoderId::PASSTHROUGH {
         "passthrough"
     } else if encoder == EncoderId::E1_MINIFY {

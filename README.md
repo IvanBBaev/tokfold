@@ -32,7 +32,8 @@ for the command line.
   why the launcher is published last, and for why the Windows package is
   `tokfold-windows-x64` rather than the `win32` name Node itself uses.
   The `0.0.1` packages predate `tokfold hook`, `tokfold bench`, `stats --json`,
-  `stats --tokenizer` and `expand --rendering`: those are on `main` and unreleased — see
+  `stats --tokenizer`, `stats --explain` and `expand --rendering`: those are on `main`
+  and unreleased — see
   [Command line](#command-line).
 - The one badge above is the CI badge, and it is narrower than it looks. The
   workflow in `.github/workflows/ci.yml` really does run on every pull request and
@@ -265,7 +266,7 @@ added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept 
 then, is described under [Shape of the API](#shape-of-the-api-current-unstable).
 
 **Unreleased.** `tokfold hook`, `tokfold bench`, `stats --json`,
-`stats --tokenizer` and `expand --rendering` are on `main` and in no published
+`stats --tokenizer`, `stats --explain` and `expand --rendering` are on `main` and in no published
 package. The `0.0.1` binary on npm refuses each of them as a usage error and exits `2` (`unrecognized subcommand` /
 `unexpected argument`) — measured on the registry's `tokfold-darwin-arm64` build. To
 use them, build the CLI from this repository:
@@ -343,7 +344,7 @@ line. This README quotes none of its output (see [Benchmarks](#benchmarks)): a
 transcript corpus is one person's workload, and `bench` exists so you can measure
 yours.
 
-### `tokfold stats --json` and `stats --tokenizer`
+### `tokfold stats --json`, `stats --tokenizer` and `stats --explain`
 
 `--json` prints the pass as one line of JSON instead of the aligned text report,
 which stays the default. The line is the `stats` object every MCP tool reply
@@ -378,6 +379,24 @@ it — refuses `cl100k` and `o200k` with exit `2` before reading any input, for
 heuristic. A running `hook --tokenizer cl100k|o200k` in such a build is the one
 exception, because a hook must not fail the tool call it sits in front of: it leaves
 every result alone, prints nothing and exits `0`.
+
+`--explain` says why the pass came out as it did. It lists every encoder the profile
+offered, in the order they were tried, with its verdict: `declined` (it does not apply
+to this input), `not a win` (the do-no-harm gate refused it: it was estimated at least as
+many tokens as the input), `lost` (it cleared the gate and another was cheaper) or `won`.
+Each rendered candidate also gets its estimate and byte length. On a small
+pretty-printed array under `balanced`:
+
+```text
+min saving:         0 bps
+candidate:          e1-minify (id 1): not a win, est 73 tokens, 92 bytes
+candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes
+candidate:          e5-grid (id 5): won, est 38 tokens, 53 bytes
+```
+
+With `--json` the same list is a `candidates` array, the line's last key. The estimates
+are always the heuristic ones the encoder was chosen by, whatever `--tokenizer` names.
+For the library, the same list is `Stats::candidates`.
 
 ---
 

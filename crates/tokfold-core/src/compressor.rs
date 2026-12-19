@@ -386,9 +386,74 @@ pub struct Stats {
     /// only one that had a rendering to offer.
     ///
     /// It is a statistic about the pass, never an error.
+    ///
+    /// It is `true` exactly when some entry of [`candidates`](Stats::candidates) has the
+    /// verdict [`NotAWin`](CandidateVerdict::NotAWin) or
+    /// [`UnderMargin`](CandidateVerdict::UnderMargin); that list says which encoder
+    /// was refused and for which of the two reasons.
     pub gate_rejected_candidate: bool,
     /// Fidelity of the reconstruction. Always [`Fidelity::Lossless`] in v0.0.1.
     pub fidelity: Fidelity,
+    /// Every encoder the profile put forward for this input, in the order they were
+    /// tried, and what became of each one.
+    ///
+    /// The order is the profile's: `Conservative` offers E1; `Balanced` E1, E2, E5;
+    /// `Aggressive` E1, E2, E3, E5. A JSON Lines input is offered E4 alone under
+    /// `Balanced` and `Aggressive`, and nothing under `Conservative`, so there the
+    /// list is empty. Passthrough is the fallback and never appears.
+    ///
+    /// At most one entry is [`Won`](CandidateVerdict::Won), and one is exactly when
+    /// [`encoder`](Stats::encoder) is not passthrough; its estimate is
+    /// [`est_tokens_after`](Stats::est_tokens_after) and its length
+    /// [`bytes_after`](Stats::bytes_after). Every estimate here was made by the
+    /// estimator that drove selection, the one [`tokenizer_id`](Stats::tokenizer_id)
+    /// names.
+    pub candidates: Vec<Candidate>,
+}
+
+/// One encoder a pass put forward, and what the candidate rule made of it. See
+/// [`Stats::candidates`].
+///
+/// `#[non_exhaustive]`, like [`Stats`]: only this crate builds one, and a later
+/// version may add fields.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    /// The encoder.
+    pub encoder: EncoderId,
+    /// What became of its rendering.
+    pub verdict: CandidateVerdict,
+    /// Estimated tokens of its framed rendering — sentinel line included, as the gate
+    /// priced it. `None` exactly when the verdict is
+    /// [`Declined`](CandidateVerdict::Declined).
+    pub est_tokens: Option<usize>,
+    /// Byte length of its framed rendering. `None` exactly when the verdict is
+    /// [`Declined`](CandidateVerdict::Declined).
+    pub bytes: Option<usize>,
+}
+
+/// What the candidate rule made of one encoder's rendering. See [`Candidate`].
+///
+/// The two refusals are the two reasons the do-no-harm gate has; the gate compares
+/// tokens only, so a refused rendering may well be shorter in bytes.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateVerdict {
+    /// The encoder does not apply to this input and rendered nothing — E2 and E5 when
+    /// no array qualifies, E3 when no repeated value pays for a legend entry, E4 when
+    /// the records give E2 no table.
+    Declined,
+    /// Refused: the rendering was estimated at least as many tokens as the input.
+    NotAWin,
+    /// Refused: a strict win, but smaller than [`Stats::min_saving_bps`] of the input
+    /// estimate.
+    UnderMargin,
+    /// Cleared the gate, and another candidate was preferred: a lower estimate, or an
+    /// equal one from the lower encoder id.
+    Lost,
+    /// Cleared the gate and was preferred over every other candidate that did: the
+    /// rendering this pass returned.
+    Won,
 }
 
 impl Stats {
@@ -582,6 +647,7 @@ impl Compressor {
             min_saving_bps,
             gate_rejected_candidate: selection.gate_rejected_candidate,
             fidelity: Fidelity::Lossless,
+            candidates: selection.candidates,
         };
 
         Ok(Artifact {
@@ -2020,6 +2086,7 @@ mod tests {
             min_saving_bps: 0,
             gate_rejected_candidate: false,
             fidelity: Fidelity::Lossless,
+            candidates: Vec::new(),
         };
         // Orientation: after / before, so a real saving reads below 1.
         assert_eq!(mk(100, 25, 80, 20).byte_ratio(), 0.25);
@@ -2056,6 +2123,181 @@ mod tests {
                 art.stats.est_tokens_after,
                 "{input:?}"
             );
+        }
+    }
+
+    /// Four objects pretty-printed one per line: E1 ties the input estimate, E2 and E5
+    /// both clear the gate, and E5 is the cheaper of the two.
+    const PRETTY_ROWS: &str = "[\n  {\"id\": 1, \"name\": \"a\"},\n  {\"id\": 2, \"name\": \"b\"},\n  {\"id\": 3, \"name\": \"c\"},\n  {\"id\": 4, \"name\": \"d\"}\n]";
+
+    /// Three JSON Lines records that E4 renders as a table.
+    const THREE_RECORDS: &str = "{\"a\":1,\"b\":2}\n{\"a\":3,\"b\":4}\n{\"a\":5,\"b\":6}\n";
+
+    fn stats_under(profile: Profile, min_saving_bps: Option<u32>, input: &str) -> Stats {
+        let mut builder = Config::builder().profile(profile);
+        if let Some(bps) = min_saving_bps {
+            builder = builder.min_saving_bps(bps);
+        }
+        Compressor::new(builder.build())
+            .compress(input.as_bytes())
+            .unwrap()
+            .stats
+    }
+
+    /// `(encoder id, verdict, estimate, bytes)` per candidate, for comparing whole lists.
+    fn rows(stats: &Stats) -> Vec<(u8, CandidateVerdict, Option<usize>, Option<usize>)> {
+        stats
+            .candidates
+            .iter()
+            .map(|c| (c.encoder.0, c.verdict, c.est_tokens, c.bytes))
+            .collect()
+    }
+
+    /// One fixture per verdict, with the heuristic estimates and framed byte lengths
+    /// pinned — the numbers `stats --explain` prints.
+    #[test]
+    fn the_candidates_name_every_verdict_the_rule_reaches() {
+        use CandidateVerdict::{Declined, Lost, NotAWin, UnderMargin, Won};
+
+        // Already minimal: E1 renders and loses by its sentinel line; no array, so
+        // E2 and E5 decline.
+        let minimal = stats_under(Profile::Balanced, None, "{\"a\":1}");
+        assert_eq!(minimal.encoder, EncoderId::PASSTHROUGH);
+        assert_eq!(
+            rows(&minimal),
+            [
+                (1, NotAWin, Some(11), Some(18)),
+                (2, Declined, None, None),
+                (5, Declined, None, None),
+            ]
+        );
+
+        // E1 at exactly the input's 73 is not a win: the gate is strict. E2 and E5
+        // both clear it, and the lower estimate wins.
+        let won = stats_under(Profile::Balanced, None, PRETTY_ROWS);
+        assert_eq!(won.est_tokens_before, 73);
+        assert_eq!(won.encoder, EncoderId::E5_GRID);
+        assert_eq!(
+            rows(&won),
+            [
+                (1, NotAWin, Some(73), Some(92)),
+                (2, Lost, Some(49), Some(64)),
+                (5, Won, Some(38), Some(53)),
+            ]
+        );
+        assert_eq!((won.est_tokens_after, won.bytes_after), (38, 53));
+
+        // A 100% margin refuses both strict wins for the second reason.
+        let margin = stats_under(Profile::Balanced, Some(10_000), PRETTY_ROWS);
+        assert_eq!(margin.encoder, EncoderId::PASSTHROUGH);
+        assert_eq!(
+            rows(&margin),
+            [
+                (1, NotAWin, Some(73), Some(92)),
+                (2, UnderMargin, Some(49), Some(64)),
+                (5, UnderMargin, Some(38), Some(53)),
+            ]
+        );
+
+        // Aggressive tries E3 in id order between E2 and E5; with no repeated string
+        // value it declines.
+        let aggressive = stats_under(Profile::Aggressive, None, PRETTY_ROWS);
+        assert_eq!(
+            rows(&aggressive),
+            [
+                (1, NotAWin, Some(73), Some(92)),
+                (2, Lost, Some(49), Some(64)),
+                (3, Declined, None, None),
+                (5, Won, Some(38), Some(53)),
+            ]
+        );
+
+        // JSON Lines: E4 alone, and nothing at all under Conservative.
+        assert_eq!(
+            rows(&stats_under(Profile::Balanced, None, THREE_RECORDS)),
+            [(4, Won, Some(35), Some(47))]
+        );
+        assert_eq!(
+            rows(&stats_under(Profile::Conservative, None, THREE_RECORDS)),
+            []
+        );
+    }
+
+    /// What `Stats::candidates` promises about the rest of `Stats`, read back over the
+    /// corpus, both fixtures above, every profile and three margins.
+    #[test]
+    fn the_candidates_agree_with_the_rest_of_the_stats() {
+        let mut inputs = corpus();
+        inputs.push(PRETTY_ROWS.to_owned());
+        inputs.push(THREE_RECORDS.to_owned());
+        for input in &inputs {
+            let records = input == THREE_RECORDS;
+            for profile in [
+                Profile::Conservative,
+                Profile::Balanced,
+                Profile::Aggressive,
+            ] {
+                for bps in [None, Some(0), Some(10_000)] {
+                    let stats = stats_under(profile, bps, input);
+                    let at = || format!("{profile:?} {bps:?} {input:?}");
+                    let offered = if records {
+                        record_encoders(profile)
+                    } else {
+                        enabled_encoders(profile)
+                    };
+                    let tried: Vec<u8> = stats.candidates.iter().map(|c| c.encoder.0).collect();
+                    let expected: Vec<u8> = offered.iter().map(|e| e.id()).collect();
+                    assert_eq!(tried, expected, "order, {}", at());
+
+                    let won: Vec<&Candidate> = stats
+                        .candidates
+                        .iter()
+                        .filter(|c| c.verdict == CandidateVerdict::Won)
+                        .collect();
+                    if stats.encoder == EncoderId::PASSTHROUGH {
+                        assert!(won.is_empty(), "{}", at());
+                    } else {
+                        assert_eq!(won.len(), 1, "{}", at());
+                        assert_eq!(won[0].encoder, stats.encoder, "{}", at());
+                        assert_eq!(won[0].est_tokens, Some(stats.est_tokens_after), "{}", at());
+                        assert_eq!(won[0].bytes, Some(stats.bytes_after), "{}", at());
+                    }
+
+                    let refused = stats.candidates.iter().any(|c| {
+                        matches!(
+                            c.verdict,
+                            CandidateVerdict::NotAWin | CandidateVerdict::UnderMargin
+                        )
+                    });
+                    assert_eq!(refused, stats.gate_rejected_candidate, "{}", at());
+
+                    for c in &stats.candidates {
+                        let declined = c.verdict == CandidateVerdict::Declined;
+                        assert_eq!(c.est_tokens.is_none(), declined, "{}", at());
+                        assert_eq!(c.bytes.is_none(), declined, "{}", at());
+                        let Some(est) = c.est_tokens else { continue };
+                        match c.verdict {
+                            CandidateVerdict::NotAWin => {
+                                assert!(est >= stats.est_tokens_before, "{}", at());
+                            }
+                            CandidateVerdict::UnderMargin => {
+                                assert!(est < stats.est_tokens_before, "{}", at());
+                                assert!(stats.min_saving_bps > 0, "{}", at());
+                            }
+                            CandidateVerdict::Lost => {
+                                let winner = won.first().expect("a loser implies a winner");
+                                let best = winner.est_tokens.unwrap();
+                                assert!(
+                                    best < est || (best == est && winner.encoder.0 < c.encoder.0),
+                                    "{}",
+                                    at()
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
         }
     }
 }

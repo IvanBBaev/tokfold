@@ -67,7 +67,9 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tokfold_core::format::MAGIC as ARCHIVE_MAGIC;
-use tokfold_core::{Compressor, Config, EncoderId, Profile, Stats, TokenEstimator};
+use tokfold_core::{
+    Candidate, CandidateVerdict, Compressor, Config, EncoderId, Profile, Stats, TokenEstimator,
+};
 
 mod bench;
 mod hook;
@@ -1336,11 +1338,14 @@ fn cmd_stats(args: &StatsArgs) -> Result<ExitCode> {
                 .as_deref()
                 .map(|counter| exact_counts(&artifact.stats, &input, &artifact.rendering, counter));
             let report = if args.json {
-                format_stats_json(&artifact.stats, exact.as_ref())
+                format_stats_json(&artifact.stats, exact.as_ref(), args.explain)
             } else {
                 let mut report = format_stats(&artifact.stats)?;
                 if let Some(exact) = &exact {
                     report.push_str(&format_exact_counts(exact)?);
+                }
+                if args.explain {
+                    report.push_str(&format_candidates(&artifact.stats)?);
                 }
                 report
             };
@@ -1716,6 +1721,89 @@ fn format_exact_counts(exact: &ExactCounts) -> Result<String> {
     Ok(out)
 }
 
+/// The rows `stats --explain` appends to the text report: the margin the gate applied,
+/// then one `candidate:` row per encoder the profile offered, in the order they were
+/// tried, or one `candidates: none offered` row when the profile offered none (a JSON
+/// Lines input under `conservative`). The estimates are the heuristic's, the one the
+/// pass was priced with, whatever `--tokenizer` names. The margin is always `0 bps`
+/// here — [`config_for`] sets none and the heuristic declares none — so no row reads
+/// `under the margin`; the wording exists for the verdict the library can return.
+fn format_candidates(stats: &Stats) -> Result<String> {
+    let mut out = String::new();
+    let w = STATS_LABEL_WIDTH;
+    writeln!(out, "{:<w$}{} bps", "min saving:", stats.min_saving_bps)?;
+    if stats.candidates.is_empty() {
+        writeln!(out, "{:<w$}none offered", "candidates:")?;
+    }
+    for candidate in &stats.candidates {
+        write!(
+            out,
+            "{:<w$}{} (id {}): {}",
+            "candidate:",
+            encoder_name(candidate.encoder.0),
+            candidate.encoder.0,
+            verdict_text(candidate.verdict)
+        )?;
+        if let (Some(est), Some(bytes)) = (candidate.est_tokens, candidate.bytes) {
+            write!(out, ", est {est} tokens, {bytes} bytes")?;
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// The text report's wording for a [`CandidateVerdict`].
+fn verdict_text(verdict: CandidateVerdict) -> &'static str {
+    match verdict {
+        CandidateVerdict::Declined => "declined",
+        CandidateVerdict::NotAWin => "not a win",
+        CandidateVerdict::UnderMargin => "under the margin",
+        CandidateVerdict::Lost => "lost",
+        CandidateVerdict::Won => "won",
+        _ => "unknown",
+    }
+}
+
+/// The JSON code for a [`CandidateVerdict`], in the style of the MCP error codes.
+fn verdict_code(verdict: CandidateVerdict) -> &'static str {
+    match verdict {
+        CandidateVerdict::Declined => "declined",
+        CandidateVerdict::NotAWin => "not_a_win",
+        CandidateVerdict::UnderMargin => "under_margin",
+        CandidateVerdict::Lost => "lost",
+        CandidateVerdict::Won => "won",
+        _ => "unknown",
+    }
+}
+
+/// One entry of the `candidates` array `stats --json --explain` adds: `encoder` and
+/// `encoderId` as in the MCP `stats` object, `verdict`, and `estTokens` and `bytes`,
+/// which are `null` for a declined encoder.
+fn candidate_value(candidate: &Candidate) -> tokfold_mcp::json::Value {
+    use tokfold_mcp::json::Value;
+    let count = |n: Option<usize>| {
+        n.map_or(Value::Null, |n| {
+            Value::Int(i64::try_from(n).unwrap_or(i64::MAX))
+        })
+    };
+    Value::Object(vec![
+        (
+            "encoder".to_owned(),
+            Value::string(tokfold_mcp::tools::encoder_name(candidate.encoder)),
+        ),
+        (
+            "encoderId".to_owned(),
+            Value::Int(i64::from(candidate.encoder.0)),
+        ),
+        (
+            "verdict".to_owned(),
+            Value::string(verdict_code(candidate.verdict)),
+        ),
+        ("estTokens".to_owned(), count(candidate.est_tokens)),
+        ("bytes".to_owned(), count(candidate.bytes)),
+    ])
+}
+
 /// The exact tokenizer `--tokenizer` names, or `None` for `heuristic`, which adds no
 /// rows: the report's own token rows are already the heuristic estimate.
 #[cfg(feature = "tiktoken")]
@@ -1748,14 +1836,16 @@ fn exact_tokenizer(arg: TokenizerArg) -> Result<Option<Box<dyn TokenEstimator>>>
 /// same encoder names, that every MCP tool reply carries as `stats`
 /// ([`tokfold_mcp::tools::stats_value`]), followed by a newline.
 ///
-/// The encoder names there are `passthrough`, `minify`, `tabular` and `jsonl`, not the
-/// text report's `e1-minify` spelling; the ids agree. The ratios are full-precision
-/// floats rather than the text report's four decimals, and the object adds the two
-/// fields the text report leaves out, `minSavingBps` and `fidelity`. With
-/// `--tokenizer cl100k|o200k` the four exact counts follow as `realTokensBefore`,
-/// `realTokensAfter`, `realTokenRatio` and `realTokenizerId`, the JSON form of the
-/// four rows the text report appends; without it the line is the MCP object exactly.
-fn format_stats_json(stats: &Stats, exact: Option<&ExactCounts>) -> String {
+/// The encoder names there are `passthrough`, `minify`, `tabular`, `refs`, `jsonl` and
+/// `grid` ([`tokfold_mcp::tools::encoder_name`]), not the text report's `e1-minify`
+/// spelling; the ids agree. The ratios are full-precision floats rather than the text
+/// report's four decimals, and the object adds the two fields the text report leaves
+/// out, `minSavingBps` and `fidelity`. With `--tokenizer cl100k|o200k` the four exact
+/// counts follow as `realTokensBefore`, `realTokensAfter`, `realTokenRatio` and
+/// `realTokenizerId`, the JSON form of the four rows the text report appends. With
+/// `--explain` a `candidates` array comes last ([`candidate_value`]). Without either
+/// flag the line is the MCP object exactly.
+fn format_stats_json(stats: &Stats, exact: Option<&ExactCounts>, explain: bool) -> String {
     use tokfold_mcp::json::Value;
     let mut value = tokfold_mcp::tools::stats_value(stats);
     if let (Some(exact), Value::Object(fields)) = (exact, &mut value) {
@@ -1768,6 +1858,12 @@ fn format_stats_json(stats: &Stats, exact: Option<&ExactCounts>) -> String {
         fields.push((
             "realTokenizerId".to_owned(),
             Value::Int(i64::from(exact.tokenizer_id)),
+        ));
+    }
+    if let (true, Value::Object(fields)) = (explain, &mut value) {
+        fields.push((
+            "candidates".to_owned(),
+            Value::Array(stats.candidates.iter().map(candidate_value).collect()),
         ));
     }
     let mut out = value.to_string();
@@ -1995,10 +2091,23 @@ struct StatsArgs {
     tokenizer: TokenizerArg,
 
     /// Print the report as one line of JSON (the `stats` object of the MCP tools, plus
-    /// the four exact counts when `--tokenizer` names an exact tokenizer) instead of
-    /// the aligned text.
+    /// the four exact counts when `--tokenizer` names an exact tokenizer and the
+    /// candidate list with `--explain`) instead of the aligned text.
     #[arg(long)]
     json: bool,
+
+    /// Also list every encoder the profile offered and what became of it: declined
+    /// (it does not apply to this input), not a win (refused by the do-no-harm gate:
+    /// estimated at least as many tokens as the input), lost (cleared the gate, another
+    /// was cheaper) or won, with its estimate and byte length.
+    ///
+    /// The estimates are the heuristic ones the encoder was chosen by, whatever
+    /// --tokenizer names. The text report adds a `min saving:` row, the margin the gate
+    /// applied, and one `candidate:` row per encoder; --json adds a `candidates` array.
+    /// The gate's other refusal, `under the margin` (`under_margin` in JSON), needs a
+    /// margin above 0, which this command never sets, so it does not occur here.
+    #[arg(long)]
+    explain: bool,
 }
 
 /// The tokenizer `stats --tokenizer` and `bench --tokenizer` count with, and the one

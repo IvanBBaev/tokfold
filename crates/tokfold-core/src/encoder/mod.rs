@@ -42,6 +42,7 @@
 //! * **Do-no-harm** — the chosen rendering's estimated tokens never exceed the
 //!   input's, or the result is passthrough.
 
+use crate::compressor::{Candidate, CandidateVerdict, EncoderId};
 use crate::estimator::TokenEstimator;
 use crate::tape::Tape;
 
@@ -217,6 +218,10 @@ pub(crate) struct Selection {
     /// still wins. Each `false` case above is driven by
     /// `the_gate_flag_separates_a_refusal_from_nothing_to_refuse`.
     pub gate_rejected_candidate: bool,
+    /// Every encoder in `enabled` that was tried, in order, with its verdict; see
+    /// `Stats::candidates`. Passthrough entries of `enabled` are skipped here as they
+    /// are in the loop.
+    pub candidates: Vec<Candidate>,
 }
 
 /// Apply the candidate rule (see the module docs) and return the winning [`Selection`].
@@ -268,8 +273,10 @@ fn select_from(
     min_saving_bps: u32,
 ) -> Selection {
     let est_before = estimator.estimate(original);
-    let mut best: Option<(usize, Encoder, String)> = None;
+    // The best candidate so far, with its index in `candidates`.
+    let mut best: Option<(usize, Encoder, String, usize)> = None;
     let mut gate_rejected_candidate = false;
+    let mut candidates = Vec::with_capacity(enabled.len());
 
     for &enc in enabled {
         if matches!(enc, Encoder::Passthrough) {
@@ -277,38 +284,65 @@ fn select_from(
             continue;
         }
         let Some(candidate) = render(enc, tape, source, estimator) else {
-            continue; // encoder does not apply to this input
+            // The encoder does not apply to this input.
+            candidates.push(Candidate {
+                encoder: EncoderId(enc.id()),
+                verdict: CandidateVerdict::Declined,
+                est_tokens: None,
+                bytes: None,
+            });
+            continue;
         };
         let est = estimator.estimate(&candidate);
+        let mut entry = Candidate {
+            encoder: EncoderId(enc.id()),
+            verdict: CandidateVerdict::Lost,
+            est_tokens: Some(est),
+            bytes: Some(candidate.len()),
+        };
         if !clears_margin(est, est_before, min_saving_bps) {
             // do-no-harm: keep only a win that clears the margin. Record that a
             // candidate existed, so a passthrough result can say *why* it happened.
             gate_rejected_candidate = true;
+            entry.verdict = if est < est_before {
+                CandidateVerdict::UnderMargin
+            } else {
+                CandidateVerdict::NotAWin
+            };
+            candidates.push(entry);
             continue;
         }
         let wins = match &best {
             None => true,
-            Some((best_est, best_enc, _)) => prefers(est, enc.id(), *best_est, best_enc.id()),
+            Some((best_est, best_enc, _, _)) => prefers(est, enc.id(), *best_est, best_enc.id()),
         };
         if wins {
-            best = Some((est, enc, candidate));
+            best = Some((est, enc, candidate, candidates.len()));
         }
+        candidates.push(entry);
     }
 
     match best {
-        Some((est_after, encoder, rendering)) => Selection {
-            encoder,
-            rendering,
-            est_tokens_before: est_before,
-            est_tokens_after: est_after,
-            gate_rejected_candidate,
-        },
+        Some((est_after, encoder, rendering, index)) => {
+            if let Some(winner) = candidates.get_mut(index) {
+                winner.verdict = CandidateVerdict::Won;
+            }
+            Selection {
+                encoder,
+                rendering,
+                est_tokens_before: est_before,
+                est_tokens_after: est_after,
+                gate_rejected_candidate,
+                candidates,
+            }
+        }
         None => Selection {
             encoder: Encoder::Passthrough,
             rendering: framed(Encoder::Passthrough, original),
             est_tokens_before: est_before,
             est_tokens_after: est_before,
             gate_rejected_candidate,
+            candidates,
         },
     }
 }

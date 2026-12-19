@@ -103,7 +103,10 @@ mod ndjson;
 pub mod never_compress;
 pub mod tape;
 
-pub use compressor::{Artifact, Compressor, Config, ConfigBuilder, EncoderId, Profile, Stats};
+pub use compressor::{
+    Artifact, Candidate, CandidateVerdict, Compressor, Config, ConfigBuilder, EncoderId, Profile,
+    Stats,
+};
 pub use decode::{Decoded, decode};
 pub use error::{CompressError, DecodeError, DecompressError};
 pub use estimator::{ByteLenEstimator, HeuristicEstimator, TokenEstimator};
