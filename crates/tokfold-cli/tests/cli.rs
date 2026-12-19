@@ -6424,10 +6424,24 @@ fn hook_log_that_cannot_be_written_costs_the_call_nothing() {
 
 /// A log path made only of characters no shell treats specially is written as it is,
 /// without quotes; one other character and the whole word is quoted.
+///
+/// Unix only: a Windows absolute path always holds a `\`, which is not in the plain
+/// set, so there every path is quoted and the unquoted half cannot be reached. It is
+/// skipped, with a note, when the fixture root itself holds a character outside the
+/// set, since then no path under it is plain either.
+#[cfg(unix)]
 #[test]
 fn hook_print_config_leaves_a_plain_log_path_unquoted() {
     let dir = scratch_dir("hook_log_print_config_plain");
     let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c);
+    let root = std::path::absolute(&dir).expect("absolute");
+    if !path_str(&root).chars().all(plain) {
+        eprintln!(
+            "skipped: the fixture root {} is not plain, so no log path under it is",
+            root.display()
+        );
+        return;
+    }
     for (name, quoted) in [
         ("log_1.jsonl", false),
         ("a+b@c%d,e=f:g.jsonl", false),
@@ -6443,10 +6457,7 @@ fn hook_print_config_leaves_a_plain_log_path_unquoted() {
         let text = String::from_utf8(out.stdout).expect("utf-8");
         let absolute = std::path::absolute(dir.join(name)).expect("absolute");
         let absolute = path_str(&absolute);
-        assert!(
-            absolute.chars().all(plain) || quoted,
-            "the fixture root {absolute} must itself be plain for this test"
-        );
+        assert_eq!(absolute.chars().all(plain), !quoted, "{absolute}");
         let word = if quoted {
             format!("'{absolute}'")
         } else {
