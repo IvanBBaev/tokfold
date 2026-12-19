@@ -387,7 +387,8 @@ every result alone, prints nothing and exits `0`.
 `--explain` says why the pass came out as it did. It lists every encoder the profile
 offered, in the order they were tried, with its verdict: `declined` (it does not apply
 to this input), `not a win` (the do-no-harm gate refused it: it was estimated at least as
-many tokens as the input), `lost` (it cleared the gate and another was cheaper) or `won`.
+many tokens as the input), `lost` (it cleared the gate and another was preferred: a lower estimate, or an equal one
+from a lower encoder id) or `won`.
 Each rendered candidate also gets its estimate and byte length. On a small
 pretty-printed array under `balanced`:
 
@@ -477,7 +478,7 @@ of it (the [CHANGELOG](CHANGELOG.md)'s `Unreleased` section has each in full):
 - Two encoders. E5 `grid` (id 5), a lighter table syntax over the ordered union of
   the elements' keys, competes with E1 and E2 under `Balanced` and `Aggressive`.
   E3 `refs` (id 3) is the legend folding reserved above: a value dictionary in front
-  of E5, offered only under `Aggressive`. `Conservative` still runs E1 alone.
+  of the E5 grid, or of minified JSON when E5 declines, offered only under `Aggressive`. `Conservative` still runs E1 alone.
 - JSON Lines input, rendered behind `#tkfd1 jsonl` (see above).
 - The `#tkfd1 <tag>` sentinel, and a passthrough rendering with no sentinel line.
 - A rendering decoder, `tokfold_core::decode` and `tokfold expand --rendering`.
