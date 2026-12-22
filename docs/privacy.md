@@ -62,10 +62,12 @@ after these measurements and were not measured.
 
 - tokfold makes no network connections.
 - It sends no telemetry or usage data anywhere.
-- It keeps no cache, no history and no log file.
-- The only file it opens *to write* is the one you name with `--archive` — or, when
-  that name is a symlink, the file it resolves to. It opens one other file by name and
-  only reads it: the one you name with `--input`, where a symlink is followed too. The
+- It keeps no cache and no history, and it writes no log file unless `hook --log PATH`
+  is in the installed command.
+- It opens two files *to write*, each only when you name it: the `--archive` path and
+  the `hook --log` path, which it only appends to — or, when a name is a symlink, the
+  file it resolves to. It opens the one you name with `--input`, where a symlink is
+  followed too, and the transcripts under `bench`'s `PATH`, and only reads them. The
   archive is read as well as written — at most four bytes of it, on the one path that
   clears a stale archive, and on one spelling of that path none at all. Until
   2026-10-14 this bullet said "opens by name", which the input read falsifies, and
@@ -530,8 +532,9 @@ after these measurements and were not measured.
 
 - **None at run time.** The CLI opens no file of its own other than the ones you name —
   the `--archive` path, the `--input` path and the `hook --log` path, or, through a
-  symlink at any of them, that path's target. The input is only ever read, and the log
-  only appended to (*What the CLI writes*). The archive takes four verbs, not the two
+  symlink at any of them, that path's target — and, for `bench`, every regular
+  `*.jsonl` file under the `PATH` you name, read-only. The input is only ever read, and
+  the log only appended to (*What the CLI writes*). The archive takes four verbs, not the two
   this bullet used to give it: a successful pass truncates it and writes the archive; a
   rejected pass opens it and reads **at most** four bytes, the `TKFD` magic (*What the
   CLI reads*); if those four bytes are the magic the file is **deleted** (*What the CLI
@@ -621,11 +624,11 @@ decides what enters the model's context and what it logs.
   `Outcome` -- the text block and `structuredContent` before anything wraps them --
   and `an_estimate_reply_carries_no_part_of_the_document` in `server.rs` reads the
   serialized line the server writes, which adds `isError`, `resultType` and `_meta`
-  around those two. Each test carries a marker through documents that reach all three
-  encoders and asserts which encoder each one reached; the reply test adds a fourth
-  document of 108 900 bytes, because a leak conditional on size would sail past three
-  fixtures of 30, 252 and 636 bytes. The reply test also sends each document to
-  `tokfold_compress`, whose reply does carry the marker, so the absence it asserts is
+  around those two. Each test carries a marker through documents that end in
+  passthrough, minify, grid and tabular and asserts which one each reached; the reply
+  test adds a fifth document of 108 900 bytes, because a leak conditional on size would
+  sail past the other four, of 30, 246, 636 and 317 bytes. The reply test also sends
+  each document to `tokfold_compress`, whose reply does carry the marker, so the absence it asserts is
   the tool's doing and not the fixture's. The compressing documents are the cases that
   matter: on a passthrough input there is no rendering for the reply to withhold in
   the first place.

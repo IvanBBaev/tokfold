@@ -46,8 +46,8 @@
 //! which encoder wins, a different [`Stats::encoder`]. The archive does not differ:
 //! its header always records `encoder_id = 0`. See the determinism note in
 //! [`encoder`](mod@crate::encoder)'s E2 module: every pull request and every push to
-//! `main` measures one pinned colliding rendering on `x86_64` Linux and `aarch64`
-//! macOS (and, reporting only, `x86_64` Windows); 32-bit targets, `sparc64` and
+//! `main` measures one pinned colliding rendering on `x86_64` Linux (and,
+//! reporting only, `aarch64` macOS and `x86_64` Windows); 32-bit targets, `sparc64` and
 //! `wasm64` are measured nowhere.
 
 use std::sync::Arc;

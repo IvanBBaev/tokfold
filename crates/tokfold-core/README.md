@@ -56,7 +56,7 @@ class and nothing more.
   shapes by an `FxHasher` value that differs between 32- and 64-bit targets, so an
   input whose key lists collide on one and not the other is rendered differently.
   Every pull request and every push to `main` measures one pinned colliding rendering
-  on `x86_64` Linux and `aarch64` macOS (and, reporting only, `x86_64` Windows);
+  on `x86_64` Linux (and, reporting only, `aarch64` macOS and `x86_64` Windows);
   32-bit targets, `sparc64` and `wasm64` are measured nowhere.
 - **No ML model.** The default estimator is a pure arithmetic scanner, not a
   learned model: no weights to download, no inference to run, no megabytes of BPE

@@ -1461,6 +1461,15 @@ Important fixes:
   npm `package.json` files keep their `homepage`; this change does not touch them.
 
 ### Documentation
+- **Statements read back against the code and corrected.** `docs/privacy.md` said
+  tokfold keeps no log file and opens one file to write, which `hook --log` made false;
+  it left the transcripts `bench` reads out of the files it opens, and described the
+  `tokfold_estimate` tests by three documents where they have four and five.
+  `docs/threat-model.md` counted three ways to deploy and describes five. The README's
+  escape-style note did not say that `expand --rendering` canonicalizes a `min`
+  rendering's escapes. The core crate's README and two of its module docs described the
+  `aarch64` macOS CI leg as gating; it is reporting only, like the Windows one. The help
+  for `--profile balanced` and the `profiles` example left out JSON Lines.
 - **A hook's exit code was documented as always `0`, and the reason as protecting the
   tool call.** Neither holds. A hook run whose command line clap refuses exits `2`
   with a usage message, before the event is read, as for every subcommand: an unknown

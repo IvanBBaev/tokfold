@@ -91,8 +91,10 @@ Canonicalized (deliberately **not** preserved):
   preserving the very bytes we are paid to delete.
 - **String escape style.** Strings are compared *after* unescaping, so `"é"` and
   `"\u00e9"` are the same string, and the contract lets a decoder canonicalize
-  escapes. None does yet: every 0.0.2 archive is a passthrough blob, so the original
-  escaping comes back.
+  escapes. No archive decoder does yet: every 0.0.2 archive is a passthrough blob, so
+  `tokfold expand` brings the original escaping back. `expand --rendering`, which reads
+  the rendering and not the archive, returns a `min` rendering with its escapes
+  canonicalized.
   Lone-surrogate `\uXXXX` escapes are retained as raw lexemes so they survive a
   round trip even though they cannot be unescaped to valid UTF-8.
 

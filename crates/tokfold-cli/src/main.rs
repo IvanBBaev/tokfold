@@ -2216,7 +2216,7 @@ enum TokenizerArg {
 enum ProfileArg {
     /// Minification only — the smallest, safest change to the text.
     Conservative,
-    /// Minification plus the two table encoders (tabular and grid). The default.
+    /// Minification plus the tabular, JSON Lines and grid encoders. The default.
     Balanced,
     /// Every shipped encoder: `balanced` plus the value dictionary (refs), which
     /// replaces repeated long values with references to a legend.

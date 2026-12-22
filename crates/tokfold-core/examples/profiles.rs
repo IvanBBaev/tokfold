@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     assert_eq!(conservative, EncoderId::E1_MINIFY);
 
-    // `Balanced` (the default) also offers the two table encoders, tabular and grid.
+    // `Balanced` (the default) also offers JSON Lines, tabular and grid.
     // Both state the keys once, in a header; the grid wins here because it writes
     // the keys unquoted and each row without the brackets the tabular encoder uses.
     let balanced = run("Balanced (default)", RECORDS, Config::default())?;

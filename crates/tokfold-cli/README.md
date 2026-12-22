@@ -111,7 +111,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   least 16 tokens plus 5% below the minified text),
   `lost` (cleared the gate; another encoder was preferred, with a lower estimate or an
   equal one and a lower id) or `won`. A JSON Lines input
-  under `conservative` is offered nothing and gets one `candidates:          none
+  under `conservative` is offered nothing and gets one `candidates:         none
   offered` row. With `--json` the line gains a last key, `candidates`, an array of
   `{"encoder", "encoderId", "verdict", "estTokens", "bytes"}` with the MCP encoder
   names, the verdicts `declined`, `not_a_win`, `under_margin`, `lost` and `won`, and `null` numbers for

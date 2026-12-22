@@ -1,6 +1,6 @@
 # Threat model
 
-This document describes the threats tokfold faces in each of the three ways it can
+This document describes the threats tokfold faces in each of the five ways it can
 be deployed, and names the code that answers each one. Where nothing answers a
 threat, it says so. Its claims were read back against the **working tree**, not
 against a commit, and **not all on the same day** — a measurement here carries its
@@ -37,7 +37,8 @@ vulnerability, see [`SECURITY.md`](../SECURITY.md).
 
 ## What tokfold is, in one paragraph
 
-tokfold takes a document (JSON today; anything it cannot parse is passed through)
+tokfold takes a document (JSON or JSON Lines today; anything it cannot parse is passed
+through)
 and produces two things: a **rendering** — a shorter text meant to be read by a
 language model — and an optional **recovery archive** — a header followed by the
 original bytes verbatim, from which the original is reconstructed exactly. The

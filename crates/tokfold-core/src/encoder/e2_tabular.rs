@@ -130,8 +130,8 @@
 //! 32-bit targets, `sparc64` and `wasm64`. That test asserts its rendered bytes
 //! literally, so every pull request and every push to `main` measures it on
 //! `x86_64-unknown-linux-gnu` (the three `required: true` legs — `main` is not
-//! protected, so none of them blocks a merge today) and on `aarch64-apple-darwin`;
-//! `x86_64-pc-windows-msvc` has a leg too, reporting only.
+//! protected, so none of them blocks a merge today);
+//! `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` have a leg each, reporting only.
 //!
 //! # When it declines (returns `None`)
 //!
