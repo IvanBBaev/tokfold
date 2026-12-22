@@ -616,7 +616,8 @@ decides what enters the model's context and what it logs.
   `834c01f2…`) with an
   archive of `{"secret":"hunter2","rows":[{"a":1},{"a":2}]}`: both fields carried
   that document in full. A client that stores only one of the two still stores the whole
-  original.
+  original. When the two copies do not fit the 32 MiB frame the reply is a `-32602`
+  error that carries none of it, even for an archive `tokfold_compress` returned.
 - **`tokfold_estimate`** returns the statistics without the payload: no part of the
   input comes back, neither in the reply nor in either half of the tool result the
   reply is built from. Two tests hold that, one per layer, because neither can see the

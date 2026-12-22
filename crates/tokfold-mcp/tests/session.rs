@@ -602,6 +602,61 @@ fn a_reply_that_fits_is_delivered_untouched_by_the_frame_limit() {
 }
 
 #[test]
+fn an_archive_that_compress_returned_can_be_too_large_for_decompress() {
+    // A compress reply carries the rendering twice and the archive once; a decompress
+    // reply carries the original twice. An indented table renders far shorter than it is
+    // written, so there is a limit that admits the first reply and not the second. The
+    // `MAX_MESSAGE_BYTES` docs give the fixture that does it at the default limit; this
+    // one has the same shape and a lowered limit.
+    let rows = (0..200)
+        .map(|id| {
+            format!(
+                "    {{\n      \"id\": {id},\n      \"state\": \"open\",\n      \"title\": \"ticket\"\n    }}"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",\n");
+    let original = format!("{{\n  \"issues\": [\n{rows}\n  ]\n}}");
+
+    let compress = format!("{}\n", call_line("tokfold_compress", &original));
+    let reply = bounded_session(MAX_MESSAGE_BYTES, &compress).remove(0);
+    let limit = reply.len();
+    let same = bounded_session(limit, &compress).remove(0);
+    assert_eq!(same, reply, "the compress reply fits the lowered limit");
+    let reply = json::parse(&reply).unwrap();
+    let archive = result_of(&reply, "structuredContent.archive")
+        .and_then(json::Value::as_str)
+        .expect("a compressed table carries its archive");
+
+    let decompress = format!(
+        "{}\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tokfold_decompress","arguments":{"archive":"ARCHIVE"}}}"#
+            .replace("ARCHIVE", archive)
+    );
+    assert!(
+        decompress.len() <= limit,
+        "the call itself must be readable, or the refusal below is about the request"
+    );
+    let refused = json::parse(&bounded_session(limit, &decompress)[0]).unwrap();
+    assert_eq!(id_of(&refused), Some(2), "{refused}");
+    assert_eq!(
+        refused
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(json::Value::as_i64),
+        Some(-32602),
+        "{refused}"
+    );
+
+    // The archive is good: only the frame was in the way.
+    let restored = json::parse(&bounded_session(MAX_MESSAGE_BYTES, &decompress)[0]).unwrap();
+    assert_eq!(
+        result_of(&restored, "structuredContent.text").and_then(json::Value::as_str),
+        Some(original.as_str())
+    );
+}
+
+#[test]
 fn an_unsupported_revision_is_refused_with_the_versions_that_exist() {
     let replies = session(concat!(
         r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}"#,

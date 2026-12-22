@@ -186,8 +186,8 @@ header columns as bare names and its rows as bare cells, in `content` and in
 from 1 502 to 1 436. Replies 1
 and 2 differ, beyond the version, only in the `instructions` text, the `tokfold_compress` description and the
 `profile` argument's description (which both `tokfold_compress` and `tokfold_estimate`
-carry), all reworded since that release. The first reply's line is 894 bytes longer
-(761 → 1 655) and the second 110 (2 411 → 2 521); the `profile` rewording is the same
+carry), all reworded since that release. The first reply's line is 1 089 bytes longer
+(761 → 1 850) and the second 110 (2 411 → 2 521); the `profile` rewording is the same
 75 bytes wide as the text it replaced, so it changes the second line's bytes without
 changing its width.
 
@@ -221,7 +221,9 @@ and 4. On 2026-12-23 the seven lines were replayed through a debug build of comm
 `81c7681`, the source of the `0.0.1` binaries, and one of the `0.0.2` tree, on macOS
 arm64: 761, 2 411, 527, 1 502, 921 and 386 bytes against 1 655, 2 521, 522, 1 436, 921
 and 386, and the decoded replies differing in the strings and `stats` fields named above
-and nowhere else. The
+and nowhere else. That run predates the sentences in the `instructions` text about
+`tokfold_decompress` refusing an archive, which take the first line from 1 655 to 1 850
+bytes; `tests/quickstart.rs` pins the width of every line. The
 other four platform packages were not run, and for them this is reasoning rather than
 measurement. No reply text here is platform-conditional:
 `tokfold-core` carries no `cfg(unix)`, `cfg(windows)` or `cfg(target_os)` in its source
@@ -297,6 +299,11 @@ newest handshake-era version it serves.
   and less for text the reply must escape. A run of the control byte `0x01`, which
   JSON spells `\u0001` in both copies, was answered at 2,700,000 bytes (a
   32,400,338-byte reply) and refused at 2,900,000.
+  `tokfold_decompress` has a ceiling of its own, because its reply carries the
+  original twice: an archive `tokfold_compress` returned can be too large for it. A
+  14,110,590-byte indented table compressed into a 21,792,508-byte reply, and its
+  archive was refused with `-32602`. To recover it, base64-decode the archive into a
+  file and run `tokfold expand` on it.
 - **Engine input.** The engine accepts at most 16 MiB of text. `tokfold_estimate`
   reports a larger input as `input_too_large`; `tokfold_compress` given the same
   input answers `-32602` instead, because the unchanged text comes back twice in
@@ -351,7 +358,8 @@ newest handshake-era version it serves.
   else can recover the original, and the server keeps no copy.
 - **A `-32602` error on a large call.** The reply would exceed the 32 MiB frame
   (see [Limits](#5-limits)). Split the payload, and keep your own copy of it: the
-  error carries no text.
+  error carries no text. From `tokfold_decompress` the archive is still good:
+  base64-decode it into a file and run `tokfold expand` on that.
 - **A hand-written client hangs.** It is writing a burst of requests before
   reading any reply; read stdout concurrently (see
   [What the transport expects of a client](#what-the-transport-expects-of-a-client)).

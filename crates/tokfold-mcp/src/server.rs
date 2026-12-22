@@ -58,7 +58,9 @@ default) is an error rather than a truncated answer. That last case is the one t
 expect from `tokfold_compress` for JSON text from roughly 10 MiB upwards, because \
 the reply carries the rendering twice plus a base64 archive, and for declined text \
 from roughly 16 MiB, because it is echoed back twice — both sooner when the text \
-needs JSON escaping. \
+needs JSON escaping. `tokfold_decompress` returns the original twice, so it can \
+refuse an archive that `tokfold_compress` returned; the archive is still good, and \
+`tokfold expand` reads it once it is base64-decoded. \
 `tokfold_estimate` still answers there: it reports numbers and never the input. \
 A call whose text holds an unpaired UTF-16 surrogate escape (`\\ud800` alone) never \
 reaches the engine: the whole line is refused as a parse error (`-32700`) that \

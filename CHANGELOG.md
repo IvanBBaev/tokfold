@@ -1461,6 +1461,14 @@ Important fixes:
   npm `package.json` files keep their `homepage`; this change does not touch them.
 
 ### Documentation
+- **`tokfold_decompress` can refuse an archive `tokfold_compress` returned, and nothing
+  said so.** A compress reply carries the rendering twice and a decompress reply the
+  original twice, so a table that compresses well fits the 32 MiB frame on the way out
+  and not on the way back. A 14,110,590-byte indented table did: `-32602`, with no text.
+  The archive is intact, and `tokfold expand` reads it once it is base64-decoded. The MCP
+  instructions, the crate's README, `MAX_MESSAGE_BYTES` and `docs/privacy.md` now say it,
+  and `an_archive_that_compress_returned_can_be_too_large_for_decompress` pins it.
+  Behaviour is unchanged.
 - **Statements read back against the code and corrected.** `docs/privacy.md` said
   tokfold keeps no log file and opens one file to write, which `hook --log` made false;
   it left the transcripts `bench` reads out of the files it opens, and described the
