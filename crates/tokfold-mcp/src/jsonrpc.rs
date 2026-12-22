@@ -72,6 +72,18 @@ pub fn read_id(value: &Value) -> Option<Id> {
     }
 }
 
+/// Whether `value` is a JSON-RPC *response* rather than a request.
+///
+/// A response has a `result` or an `error` and no `method`. A message that carries
+/// `method` as well is a malformed request, not a response, and keeps its refusal.
+/// The `jsonrpc` member is deliberately not consulted: what matters is that answering a
+/// peer's answer can start an exchange of errors that never ends, and a wrong version
+/// string does not make that safe.
+#[must_use]
+pub(crate) fn is_response(value: &Value) -> bool {
+    value.get("method").is_none() && (value.get("result").is_some() || value.get("error").is_some())
+}
+
 /// A validated inbound message.
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -273,7 +285,7 @@ impl Response {
 /// answered in raw UTF-8, so its replies come back smaller than its calls — two thirds
 /// for Cyrillic, and a third when the client spells even ASCII that way. Only the
 /// growing direction matters here. The ladder that enforces it is written once, below, and every
-/// caller — the dispatcher, a batch member through `render_member`, the transport's
+/// caller — the dispatcher, a batch member through `fit_member`, the transport's
 /// panic bulkhead — degrades identically.
 ///
 /// # The refusal is addressed to the call it replaces
@@ -324,16 +336,38 @@ pub fn render_bounded(response: Response, max: usize) -> String {
 /// which is what a member's refusal once reported as "the frame limit" — told a client
 /// that the server's limit was 177 bytes when 225 942 earlier answers had merely used
 /// the rest.
+///
+/// Takes the answer already rendered, because the batch has to know its width before it
+/// can tell whether room must be kept for the members after it.
 #[must_use]
-pub(crate) fn render_member(response: Response, budget: usize, max: usize) -> String {
-    render_within(response, budget, &oversize_error_within(budget, max))
+pub(crate) fn fit_member(answer: String, id: Option<Id>, budget: usize, max: usize) -> String {
+    fit(answer, id, budget, &oversize_error_within(budget, max))
+}
+
+/// The refusal of a batch member, addressed to `id` when there is one.
+#[must_use]
+pub(crate) fn member_refusal(id: Option<Id>, budget: usize, max: usize) -> String {
+    Response::error(id, oversize_error_within(budget, max))
+        .into_value()
+        .to_string()
+}
+
+/// Bytes the `"id":…,` field adds to a refusal; `0` for a refusal with no id.
+pub(crate) fn id_field_width(id: Option<&Id>) -> usize {
+    id.map_or(0, |id| {
+        r#""id":,"#.len().saturating_add(id.to_value().to_string().len())
+    })
+}
+
+/// Renders `response` through the ladder in [`fit`].
+fn render_within(response: Response, room: usize, refusal: &ErrorObject) -> String {
+    let id = response.id.clone();
+    fit(response.into_value().to_string(), id, room, refusal)
 }
 
 /// The ladder both renderers share: the answer, else `refusal` addressed to the answer's
 /// id, else `refusal` with no id, each tried in turn against `room`.
-fn render_within(response: Response, room: usize, refusal: &ErrorObject) -> String {
-    let id = response.id.clone();
-    let frame = response.into_value().to_string();
+fn fit(frame: String, id: Option<Id>, room: usize, refusal: &ErrorObject) -> String {
     if frame.len() <= room {
         return frame;
     }
@@ -366,7 +400,7 @@ pub(crate) fn oversize_error(max: usize) -> ErrorObject {
 /// The error that answers a batch member whose reply will not fit what the array has
 /// left.
 ///
-/// Reports the remainder *and* the limit, for the reason [`render_member`] gives, and
+/// Reports the remainder *and* the limit, for the reason [`fit_member`] gives, and
 /// carries no `data` for the reason [`oversize_error`] gives. Both messages end in the
 /// same three words, so a test that recognises one recognises the other.
 fn oversize_error_within(budget: usize, max: usize) -> ErrorObject {
@@ -399,7 +433,7 @@ pub struct Rejection {
 
 impl Rejection {
     /// Refuses `value`, recovering whatever id it carried.
-    fn new(value: &Value, code: i32, message: impl Into<String>) -> Self {
+    pub(crate) fn new(value: &Value, code: i32, message: impl Into<String>) -> Self {
         Self {
             id: read_id(value),
             error: ErrorObject::new(code, message),
@@ -418,17 +452,17 @@ impl Rejection {
 /// # Errors
 ///
 /// Returns a [`Rejection`]: the envelope violation together with the id the message
-/// carried, if any. Three of the grounds for refusal — a wrong `jsonrpc`, a missing or
+/// carried, if any. Takes the message by value so that `params` can be moved. Three of the grounds for refusal — a wrong `jsonrpc`, a missing or
 /// non-string `method`, a `params` that is not an object — say nothing about the id, so
 /// the reply is addressed to it exactly as a successful one would be. The other three
 /// have nothing to address it to: a message that is not an object, an `id` of `null`,
 /// and an `id` of a type JSON-RPC does not admit.
-pub fn decode_request(value: &Value) -> Result<Request, Rejection> {
+pub fn decode_request(value: Value) -> Result<Request, Rejection> {
     use crate::protocol::error_code::INVALID_REQUEST;
 
     if value.as_object().is_none() {
         return Err(Rejection::new(
-            value,
+            &value,
             INVALID_REQUEST,
             "a JSON-RPC message must be an object",
         ));
@@ -437,7 +471,7 @@ pub fn decode_request(value: &Value) -> Result<Request, Rejection> {
         Some(VERSION) => {}
         _ => {
             return Err(Rejection::new(
-                value,
+                &value,
                 INVALID_REQUEST,
                 "`jsonrpc` must be exactly \"2.0\"",
             ));
@@ -446,7 +480,7 @@ pub fn decode_request(value: &Value) -> Result<Request, Rejection> {
     let method = value
         .get("method")
         .and_then(Value::as_str)
-        .ok_or_else(|| Rejection::new(value, INVALID_REQUEST, "`method` must be a string"))?
+        .ok_or_else(|| Rejection::new(&value, INVALID_REQUEST, "`method` must be a string"))?
         .to_owned();
 
     let id = match value.get("id") {
@@ -456,7 +490,7 @@ pub fn decode_request(value: &Value) -> Result<Request, Rejection> {
         // notification would leave a client waiting forever for a reply.
         Some(Value::Null) => {
             return Err(Rejection::new(
-                value,
+                &value,
                 INVALID_REQUEST,
                 "`id` must not be null; omit it for a notification",
             ));
@@ -465,9 +499,9 @@ pub fn decode_request(value: &Value) -> Result<Request, Rejection> {
         Some(Value::Str(s)) => Some(Id::Str(s.clone())),
         Some(_) => {
             return Err(Rejection::new(
-                value,
+                &value,
                 INVALID_REQUEST,
-                "`id` must be a string or an integer",
+                "`id` must be a string or a 64-bit signed integer",
             ));
         }
     };
@@ -475,11 +509,10 @@ pub fn decode_request(value: &Value) -> Result<Request, Rejection> {
     // The specification permits an array here, but every MCP method takes named
     // arguments, so an array is a client bug worth naming rather than ignoring.
     let params = match value.get("params") {
-        None | Some(Value::Null) => None,
-        Some(params @ Value::Object(_)) => Some(params.clone()),
+        None | Some(Value::Null | Value::Object(_)) => take_params(value),
         Some(_) => {
             return Err(Rejection::new(
-                value,
+                &value,
                 INVALID_REQUEST,
                 "`params` must be an object",
             ));
@@ -487,6 +520,20 @@ pub fn decode_request(value: &Value) -> Result<Request, Rejection> {
     };
 
     Ok(Request { id, method, params })
+}
+
+/// Moves `params` out of a message; `null` counts as absent.
+///
+/// Moved and not cloned: it is most of the tree of a large request, and every method
+/// would pay for the copy, including those that never read it.
+fn take_params(message: Value) -> Option<Value> {
+    let Value::Object(members) = message else {
+        return None;
+    };
+    members
+        .into_iter()
+        .find_map(|(key, value)| (key == "params").then_some(value))
+        .filter(|params| !params.is_null())
 }
 
 #[cfg(test)]
@@ -500,7 +547,7 @@ mod tests {
     use crate::json::{Value, parse};
 
     fn decode(text: &str) -> Result<super::Request, Rejection> {
-        decode_request(&parse(text).unwrap())
+        decode_request(parse(text).unwrap())
     }
 
     /// The id a refused envelope is answered with.

@@ -289,7 +289,13 @@ fn read_line<R: BufRead>(reader: &mut R, buffer: &mut Vec<u8>) -> io::Result<Lin
 fn skip_to_newline<R: BufRead>(reader: &mut R) -> io::Result<()> {
     loop {
         let (found, consumed) = {
-            let available = reader.fill_buf()?;
+            let available = match reader.fill_buf() {
+                Ok(available) => available,
+                // `read_until` retries this on the ordinary path, so it is no more the
+                // end of a session here.
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
             if available.is_empty() {
                 return Ok(());
             }
@@ -379,6 +385,46 @@ mod tests {
 
     fn lines(output: &str) -> Vec<&str> {
         output.lines().collect()
+    }
+
+    /// Fails the read numbered `at` with `Interrupted`, once.
+    struct InterruptedOnce {
+        inner: Cursor<Vec<u8>>,
+        reads: usize,
+        at: usize,
+    }
+
+    impl io::Read for InterruptedOnce {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.reads += 1;
+            if self.reads == self.at {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.inner.read(buffer)
+        }
+    }
+
+    #[test]
+    fn an_interrupted_read_inside_an_oversized_line_does_not_end_the_session() {
+        const CHUNK: usize = 1 << 20;
+        let mut input = vec![b'a'; MAX_LINE_BYTES + 3 * CHUNK];
+        input.extend_from_slice(b"\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+        let reader = InterruptedOnce {
+            inner: Cursor::new(input),
+            reads: 0,
+            // Past the limit, so the read belongs to the skip.
+            at: MAX_LINE_BYTES / CHUNK + 2,
+        };
+        let mut output = Vec::new();
+        serve(
+            io::BufReader::with_capacity(CHUNK, reader),
+            &mut output,
+            &mut Server::new(),
+        )
+        .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(lines(&output).len(), 2, "{output}");
+        assert!(output.contains(r#""id":1"#), "{output}");
     }
 
     #[test]

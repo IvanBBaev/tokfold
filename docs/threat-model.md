@@ -84,9 +84,8 @@ or a tool get back what was really there.
   it. It is not inert either: it is the bound every answer is rendered against —
   `handle_batch` and `render` in the same file, and the panic-rescue frame in
   `crates/tokfold-mcp/src/stdio.rs` through `Server::max_message_bytes` — so it is
-  what decides whether a reply is refused, and two of the readings under *MCP
-  transport and protocol* turn on its value: the non-monotonic batch, and the
-  `-32602` for an oversized reply. The oversized *request* named in that same bullet
+  what decides whether a reply is refused, and one of the readings under *MCP
+  transport and protocol* turns on its value: the `-32602` for an oversized reply. The oversized *request* named in that same bullet
   does not, because the read side holds the incoming line to the `MAX_LINE_BYTES`
   constant in `stdio.rs`, which is this field's default rather than this field — so
   an embedder that raises the field moves one direction only. The server has no
@@ -238,6 +237,9 @@ code holds it today.
 | Panics in the first place | Workspace lints: `unsafe_code = "forbid"`; clippy `unwrap_used`, `expect_used` and `panic` are `deny`, and `indexing_slicing` is `warn` (workspace `Cargo.toml`, `[workspace.lints]`). Each crate root also carries `#![forbid(unsafe_code)]`. |
 | Regex denial of service | The `never_compress` table matches case-folded literal substrings, with no regex (`crates/tokfold-core/src/never_compress.rs`, module docs). No regex engine is in the default graph. Two arrive with the optional `tiktoken` feature of `tokfold-core` (off by default and not enabled in the release build), both through `tiktoken-rs`: `fancy-regex` and `regex` (`cargo tree --workspace --all-features -i regex`). |
 | Invalid UTF-8 or malformed JSON on the MCP stream | Both are answered with `PARSE_ERROR` and the session continues (`serve` in `stdio.rs`; the `malformed_input_is_answered_and_the_session_continues` and `invalid_utf8_is_answered_and_the_session_continues` tests). |
+| One large answer costs a batch its other answers | Once an answer does not fit, `BatchFrame` in `server.rs` keeps room for a refusal of every later member (the `a_batch_answers_every_member_by_id_once_the_refusals_fit` test). Unreleased: `0.0.1` keeps none, and the whole batch can become one id-less error. |
+| Two peers answering each other's errors without end | A message with a `result` or an `error` and no `method` is a JSON-RPC response and is dropped, whatever its id (`is_response` in `jsonrpc.rs`, applied by `handle_message` in `server.rs`; the `responses_are_never_answered` test). Unreleased: `0.0.1` answers one that carries an id with `-32600`. |
+| A misspelt or invented tool argument is silently ignored | Each tool refuses a key its schema does not declare with a tool error, `invalid_arguments`, naming at most `MAX_ECHO_BYTES` of it (`refuse_unknown` in `tools.rs`; the `an_argument_the_schema_does_not_declare_is_refused_by_name` test). Unreleased: `0.0.1` ignores the key. |
 | A client that stops reading | **Open.** Nothing in the code holds this one: the serve loop never reads while it writes, and that is recorded as a documented precondition rather than fixed (see *Known limitations*). Until 2026-10-14 this row carried the cross-reference alone, with no **Open**, so the legend above read it as a mitigation in code. |
 
 The CLI reads its whole input into memory before the engine's size ceiling applies
@@ -533,25 +535,11 @@ listed so that nobody mistakes any of them for an undiscovered defect.
   bug, on the grounds that mainstream MCP client SDKs read a stdio server's output on
   a separate task (`crates/tokfold-mcp/src/lib.rs`, "What the transport expects of a
   client").
-- **A JSON-RPC *response* arriving on the input is answered with an error.**
-  `{"jsonrpc":"2.0","id":2,"result":{}}` receives a `-32600` error saying that
-  `method` must be a string (measured). The message is the one `decode_request` in
-  `crates/tokfold-mcp/src/jsonrpc.rs` raises for an envelope whose `method` is absent
-  or not a string; nothing on that path looks for a `result` at all, so a response is
-  not recognised as one and is reported as a malformed request. Two servers of this
-  kind wired crosswise would answer each other's errors indefinitely.
 - **Batches are accepted, and `ping` is answered** (measured: a two-`ping` batch
   returned a two-member array). Both are deliberate in the code the revision does not
   ask for: `handle_batch` walks a top-level array, and `dispatch` answers
   `method::PING` with an empty result object, both in
   `crates/tokfold-mcp/src/server.rs`.
-- **A batch's answer is not monotonic in the frame limit.** Each member's refusal
-  takes the widest form that fits the room left at that member and reserves nothing
-  for later members, so a larger limit can collapse a batch that a smaller one
-  answered. The derivation is in the `handle_batch` rustdoc in
-  `crates/tokfold-mcp/src/server.rs`, and the small-limit windows are pinned by
-  `a_larger_limit_can_collapse_a_batch_that_a_smaller_one_answered`. The same shape
-  is reachable at the default 32 MiB limit through a wide request id.
 - **An oversized reply is refused with `-32602` ("invalid params")** even though the
   parameters were valid (`jsonrpc.rs`, "Why `INVALID_PARAMS`"). An oversized *request*
   is refused with `-32600` instead (`serve` in `stdio.rs`). Which code a "too large"
@@ -574,28 +562,6 @@ listed so that nobody mistakes any of them for an undiscovered defect.
   null id is not an address, and `properties.rs` pins the absence as what id-less means.
   A request whose id alone is too wide for an addressed refusal reaches the same outcome
   by the other route (`MAX_MESSAGE_BYTES` rustdoc in `crates/tokfold-mcp/src/lib.rs`).
-- **`additionalProperties: false` is declared but not enforced.**
-  All three tool schemas declare it — `compress_tool`, `decompress_tool` and
-  `estimate_tool` in `tools.rs`, which are also the only three sites in that file that
-  set the key — and all three tools accept an unknown argument key. That holds by
-  construction rather than by accident: `tools::call` routes every tool through
-  `object_arguments`, which rejects only an `arguments` that is neither an object nor
-  null, and each tool then reads what it needs by key (`required_str`,
-  `optional_profile`). The key set is not unexamined on the way in — `parse` sorts every
-  object's keys and refuses a duplicate, so an `arguments` carrying `text` twice is
-  answered `-32700` with "duplicate key in object" after the byte offset, before any
-  tool runs. What no site asks is whether a key is one the schema names, and that is the
-  only question that would reject an extra one. Measured on all three tools, each beside
-  the same call without the key, against `cargo build --release -p tokfold-cli` on macOS
-  arm64 (commit `ae065a8`, SHA-1 `637795cf…`, rustc 1.97.0): adding `"bogus":7` to
-  `tokfold_estimate`, `tokfold_compress` and `tokfold_decompress` gave a result equal to
-  its control in every field, and the `tokfold_decompress` call still restored its
-  archive. The declaration itself is held on every tool —
-  `every_catalogue_entry_carries_the_fields_a_client_needs` asserts it over the whole
-  catalogue, which is those three functions, and
-  `the_catalogue_lists_every_tool_in_a_fixed_order` ties that catalogue's length to
-  `NAMES` — but nothing pins the acceptance, because enforcing it is the open question
-  and a test would entrench the answer.
 - **A valid-JSON input that saves nothing is reported as compressed.**
   `tokfold_compress` on `{"a":1}` returned `"compressed": true` with encoder
   `passthrough` and, as its rendering, the input itself (in `0.0.1`, the input behind a

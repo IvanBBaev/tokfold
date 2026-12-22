@@ -69,7 +69,8 @@ pub const MAX_DEPTH: usize = 128;
 ///   with its separator; a batch filling the byte cap holds about 1,082,000 of them, or
 ///   about 3,247,000 values. That is 23% below the budget. A well-formed message *can*
 ///   still reach it, but only through a value the protocol leaves open: `_meta`, or a
-///   tool argument key the tools ignore, may hold an array of bare digits at 2 bytes
+///   tool argument key the schema does not declare (refused, but only once the line
+///   has parsed), may hold an array of bare digits at 2 bytes
 ///   per value. `{"jsonrpc":"2.0","method":"ping","id":1,"_meta":{"x":[0,…]}}` is such
 ///   a line, and its envelope is 6 values: the outer object, `"2.0"`, `"ping"`, the id,
 ///   the `_meta` object and the array. The counter refuses a count that *exceeds* the
@@ -81,8 +82,11 @@ pub const MAX_DEPTH: usize = 128;
 ///
 /// At the budget the tree is capped at 128 MiB of `Value` (192 MiB across the last
 /// doubling: the budget is 2^22, so the reallocation that reaches it happens at element
-/// 2^21), or 224 MiB where every counted value is an object member. Bounded, and
-/// bounded by arithmetic rather than by hope.
+/// 2^21), or 224 MiB where every counted value is an object member, plus the text of the
+/// strings and keys, what the allocator adds to each, and at most an eighth of spare
+/// capacity. That holds for small containers only because the parser trims each one as it
+/// closes: a `Vec` starts with room for four, so a one-member object would otherwise keep
+/// 224 bytes for its 56.
 ///
 /// A message over the budget is refused as a [`ParseError`], which the server answers
 /// with `-32700` and no id — the same treatment as any other unparseable line. There is
@@ -388,6 +392,16 @@ fn parse_bounded(input: &str, max_nodes: usize) -> Result<Value, ParseError> {
     Ok(value)
 }
 
+/// Gives back a closed container's spare capacity when it exceeds an eighth of its length.
+///
+/// Not always: shrinking may copy, and copying a large array to save its last few slots
+/// would hold it twice.
+fn trim<T>(items: &mut Vec<T>) {
+    if items.capacity().saturating_sub(items.len()) > items.len() / 8 {
+        items.shrink_to_fit();
+    }
+}
+
 /// Reports whether an object repeats a key.
 ///
 /// RFC 8259 permits duplicate names but calls the resulting behaviour unpredictable,
@@ -516,6 +530,7 @@ impl Parser<'_> {
                     Some(b',') => p.bump(),
                     Some(b']') => {
                         p.bump();
+                        trim(&mut items);
                         return Ok(Value::Array(items));
                     }
                     _ => return Err(p.error("expected `,` or `]`")),
@@ -547,6 +562,7 @@ impl Parser<'_> {
                         if has_duplicate_key(&entries) {
                             return Err(p.error("duplicate key in object"));
                         }
+                        trim(&mut entries);
                         return Ok(Value::Object(entries));
                     }
                     _ => return Err(p.error("expected `,` or `}`")),
@@ -729,6 +745,19 @@ mod tests {
 
     fn roundtrip(text: &str) -> String {
         parse(text).unwrap().to_string()
+    }
+
+    #[test]
+    fn small_containers_keep_no_spare_capacity() {
+        let capacities = |value: &Value| match value {
+            Value::Array(items) => items.capacity(),
+            Value::Object(entries) => entries.capacity(),
+            _ => 0,
+        };
+        let outer = parse(r#"[{"a":0},[0]]"#).unwrap();
+        assert_eq!(capacities(&outer), 2);
+        let inner: Vec<usize> = outer.as_array().unwrap().iter().map(capacities).collect();
+        assert_eq!(inner, [1, 1]);
     }
 
     #[test]

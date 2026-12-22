@@ -315,13 +315,21 @@ newest handshake-era version it serves.
   client cannot tie the error to its call. Python's `json.dumps` writes exactly that
   escape for a string decoded with `surrogateescape`, so a client that passes
   undecodable bytes through that way gets an uncorrelated error back.
+- **Bad arguments.** A missing or mistyped argument, an unknown `profile` or an argument
+  the schema does not declare is a tool error (`isError: true`) with
+  `structuredContent.code` `invalid_arguments`, so the model can read it and correct the
+  call. The `0.0.1` release answers the first two with `-32602` and ignores the last.
+- **`initialize` in a batch** is refused with `-32600`.
+- **Responses.** A JSON-RPC response sent to the server is dropped without a reply:
+  the server sends no requests, so it has none to match. The `0.0.1` release answers it
+  with `-32600`.
 - **One request at a time.** Requests are answered in order, each reply written
   before the next line is read.
 - **Experimental** means: no security review has been done, the wire shape may
   change between releases, the reversibility guarantees of `tokfold-core` do not
   extend to the server, and several protocol-contract questions are open (for
-  example, the tool schemas declare `additionalProperties: false` but an unknown
-  argument is accepted). Nothing here is production-ready.
+  example, which error code a "too large" refusal should carry). Nothing here is
+  production-ready.
 
 ### 6. Troubleshooting
 
@@ -422,15 +430,12 @@ writes its own transport gets it too; `Server::with_max_message_bytes` sets a di
 one when the receiving side has a smaller budget. In a batch, a member whose answer does
 not fit is replaced by that error alone — addressed to the member's id unless that id is
 too wide for the error to fit, and naming the bytes the array had left
-as well as the limit, since the member was measured against the remainder. Members are
-fitted in order and each takes the widest form that fits the room left at it, reserving
-nothing for the members after it, so the degradation is not monotonic in the limit: a
-refusal that fits can starve a later member of its answer, and when a later member
-cannot fit even as an id-less error the whole batch collapses to a single id-less error
-— although a smaller limit, leaving the earlier member a narrower refusal, answered
-every member. The `handle_batch` rustdoc in `src/server.rs` derives the windows where
-this happens;
-reserving room for later members is an open contract question.
+as well as the limit, since the member was measured against the remainder. Once an
+answer does not fit, room is kept for the refusal of every member after it, with its id
+when all of those fit together and without when they do not; if an answer already given
+is in the way, the widest is replaced by its refusal first. A batch collapses to a single
+id-less error only when even id-less refusals do not fit. (`0.0.1` keeps no room, so one
+large answer there can cost the whole batch.)
 
 ## Status
 

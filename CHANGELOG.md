@@ -28,6 +28,38 @@ released says so, and names what `0.0.1` does in the same case.
   text used a hash with a fixed seed: 40 000 such keys (2.7 MB) took 14.7 s under
   `balanced` against 0.09 s for ordinary ones. E5, E3, E2's shape table and the rendering
   decoder now use ordered maps. Renderings do not change.
+- **The MCP parser keeps no spare capacity in small containers.** Each array and object
+  kept room for four, so a tree could take about four times the bound `MAX_NODES`
+  documents.
+- **An interrupted read while skipping an oversized MCP line no longer ends the session.**
+- **One large answer no longer costs an MCP batch its other answers.** Each member took
+  the widest form that fitted and nothing was kept for the members after it, so a refusal
+  or an answer could starve them and the whole batch became one id-less error, at limits
+  larger than ones that answered it. `0.0.1` does the same. Once an answer does not fit,
+  room is now kept for a refusal of every later member, with its id when all of them fit,
+  and the widest answer already held is replaced by its refusal if it is in the way. A
+  batch whose answers all fit gets the same bytes as before.
+- **The MCP server no longer answers a JSON-RPC response.** A message with a `result` or
+  an `error` and no `method` was refused with `-32600`, as `0.0.1` does whenever it
+  carries an id. Two such peers wired to each other would have traded errors without end.
+  It is now dropped, alone or as a batch member, and a batch of nothing but responses and
+  notifications gets no reply. A message with neither member, or with a `method` of the
+  wrong type, is still refused and addressed to its id.
+- **The MCP tools refuse an argument their schema does not declare.** All three schemas
+  say `additionalProperties: false`, and all three tools ignored an extra key, as `0.0.1`
+  does, so a misspelt `profile` succeeded under the default profile. The call now fails
+  and names the key and the accepted ones. A client that sends extra arguments has to
+  stop.
+- **Bad tool arguments are a tool error the model can see.** A missing or mistyped
+  argument and an unknown `profile` were answered with the JSON-RPC error `-32602`, as in
+  `0.0.1`, which clients need not show the model. They, and an undeclared argument, now
+  come back with `isError: true` and the code `invalid_arguments`. An unknown tool and an
+  `arguments` that is not an object are still `-32602`.
+- **A handshake whose answer did not fit can be retried.** `initialize` counted as done
+  even when its reply was refused for size, so the retry was refused as a second one.
+  `initialize` inside a batch is now refused with `-32600`; the protocol forbids it there.
+- **The MCP server no longer copies `params`.** Every request cloned it, which for a
+  14 MB line of small objects held about 190 MB more at the peak.
 - **CI's `clippy` job had failed on every push since `1c685ea`.** Clippy 1.100.0,
   the stable toolchain `ci.yml` installs, added the `assert_is_empty` lint. It fires on
   an `assert!(x.is_empty())` or `assert!(!x.is_empty())` that carries no message, and

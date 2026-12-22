@@ -27,8 +27,8 @@
 use crate::MAX_MESSAGE_BYTES;
 use crate::json::{Object, Value, parse};
 use crate::jsonrpc::{
-    ErrorObject, Request, Response, decode_request, echo, oversize_error, render_bounded,
-    render_member,
+    ErrorObject, Id, Rejection, Request, Response, decode_request, echo, fit_member,
+    id_field_width, is_response, member_refusal, oversize_error, read_id, render_bounded,
 };
 use crate::protocol::{
     CACHE_SCOPE_PUBLIC, CACHE_TTL_MS, LATEST_LEGACY_VERSION, LATEST_PROTOCOL_VERSION,
@@ -161,8 +161,8 @@ impl Server {
 
     /// Handles one line of input, returning the line to write back.
     ///
-    /// Returns `None` when there is nothing to send: a blank line, a notification, or
-    /// a batch of nothing but notifications. Answering a notification would put an
+    /// Returns `None` when there is nothing to send: a blank line, a notification, a
+    /// response, or a batch of nothing but notifications and responses. Answering a notification would put an
     /// unmatched response on the client's stream, which JSON-RPC forbids and real
     /// clients treat as a fault — so the silence is load-bearing, not an omission.
     ///
@@ -210,7 +210,17 @@ impl Server {
         if let Value::Array(items) = value {
             return self.handle_batch(items);
         }
-        let response = self.handle_message(&value)?;
+        let handshaked = self.handshaked;
+        let response = self.handle_message(value)?;
+        // A handshake whose answer does not fit is refused, so it did not happen: left
+        // standing, it would make the client's retry a second `initialize`.
+        if self.handshaked
+            && !handshaked
+            && response.to_value().to_string().len() > self.max_message_bytes
+        {
+            self.handshaked = false;
+            self.negotiated_version = None;
+        }
         Some(self.render(response))
     }
 
@@ -222,108 +232,39 @@ impl Server {
     /// — one revision on the list requires it, and a client that speaks a revision
     /// without it simply never sends one. Two rules from the
     /// specification are explicit here rather than incidental: an empty array is
-    /// itself an invalid request, and a batch made entirely of notifications is
+    /// itself an invalid request, and a batch made entirely of notifications (or of
+    /// responses, which are never answered either) is
     /// answered with silence, not with an empty array.
     ///
     /// # When the batch as a whole does not fit
     ///
     /// A batch reply is one frame, so the limit applies to the array and not to its
     /// members — a thousand members that are each unremarkable can still add up past it.
-    /// The array is therefore filled against a running budget, member by member, and a
-    /// member that does not fit is handled in one of two ways:
+    /// A batch whose real answers all fit is answered with exactly those. At the first
+    /// answer that does not, the rest of the frame is planned, because an error a client
+    /// cannot match to a call leaves that call hanging. The first of these that fits the
+    /// limit is what is kept free for every member still to come:
     ///
-    /// 1. A member whose real answer no longer fits the remaining space is replaced by
-    ///    the oversize error **addressed to that member's own id** — or id-less, when the
-    ///    id alone is too wide for the addressed error to fit. Every other member
-    ///    keeps its real answer — as long as the members after it still fit. That is
-    ///    what usually lets one outsized call in a batch of otherwise small ones fail
-    ///    alone, so the client does not reissue the calls that succeeded. That error names the
-    ///    bytes the array had left *and* the limit, because the member was measured
-    ///    against the former and the client can only act on the latter: a
-    ///    `tools/list` answer refused after 225 942 `ping` answers is not over 32 MiB,
-    ///    and reporting the 177 bytes it did not fit as "the frame limit" — which is
-    ///    what this did — told the client the limit was 177. (A `ping` in that place is
-    ///    answered: its answer fits the 177 bytes.)
-    /// 2. If a member's answer or refusal leaves too little room for what follows it,
-    ///    the whole array is dropped for a single id-less error. Correlation is lost,
-    ///    and it is still an answer rather than a truncated frame or silence.
+    /// 1. **Its refusal with its id.** Every member is then answered under its own id.
+    /// 2. **Its refusal without one**, when the ids are too wide for that. Every member
+    ///    still gets an entry, and an id where there is room.
+    /// 3. **Nothing.** Members take what is left in order, and the first that cannot fit
+    ///    even an id-less refusal replaces the whole array with one id-less error.
     ///
-    /// The two are not ordered by the limit. Each member's refusal is chosen as the
-    /// widest form that fits the room left *at that member* — addressed when its id fits,
-    /// id-less otherwise — and nothing is reserved for the members after it. So a larger
-    /// limit can collapse a batch that a smaller one answered.
+    /// Under the first two, answers already in the frame can be in the way. The widest is
+    /// replaced by its refusal, then the next, until the plan fits. After that each
+    /// member takes the widest form that fits beside what is kept for the others.
     ///
-    /// The widths that drive that are not constants. The oversize error spells out two
-    /// decimal numbers — the room left at that member, and the limit — so every form
-    /// grows with their digits, exactly as the single-reply forms do in
-    /// [`Server::with_max_message_bytes`] — which is where the `93 + digits(max)`
-    /// id-less frame and its seven-byte `"id":1,` field are derived. A member refusal
-    /// names the second number as well, so its id-less form is
-    /// `117 + digits(room) + digits(limit)`: the same 93 plus the 24 bytes by which
-    /// `does not fit the N bytes left of the M byte frame limit` is the longer message.
-    /// Add `7` for a one-digit numeric id, or `308` for a 300-byte string id
-    /// (`"id":` + 302 + `,`). Re-derive from that rather than from the byte counts in
-    /// the next paragraph, which are the three-digit case — the second window's
-    /// boundaries are four-digit and do not follow from them.
+    /// A refusal's width depends on two decimal numbers it spells out, the room and the
+    /// limit; the plan charges the room at the limit's width, which it never exceeds. A
+    /// refusal names both numbers because the room alone would read as the server's limit.
     ///
-    /// For `[ping, tools/list with a 300-byte string id, ping]`, a limit of 576 answers
-    /// both pings and refuses the middle member id-less (143 + 123 + 143 + 4 framing
-    /// bytes = 413 needed), while 577 through 700 collapse the whole batch, because at
-    /// 577 the 431-byte addressed refusal first fits the remainder (143 + 431 + 3) and
-    /// then starves the last member. At 701 (143 + 431 + 123 + 4) the last ping's own
-    /// id-less refusal fits again, so one ping is answered, and from 721
-    /// (143 + 431 + 143 + 4) both are. Below that the array is not always addressable:
-    /// at 393 (143 + 123 + 123 + 4) one ping is answered and *both* remaining members
-    /// are refused id-less, and the last of them first affords its own `"id":3` at 400
-    /// — a seven-byte step that no collapse boundary marks. There are three such steps
-    /// in this range and none of them is a boundary of anything else: the last ping's
-    /// refusal gains its id at 400, again at 708 once the middle member's addressed
-    /// refusal is in the frame, and again at 3 100 once its real answer is. The
-    /// starvation itself
-    /// happens a second time when the middle member's *real* answer first fits: this
-    /// build collapses again at every limit from 2 968 through 3 092, answers the
-    /// middle member and the first ping from 3 093 (the last ping refused id-less, and
-    /// at 124 bytes rather than 123 only because the limit now has four digits — the
-    /// formula above, not a second form), and all three from 3 112 (the published
-    /// 0.0.1 binary, with its shorter tool catalogue and a message naming one number
-    /// instead of two, collapses at 2 858 through 2 953). The same three members with
-    /// the wide one last never collapse above 412 (swept to 8 000). At the default 32 MiB
-    /// limit the same shape is reached through the id's width rather than the limit.
-    /// Measured on macOS arm64 with ids of `x`, and twice over for the same reason as
-    /// at small limits: this build collapses for a middle id 33 551 636 to 33 551 764
-    /// bytes wide (the real catalogue answer starving the last ping) and again for
-    /// 33 554 017 to 33 554 145 (the addressed refusal doing so); the published 0.0.1
-    /// binary, which runs the same running budget (since `36b771e`) but whose member
-    /// refusal names one number instead of two, has the same shape at 33 551 779 to
-    /// 33 551 874 and at 33 554 082 to 33 554 177. In both windows each step *into* the
-    /// collapse — the last ping losing its answer, then its id, then the batch — is
-    /// taken exactly where the reply would exceed the limit by one byte (at the width
-    /// before each window the reply is exactly 33 554 432 bytes). The step *out* of the
-    /// later window is not: it is taken where the middle member's addressed refusal
-    /// first exceeds its own budget — the limit less the frame so far and the comma the
-    /// next member needs — by one byte, after which that member is refused id-less and
-    /// both pings are answered beside it. Each window is one width wider than the range
-    /// of budgets the last ping's id-less refusal cannot fit: 0.0.1's names one number,
-    /// `93 + digits(b)` bytes, which misses every budget `b` from 0 to 94, so 96 widths;
-    /// this build's names two, `117 + digits(b) + 8`, which misses 0 to 127, so 129.
-    /// The extra width is the one at which the budget saturates at 0. Reserving room
-    /// for the tail would change what reaches the wire, so it is an open contract
-    /// question, not a fix made here. The test
-    /// `a_larger_limit_can_collapse_a_batch_that_a_smaller_one_answered` pins both
-    /// small-limit windows at every limit from 95 to 3 200 — for this batch and for the
-    /// same members with the wide one last, whose single window is 95 through 412 — and
-    /// pins the two forms the last refusal takes across all three id steps; over most of
-    /// that range it compares only whether the batch collapsed, so it is not a claim
-    /// about which members were answered.
-    /// 95 is the floor of the limit itself, not of this batch —
-    /// [`Server::with_max_message_bytes`] derives it — so below it the frame is wider
-    /// than the limit and a collapse cannot be told from a refusal that overflowed.
-    /// The 32 MiB widths are a measurement no test holds.
+    /// More room is not always more answers: a limit that first admits every id can pay
+    /// for them with an answer a smaller limit sent.
     ///
-    /// Each member is handled before it is known whether its answer will fit, and the
-    /// batch is abandoned at the first member whose answer does not: a batch refused at
-    /// step 2 has run every member up to and including that one — a handshake among
-    /// them stands — and has never handled the members after it. JSON-RPC gives a
+    /// `initialize` is refused as a member: the one revision with batches forbids it there.
+    ///
+    /// A member replaced by a refusal has still been handled, and under the third plan the members after an abandoned one never are. JSON-RPC gives a
     /// batch no atomicity, so neither half is undone or completed.
     fn handle_batch(&mut self, items: Vec<Value>) -> Option<String> {
         let max = self.max_message_bytes;
@@ -334,42 +275,28 @@ impl Server {
             )));
         }
 
-        let mut frame = String::from("[");
-        let mut answered = false;
-        for item in items {
-            let Some(response) = self.handle_message(&item) else {
+        let mut batch = BatchFrame::new(max);
+        let mut rest = items.into_iter();
+        while let Some(item) = rest.next() {
+            let response = if is_initialize(&item) {
+                Rejection::new(
+                    &item,
+                    error_code::INVALID_REQUEST,
+                    "`initialize` must not be part of a batch",
+                )
+                .into_response()
+            } else if let Some(response) = self.handle_message(item) {
+                response
+            } else {
                 continue;
             };
-            // What must still fit after this member: the comma in front of it when it
-            // is not the first, and the closing bracket.
-            let overhead = usize::from(answered) + 1;
-            let budget = max.saturating_sub(frame.len() + overhead);
-            let Some(member) = Self::fit_member(response, budget, max) else {
+            let id = response.id.clone();
+            let answer = response.into_value().to_string();
+            if !batch.push(answer, id, rest.as_slice()) {
                 return Some(Self::refuse_batch(max));
-            };
-            if answered {
-                frame.push(',');
             }
-            frame.push_str(&member);
-            answered = true;
         }
-        if !answered {
-            return None;
-        }
-        frame.push(']');
-        Some(frame)
-    }
-
-    /// Renders one batch member into `budget` bytes of a `max` byte frame, or `None` if
-    /// nothing fits.
-    ///
-    /// The ladder inside [`render_member`] does the work — the real answer, else the
-    /// refusal addressed to this member's id, else an id-less one. `None` means even the
-    /// last of those is too big for what is left, which is the signal to abandon the
-    /// array rather than write a member that overruns the frame.
-    fn fit_member(response: Response, budget: usize, max: usize) -> Option<String> {
-        let member = render_member(response, budget, max);
-        (member.len() <= budget).then_some(member)
+        batch.finish()
     }
 
     /// The single error that replaces a batch whose answers cannot be made to fit.
@@ -383,13 +310,17 @@ impl Server {
     /// Handles one message: the only one on a line, or one member of a batch.
     ///
     /// Returns `None` when there is nothing to send back.
-    fn handle_message(&mut self, value: &Value) -> Option<Response> {
+    fn handle_message(&mut self, value: Value) -> Option<Response> {
         // The `id` check comes before envelope validation, not after. A message with
         // no `id` is a notification, and the rule that it is never answered holds
         // even when it is malformed: replying would put an unmatched frame on a
         // stream the client is not reading replies from. A non-object is not a
         // notification — it takes the ordinary invalid-request path below.
-        if value.as_object().is_some() && value.get("id").is_none() {
+        //
+        // A response is dropped too, whatever its id. This server sends no requests, so
+        // none can be an answer to it, and replying with an error would let two peers
+        // wired to each other trade errors without end.
+        if !expects_answer(&value) {
             return None;
         }
 
@@ -561,12 +492,15 @@ impl Server {
     /// A failure *inside* a tool comes back as a result with `isError` set, not as a
     /// JSON-RPC error: the model has to be able to read it and react. A JSON-RPC error
     /// is reserved for a call that was malformed — no name, an unknown name, or
-    /// arguments of the wrong shape.
+    /// `arguments` that is not an object.
     fn tools_call(request: &Request) -> Result<Value, ErrorObject> {
         let name_param = request.param("name");
-        let name = name_param
-            .and_then(Value::as_str)
-            .ok_or_else(|| tools::expected_string("name", name_param))?;
+        let name = name_param.and_then(Value::as_str).ok_or_else(|| {
+            ErrorObject::new(
+                error_code::INVALID_PARAMS,
+                tools::expected_string("name", name_param),
+            )
+        })?;
         let arguments = request.param("arguments");
         let outcome = tools::call(name, arguments)?;
 
@@ -577,6 +511,146 @@ impl Server {
                 .set("isError", Value::Bool(outcome.is_error))
                 .build(),
         ))
+    }
+}
+
+/// Whether a message is answered at all: a notification and a response are not.
+fn expects_answer(value: &Value) -> bool {
+    let notification = value.as_object().is_some() && value.get("id").is_none();
+    !notification && !is_response(value)
+}
+
+/// Whether a message is an `initialize` request, which a batch may not contain.
+fn is_initialize(value: &Value) -> bool {
+    expects_answer(value) && value.get("method").and_then(Value::as_str) == Some(method::INITIALIZE)
+}
+
+/// The array answering a batch, held to a limit. [`Server::handle_batch`] has the rules.
+///
+/// Widths are counted with one byte of framing each, the comma or bracket after the
+/// member; the opening bracket is the one byte an empty frame starts with.
+struct BatchFrame {
+    max: usize,
+    members: Vec<(String, Option<Id>)>,
+    used: usize,
+    /// Bytes kept for each member still to come, once an answer has not fitted.
+    plan: Option<std::vec::IntoIter<usize>>,
+    /// The sum of what `plan` still holds.
+    reserved: usize,
+}
+
+impl BatchFrame {
+    fn new(max: usize) -> Self {
+        Self {
+            max,
+            members: Vec::new(),
+            used: 1,
+            plan: None,
+            reserved: 0,
+        }
+    }
+
+    /// Adds one answer, or the refusal that replaces it. `later` is what follows it in
+    /// the batch. Returns `false` when nothing fits and the array has to be abandoned.
+    fn push(&mut self, answer: String, id: Option<Id>, later: &[Value]) -> bool {
+        let whole = self.used.saturating_add(answer.len()).saturating_add(1);
+        if self.plan.is_none() && whole > self.max {
+            self.make_plan(id.as_ref(), later);
+        }
+        let own = self.plan.as_mut().and_then(Iterator::next).unwrap_or(0);
+        self.reserved = self.reserved.saturating_sub(own);
+
+        let taken = self.used.saturating_add(self.reserved).saturating_add(1);
+        let Some(budget) = self.max.checked_sub(taken) else {
+            return false;
+        };
+        let member = fit_member(answer, id.clone(), budget, self.max);
+        if member.len() > budget {
+            return false;
+        }
+        self.used = self.used.saturating_add(member.len()).saturating_add(1);
+        self.members.push((member, id));
+        true
+    }
+
+    /// Decides what to keep free for the current member and every later one, and makes
+    /// room for it among the answers already held.
+    fn make_plan(&mut self, current: Option<&Id>, later: &[Value]) {
+        let bare = member_refusal(None, self.max, self.max)
+            .len()
+            .saturating_add(1);
+        let mut ids = vec![id_field_width(current)];
+        ids.extend(
+            later
+                .iter()
+                .filter(|item| expects_answer(item))
+                .map(|item| id_field_width(read_id(item).as_ref())),
+        );
+
+        for addressed in [true, false] {
+            let floor = |id_width: usize| bare.saturating_add(if addressed { id_width } else { 0 });
+            let pending: Vec<usize> = ids.iter().map(|width| floor(*width)).collect();
+            let reserved = pending
+                .iter()
+                .fold(0, |sum: usize, w| sum.saturating_add(*w));
+            // The least the held answers can be cut to: a refusal never replaces an
+            // answer narrower than itself.
+            let least = self.members.iter().fold(1_usize, |sum, (text, id)| {
+                let width = text.len().saturating_add(1);
+                sum.saturating_add(width.min(floor(id_field_width(id.as_ref()))))
+            });
+            if least.saturating_add(reserved) <= self.max {
+                self.demote_widest(reserved, addressed);
+                self.reserved = reserved;
+                self.plan = Some(pending.into_iter());
+                return;
+            }
+        }
+        self.plan = Some(Vec::new().into_iter());
+    }
+
+    /// Replaces held answers by their refusals, widest first, until `reserved` more bytes
+    /// fit.
+    fn demote_widest(&mut self, reserved: usize, addressed: bool) {
+        let mut total = self.used.saturating_add(reserved);
+        if total <= self.max {
+            return;
+        }
+        let mut order: Vec<usize> = (0..self.members.len()).collect();
+        order.sort_by_key(|index| {
+            let width = self.members.get(*index).map_or(0, |(text, _)| text.len());
+            core::cmp::Reverse(width)
+        });
+        for index in order {
+            if total <= self.max {
+                break;
+            }
+            let Some((text, id)) = self.members.get_mut(index) else {
+                continue;
+            };
+            let others = total.saturating_sub(text.len());
+            let room = self.max.saturating_sub(others);
+            let refusal = member_refusal(id.clone().filter(|_| addressed), room, self.max);
+            if refusal.len() < text.len() {
+                total = others.saturating_add(refusal.len());
+                *text = refusal;
+            }
+        }
+        self.used = total.saturating_sub(reserved);
+    }
+
+    /// The array, or `None` when no member was answered.
+    fn finish(self) -> Option<String> {
+        if self.members.is_empty() {
+            return None;
+        }
+        let mut frame = String::with_capacity(self.used);
+        for (index, (member, _)) in self.members.iter().enumerate() {
+            frame.push(if index == 0 { '[' } else { ',' });
+            frame.push_str(member);
+        }
+        frame.push(']');
+        Some(frame)
     }
 }
 
@@ -891,6 +965,87 @@ mod tests {
                 "answered {notification}"
             );
         }
+    }
+
+    #[test]
+    fn a_handshake_whose_answer_did_not_fit_can_be_retried() {
+        let line = r#"{"jsonrpc":"2.0","id":7,"method":"initialize","params":{}}"#;
+        let mut server = Server::new().with_max_message_bytes(1_000);
+        let first = server.handle_line(line).unwrap();
+        assert!(first.contains("frame limit"), "{first}");
+        assert_eq!(server.handle_line(line).unwrap(), first);
+        assert_eq!(server.protocol_version(), LATEST_PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn initialize_in_a_batch_is_refused_and_leaves_the_handshake_open() {
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+        let mut server = Server::new();
+        let reply = exchange(
+            &mut server,
+            &format!(r#"[{line},{{"jsonrpc":"2.0","id":2,"method":"ping"}}]"#),
+        );
+        let members = reply.as_array().unwrap();
+        assert_eq!(members[0].get("id"), Some(&Value::Int(1)));
+        assert_eq!(
+            members[0].get("error").and_then(|e| e.get("code")),
+            Some(&Value::Int(i64::from(error_code::INVALID_REQUEST)))
+        );
+        assert!(members[1].get("result").is_some(), "{reply}");
+        result_of(&mut server, line);
+    }
+
+    #[test]
+    fn responses_are_never_answered() {
+        let mut server = Server::new();
+        for response in [
+            r#"{"jsonrpc":"2.0","id":2,"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":"a","result":null}"#,
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32600,"message":"no"}}"#,
+            // What base JSON-RPC sends when it could not read an id. Refusing the null
+            // id would keep an error loop alive as surely as refusing the envelope.
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"no"}}"#,
+            r#"{"id":2,"result":{}}"#,
+            r#"[{"jsonrpc":"2.0","id":2,"result":{}},{"jsonrpc":"2.0","id":3,"result":{}}]"#,
+        ] {
+            assert_eq!(server.handle_line(response), None, "answered {response}");
+        }
+    }
+
+    #[test]
+    fn a_response_in_a_batch_leaves_the_other_members_answered() {
+        let mut server = Server::new();
+        let reply = exchange(
+            &mut server,
+            r#"[{"jsonrpc":"2.0","id":1,"result":{}},{"jsonrpc":"2.0","id":2,"method":"ping"}]"#,
+        );
+        let members = reply.as_array().unwrap();
+        assert_eq!(members.len(), 1, "{reply}");
+        assert_eq!(members[0].get("id"), Some(&Value::Int(2)));
+    }
+
+    #[test]
+    fn a_message_is_a_response_only_without_a_method_and_with_a_result_or_error() {
+        // The silence must not widen: each of these leaves a client waiting on its id.
+        for request in [
+            r#"{"jsonrpc":"2.0","id":1}"#,
+            r#"{"jsonrpc":"2.0","id":1,"params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":7,"result":{}}"#,
+        ] {
+            let mut server = Server::new();
+            let reply = exchange(&mut server, request);
+            assert_eq!(
+                reply.get("error").and_then(|e| e.get("code")),
+                Some(&Value::Int(i64::from(error_code::INVALID_REQUEST))),
+                "{request}"
+            );
+            assert_eq!(reply.get("id"), Some(&Value::Int(1)), "{request}");
+        }
+        let mut server = Server::new();
+        result_of(
+            &mut server,
+            r#"{"jsonrpc":"2.0","id":1,"method":"ping","result":{}}"#,
+        );
     }
 
     #[test]
@@ -1458,7 +1613,7 @@ mod tests {
         for bad in [
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#,
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope"}}"#,
-            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tokfold_compress"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tokfold_compress","arguments":[]}}"#,
         ] {
             assert_eq!(
                 error_code_of(&mut server, bad),
@@ -1611,9 +1766,9 @@ mod tests {
     }
 
     /// Here one outsized member of a batch fails alone and the rest keep their real
-    /// answers. That is a property of this fixture's room, not of every batch —
-    /// `a_larger_limit_can_collapse_a_batch_that_a_smaller_one_answered` pins limits
-    /// at which a refusal that fits starves the member after it.
+    /// answers. That is a property of this fixture's room, not of every batch: with less
+    /// of it, `the_room_left_for_the_last_member_costs_an_answer_and_never_an_id` shows an
+    /// answer given up for a later member's id.
     ///
     /// This is the whole reason the batch path fills against a running budget instead of
     /// rendering the array and checking its length: collapsing the batch would make a
@@ -1623,11 +1778,11 @@ mod tests {
     fn one_oversized_member_of_a_batch_is_refused_without_taking_the_others_down() {
         // Enough for two `ping` results and a refusal, not enough for the tool catalogue
         // (2 521 bytes as a batch member, pinned by
-        // `a_larger_limit_can_collapse_a_batch_that_a_smaller_one_answered`). The three
+        // `a_batch_answers_every_member_by_id_once_the_refusals_fit`). The three
         // member widths are measured below and the aggregate is derived from them: two
         // 143-byte answers, a 130-byte refusal and four bytes of framing -- the brackets
         // and two separators -- make 420. What a limit below 420 costs the last member is
-        // pinned by `the_room_left_for_the_last_member_costs_its_answer_then_its_id`.
+        // pinned by `the_room_left_for_the_last_member_costs_an_answer_and_never_an_id`.
         const MAX: usize = 480;
         let mut server = Server::new().with_max_message_bytes(MAX);
         let batch = concat!(
@@ -1687,22 +1842,16 @@ mod tests {
         assert_eq!(frame.len(), 420);
     }
 
-    /// What the room left for the last member of a batch buys it: its answer, then its id.
+    /// What a batch gives up as its room shrinks: an answer first, and an id only when the
+    /// refusals themselves no longer fit with their ids.
     ///
-    /// The batch path fills against a running budget, so each member is answered with the
-    /// widest form that fits what its predecessors left. On the fixture of
-    /// `one_oversized_member_of_a_batch_is_refused_without_taking_the_others_down` that
-    /// gives three distinct shapes, and the widths in that test follow the boundaries
-    /// here: 420 is both the aggregate and the smallest limit that fits it; one byte less
-    /// and the last member trades its 143-byte answer for the 130-byte refusal, which
-    /// still carries its id; at 400 not even the id fits, and the caller of member 3 is
-    /// left with a refusal it cannot correlate.
-    ///
-    /// Member 3 asked for nothing expensive -- it is a `ping`. What it loses is the room
-    /// member 2 took for its own refusal, which is the batch behaviour recorded as an open
-    /// contract question for this server, not a bound this test endorses.
+    /// 420 is the aggregate of the fixture in
+    /// `one_oversized_member_of_a_batch_is_refused_without_taking_the_others_down`. One
+    /// byte less costs member 3 its answer. Below 407 its refusal would lose the id too,
+    /// so member 1's answer is replaced instead: a refused `ping` can be retried, and an
+    /// answer with no id leaves its caller waiting.
     #[test]
-    fn the_room_left_for_the_last_member_costs_its_answer_then_its_id() {
+    fn the_room_left_for_the_last_member_costs_an_answer_and_never_an_id() {
         let batch = concat!(
             r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},"#,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"},"#,
@@ -1746,13 +1895,24 @@ mod tests {
             ),
             "one byte less costs member 3 its answer, not yet its id"
         );
+        let refused = vec![
+            (id(1), false, 130),
+            (id(2), false, 130),
+            (id(3), false, 130),
+        ];
+        assert_eq!(shape(406), (394, refused.clone()));
         assert_eq!(
-            shape(400),
+            shape(394),
+            (394, refused),
+            "the smallest limit that fits every refusal with its id"
+        );
+        assert_eq!(
+            shape(393),
             (
-                400,
-                vec![(id(1), true, 143), (id(2), false, 130), (None, false, 123)]
+                393,
+                vec![(id(1), true, 143), (None, false, 123), (None, false, 123)]
             ),
-            "at 400 member 3's refusal cannot carry its id"
+            "with no room for every id, the plan is id-less refusals"
         );
     }
 
@@ -1822,13 +1982,9 @@ mod tests {
 
     /// A batch whose per-member refusals cannot fit collapses to one id-less error.
     ///
-    /// This drives one of the two routes to the collapse: the members' refusals alone
-    /// overflow the limit. It is reachable in principle at any limit — a batch of
+    /// The members' refusals alone overflow the limit. It is reachable in principle at any limit — a batch of
     /// hundreds of thousands of requests is a legal 32 MiB line — so it is a real branch
-    /// rather than a defensive one, and it must still produce a well-formed answer. The
-    /// other route, an addressed refusal that fits its own remainder and starves the
-    /// member after it, is pinned by
-    /// `a_larger_limit_can_collapse_a_batch_that_a_smaller_one_answered`.
+    /// rather than a defensive one, and it must still produce a well-formed answer.
     #[test]
     fn a_batch_that_cannot_fit_even_as_errors_collapses_to_a_single_refusal() {
         let mut server = Server::new().with_max_message_bytes(100);
@@ -1858,108 +2014,58 @@ mod tests {
         );
     }
 
-    /// The batch degradation is not monotonic in the limit, and this pins the two
-    /// windows the `handle_batch` doc derives: one byte more collapses a batch whose two
-    /// small members were answered, because the wider addressed refusal — and later the
-    /// wider real answer — starves the member after it. It also pins the tool
+    /// A batch is abandoned only when id-less refusals for all of it do not fit, and every
+    /// member keeps its id from the limit at which the addressed ones do.
+    ///
+    /// Swept over every limit, with the wide id in each position. Before room was kept for
+    /// later members, the middle position lost the whole batch at 577 to 700 and again at
+    /// 2 968 to 3 092, limits larger than ones that answered it. It also pins the tool
     /// catalogue's width as a batch member, which
     /// `one_oversized_member_of_a_batch_is_refused_without_taking_the_others_down`
     /// quotes.
     #[test]
-    fn a_larger_limit_can_collapse_a_batch_that_a_smaller_one_answered() {
+    fn a_batch_answers_every_member_by_id_once_the_refusals_fit() {
+        // Three id-less refusals of 123 bytes, or 130 + 431 + 130 with ids, and 4 of framing.
+        const ANSWERED_FROM: usize = 373;
+        const ADDRESSED_FROM: usize = 695;
+
         let wide = "x".repeat(300);
         let ping = |id: &str| format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"ping"}}"#);
         let list = format!(r#"{{"jsonrpc":"2.0","id":"{wide}","method":"tools/list"}}"#);
-        let middle = format!("[{},{list},{}]", ping("1"), ping("3"));
-        let at_end = format!("[{},{},{list}]", ping("1"), ping("3"));
-
-        // (results, id of the refused member) for an array reply; None for a collapse.
-        let shape = |line: &str, max: usize| {
-            let frame = Server::new()
-                .with_max_message_bytes(max)
-                .handle_line(line)
-                .expect("a batch of requests is answered");
-            assert!(frame.len() <= max, "{max}: {} bytes", frame.len());
-            let reply = parse(&frame).unwrap();
-            reply.as_array().map(|members| {
-                let results = members.iter().filter(|m| m.get("result").is_some()).count();
-                let refused = members
-                    .iter()
-                    .find(|m| m.get("error").is_some())
-                    .map(|m| m.get("id").cloned());
-                (members.len(), results, refused)
-            })
-        };
-        // The id of every refused member, in order — `shape` reports only the first.
-        let refusals = |line: &str, max: usize| {
-            let frame = Server::new()
-                .with_max_message_bytes(max)
-                .handle_line(line)
-                .expect("a batch of requests is answered");
-            parse(&frame)
-                .unwrap()
-                .as_array()
-                .expect("an array")
+        let (one, three) = (ping("1"), ping("3"));
+        for members in [
+            [&list, &one, &three],
+            [&one, &list, &three],
+            [&one, &three, &list],
+        ] {
+            let ids: Vec<Option<Value>> = members
                 .iter()
-                .filter(|m| m.get("error").is_some())
-                .map(|m| m.get("id").cloned())
-                .collect::<Vec<_>>()
-        };
-        let idless: Option<Option<Value>> = Some(None);
-        let wide_id = Value::Str(wide);
-        let addressed = Some(Some(wide_id.clone()));
-
-        assert_eq!(shape(&middle, 392), None);
-        assert_eq!(shape(&middle, 393), Some((3, 1, idless.clone())));
-        assert_eq!(shape(&middle, 413), Some((3, 2, idless.clone())));
-        assert_eq!(shape(&middle, 576), Some((3, 2, idless.clone())));
-        assert_eq!(
-            shape(&middle, 577),
-            None,
-            "one byte more collapses the batch"
-        );
-        assert_eq!(shape(&middle, 700), None);
-        assert_eq!(shape(&middle, 701), Some((3, 1, addressed.clone())));
-        assert_eq!(shape(&middle, 721), Some((3, 2, addressed.clone())));
-        // The same step a second time, once the middle member's real answer first
-        // fits and starves the last ping in turn.
-        assert_eq!(shape(&middle, 2_967), Some((3, 2, addressed.clone())));
-        assert_eq!(shape(&middle, 2_968), None);
-        assert_eq!(shape(&middle, 3_092), None);
-        assert_eq!(shape(&middle, 3_093), Some((3, 2, idless.clone())));
-        assert_eq!(shape(&middle, 3_112), Some((3, 3, None)));
-        // The three seven-byte steps at which the last ping's refusal first carries its
-        // own id. None of them is a boundary of anything else, so nothing above marks
-        // them: the batch collapses at none of these limits and answers no more members
-        // after the step than before it.
-        let three = Value::Int(3);
-        assert_eq!(refusals(&middle, 399), vec![None, None]);
-        assert_eq!(refusals(&middle, 400), vec![None, Some(three.clone())]);
-        assert_eq!(refusals(&middle, 707), vec![Some(wide_id.clone()), None]);
-        assert_eq!(
-            refusals(&middle, 708),
-            vec![Some(wide_id), Some(three.clone())]
-        );
-        assert_eq!(refusals(&middle, 3_099), vec![None]);
-        assert_eq!(refusals(&middle, 3_100), vec![Some(three)]);
-        // Every limit, not a sample, and swept from the floor of the limit itself rather
-        // than from the first limit this batch answers: over 95..=3 200 it collapses at
-        // exactly 577..=700, at 2 968..=3 092, and at everything below 393, where the
-        // array does not fit at all. With the wide member last the collapse window is a
-        // single interval, 95..=412. Starting this sweep at 393 is what let the comment
-        // it replaces assert that the wide-member-last batch "never" collapses: the old
-        // floor sat inside the one window where it does.
-        for max in 95..=3_200 {
-            assert_eq!(
-                shape(&middle, max).is_none(),
-                max < 393 || (577..=700).contains(&max) || (2_968..=3_092).contains(&max),
-                "middle {max}"
-            );
-            assert_eq!(shape(&at_end, max).is_none(), max < 413, "at_end {max}");
-        }
-        for max in 413..=1_000 {
-            let refused = if max < 721 { &idless } else { &addressed };
-            assert_eq!(shape(&at_end, max), Some((3, 2, refused.clone())), "{max}");
+                .map(|line| parse(line).unwrap().get("id").cloned())
+                .collect();
+            let batch = format!("[{},{},{}]", members[0], members[1], members[2]);
+            for max in 95..=3_200 {
+                let frame = Server::new()
+                    .with_max_message_bytes(max)
+                    .handle_line(&batch)
+                    .expect("a batch of requests is answered");
+                assert!(frame.len() <= max, "{max}: {} bytes", frame.len());
+                let reply = parse(&frame).unwrap();
+                let Some(replies) = reply.as_array() else {
+                    assert!(max < ANSWERED_FROM, "{max} lost the batch");
+                    continue;
+                };
+                assert!(max >= ANSWERED_FROM, "{max} answered");
+                assert_eq!(replies.len(), 3, "{max}");
+                let answered: Vec<Option<Value>> = replies
+                    .iter()
+                    .map(|reply| reply.get("id").cloned())
+                    .collect();
+                if max >= ADDRESSED_FROM {
+                    assert_eq!(answered, ids, "{max}");
+                } else {
+                    assert_ne!(answered, ids, "{max}");
+                }
+            }
         }
 
         let catalogue = Server::new()
@@ -1970,6 +2076,30 @@ mod tests {
             2_521,
             "the tool catalogue as a batch member"
         );
+    }
+
+    /// Keeping room for refusals never costs a batch whose real answers all fit.
+    ///
+    /// An unknown method is answered in fewer bytes than a refusal takes, so a plan made
+    /// before it was needed would refuse members that fit.
+    #[test]
+    fn a_batch_whose_answers_all_fit_is_untouched_at_its_exact_width() {
+        let members: Vec<String> = (1..=6)
+            .map(|id| format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"nope"}}"#))
+            .collect();
+        let batch = format!("[{}]", members.join(","));
+        let free = Server::new().handle_line(&batch).unwrap();
+        let exact = Server::new()
+            .with_max_message_bytes(free.len())
+            .handle_line(&batch)
+            .unwrap();
+        assert_eq!(exact, free);
+        // One byte less costs one member, not the batch.
+        let short = Server::new()
+            .with_max_message_bytes(free.len() - 1)
+            .handle_line(&batch)
+            .unwrap();
+        assert!(short.len() < free.len());
     }
 
     /// The limit does not disturb the answers that fit under it.

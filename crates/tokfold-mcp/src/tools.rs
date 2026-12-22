@@ -73,6 +73,11 @@ pub const ESTIMATE: &str = "tokfold_estimate";
 /// prompt cache warm across restarts.
 pub const NAMES: [&str; 3] = [COMPRESS, DECOMPRESS, ESTIMATE];
 
+/// Argument keys `tokfold_compress` and `tokfold_estimate` accept.
+const TEXT_ARGUMENTS: &[&str] = &["text", "profile"];
+/// Argument keys `tokfold_decompress` accepts.
+const ARCHIVE_ARGUMENTS: &[&str] = &["archive"];
+
 /// What a tool produced.
 pub struct Outcome {
     /// Text placed in the result's `content` block — what the model reads.
@@ -216,21 +221,25 @@ fn profile_property() -> Value {
 ///
 /// # Errors
 ///
-/// Returns an [`ErrorObject`] only for a malformed *call* — an unknown tool name or
-/// arguments of the wrong shape. A failure inside a tool is reported through
-/// [`Outcome::is_error`] instead, so the model can see it.
+/// Returns an [`ErrorObject`] only for a malformed *call* — an unknown tool name, or
+/// `arguments` that is not an object. Arguments a tool cannot accept, like any failure
+/// inside it, are reported through [`Outcome::is_error`] instead, so the model that
+/// chose them can see why and correct them.
 pub fn call(name: &str, arguments: Option<&Value>) -> Result<Outcome, ErrorObject> {
-    match name {
-        COMPRESS => run_compress(arguments, true),
-        ESTIMATE => run_compress(arguments, false),
-        DECOMPRESS => run_decompress(arguments),
+    let run: fn(Option<&Value>) -> Result<Outcome, String> = match name {
+        COMPRESS => |arguments| run_compress(arguments, true),
+        ESTIMATE => |arguments| run_compress(arguments, false),
+        DECOMPRESS => run_decompress,
         // `name` is peer-supplied and unbounded up to the frame limit; `echo` caps how
         // much of it is quoted back. See [`crate::jsonrpc::echo`].
-        _ => Err(ErrorObject::new(
-            INVALID_PARAMS,
-            format!("unknown tool: {}", echo(name)),
-        )),
-    }
+        _ => {
+            return Err(ErrorObject::new(
+                INVALID_PARAMS,
+                format!("unknown tool: {}", echo(name)),
+            ));
+        }
+    };
+    Ok(run(object_arguments(arguments)?).unwrap_or_else(|message| invalid_arguments(&message)))
 }
 
 /// Runs the compression path, optionally withholding the payload.
@@ -239,8 +248,8 @@ pub fn call(name: &str, arguments: Option<&Value>) -> Result<Outcome, ErrorObjec
 /// rendering and archive left out, so the two share one implementation. Splitting
 /// them would let the numbers the estimate reports drift from what a later
 /// compression actually does.
-fn run_compress(arguments: Option<&Value>, with_payload: bool) -> Result<Outcome, ErrorObject> {
-    let arguments = object_arguments(arguments)?;
+fn run_compress(arguments: Option<&Value>, with_payload: bool) -> Result<Outcome, String> {
+    refuse_unknown(arguments, TEXT_ARGUMENTS)?;
     let text = required_str(arguments, "text")?;
     let profile = optional_profile(arguments)?;
     let compressor = Compressor::new(Config::builder().profile(profile).build());
@@ -334,8 +343,8 @@ fn passthrough_outcome(text: &str, error: &CompressError, with_payload: bool) ->
     }
 }
 
-fn run_decompress(arguments: Option<&Value>) -> Result<Outcome, ErrorObject> {
-    let arguments = object_arguments(arguments)?;
+fn run_decompress(arguments: Option<&Value>) -> Result<Outcome, String> {
+    refuse_unknown(arguments, ARCHIVE_ARGUMENTS)?;
     let archive_text = required_str(arguments, "archive")?;
     let archive = match base64::decode(archive_text) {
         Ok(bytes) => bytes,
@@ -378,7 +387,15 @@ fn run_decompress(arguments: Option<&Value>) -> Result<Outcome, ErrorObject> {
     }
 }
 
-/// Builds a visible tool failure carrying a stable machine-readable code.
+/// Builds the visible failure for arguments a tool cannot accept.
+fn invalid_arguments(message: &str) -> Outcome {
+    Outcome {
+        text: format!("invalid arguments: {message}"),
+        ..failure("invalid_arguments", message)
+    }
+}
+
+/// Builds a visible decompression failure carrying a stable machine-readable code.
 fn failure(code: &str, message: &str) -> Outcome {
     Outcome {
         text: format!("decompression failed: {message}"),
@@ -496,7 +513,7 @@ fn summarize(stats: &Stats) -> String {
     )
 }
 
-/// The `INVALID_PARAMS` error for a string parameter that is absent or of the wrong
+/// The message for a string parameter that is absent or of the wrong
 /// type.
 ///
 /// Both cases used to render as "`name` is required and must be a string". That is
@@ -504,15 +521,12 @@ fn summarize(stats: &Stats) -> String {
 /// who sent `"name": 7`: it tells them a key they can see in their own request is
 /// missing, and says nothing about the type that is actually the problem. Naming
 /// which of the two happened costs one match arm.
-pub(crate) fn expected_string(key: &str, value: Option<&Value>) -> ErrorObject {
+pub(crate) fn expected_string(key: &str, value: Option<&Value>) -> String {
     let detail = value.map_or_else(
         || "it was not supplied".to_owned(),
         |other| format!("{} was supplied", other.type_name()),
     );
-    ErrorObject::new(
-        INVALID_PARAMS,
-        format!("`{key}` must be a string: {detail}"),
-    )
+    format!("`{key}` must be a string: {detail}")
 }
 
 /// `arguments` as given, once it is the object every tool's schema declares — or
@@ -535,14 +549,37 @@ fn object_arguments(arguments: Option<&Value>) -> Result<Option<&Value>, ErrorOb
     }
 }
 
-fn required_str<'a>(arguments: Option<&'a Value>, key: &str) -> Result<&'a str, ErrorObject> {
+/// Refuses a key outside `known`, as `additionalProperties: false` in every tool's
+/// schema says.
+///
+/// Ignoring it turned a misspelt `profile` into a call that succeeded under the default
+/// profile. It is checked before any required key, so `{"txt": …}` is told about `txt`
+/// rather than that `text` is missing. The key is the peer's text, so it goes through
+/// [`echo`], and only the first unknown one is named.
+fn refuse_unknown(arguments: Option<&Value>, known: &[&str]) -> Result<(), String> {
+    let unknown = arguments.and_then(Value::as_object).and_then(|members| {
+        members
+            .iter()
+            .find(|(key, _)| !known.contains(&key.as_str()))
+    });
+    match unknown {
+        Some((key, _)) => Err(format!(
+            "unknown argument: {} (accepted: {})",
+            echo(key),
+            known.join(", ")
+        )),
+        None => Ok(()),
+    }
+}
+
+fn required_str<'a>(arguments: Option<&'a Value>, key: &str) -> Result<&'a str, String> {
     let value = arguments.and_then(|args| args.get(key));
     value
         .and_then(Value::as_str)
         .ok_or_else(|| expected_string(key, value))
 }
 
-fn optional_profile(arguments: Option<&Value>) -> Result<Profile, ErrorObject> {
+fn optional_profile(arguments: Option<&Value>) -> Result<Profile, String> {
     let Some(value) = arguments.and_then(|args| args.get("profile")) else {
         return Ok(Profile::default());
     };
@@ -553,10 +590,7 @@ fn optional_profile(arguments: Option<&Value>) -> Result<Profile, ErrorObject> {
         Some("conservative") => Ok(Profile::Conservative),
         Some("balanced") => Ok(Profile::Balanced),
         Some("aggressive") => Ok(Profile::Aggressive),
-        _ => Err(ErrorObject::new(
-            INVALID_PARAMS,
-            "`profile` must be one of: conservative, balanced, aggressive",
-        )),
+        _ => Err("`profile` must be one of: conservative, balanced, aggressive".to_owned()),
     }
 }
 
@@ -567,8 +601,8 @@ mod tests {
     use tokfold_core::{CompressError, Compressor, Config, EncoderId, Profile};
 
     use super::{
-        COMPRESS, DECOMPRESS, ESTIMATE, NAMES, call, catalogue, compress_error_code,
-        compress_error_reason, encoder_name, optional_profile,
+        ARCHIVE_ARGUMENTS, COMPRESS, DECOMPRESS, ESTIMATE, NAMES, TEXT_ARGUMENTS, call, catalogue,
+        compress_error_code, compress_error_reason, encoder_name, optional_profile,
     };
     use crate::base64;
     use crate::json::{Object, Value, parse};
@@ -939,12 +973,98 @@ mod tests {
         assert!(call("nope", None).is_err());
     }
 
+    /// The message of a call refused for its arguments, checked to be one the model sees.
+    fn refused_arguments(tool: &str, arguments: Option<&Value>) -> String {
+        let outcome = call(tool, arguments)
+            .map_err(|error| error.message)
+            .expect("bad arguments are a tool error, not a call error");
+        assert!(outcome.is_error, "{tool}");
+        let field = |key: &str| {
+            outcome
+                .structured
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(field("code"), "invalid_arguments", "{tool}");
+        let message = field("message");
+        assert_eq!(outcome.text, format!("invalid arguments: {message}"));
+        message
+    }
+
     #[test]
-    fn missing_or_mistyped_arguments_are_call_errors() {
-        assert!(call(COMPRESS, None).is_err());
-        assert!(call(COMPRESS, Some(&args("{}"))).is_err());
-        assert!(call(COMPRESS, Some(&args(r#"{"text":5}"#))).is_err());
-        assert!(call(DECOMPRESS, Some(&args("{}"))).is_err());
+    fn missing_or_mistyped_arguments_are_visible_errors() {
+        for (tool, arguments, message) in [
+            (
+                COMPRESS,
+                "null",
+                "`text` must be a string: it was not supplied",
+            ),
+            (
+                COMPRESS,
+                "{}",
+                "`text` must be a string: it was not supplied",
+            ),
+            (
+                COMPRESS,
+                r#"{"text":5}"#,
+                "`text` must be a string: a number was supplied",
+            ),
+            (
+                DECOMPRESS,
+                "{}",
+                "`archive` must be a string: it was not supplied",
+            ),
+        ] {
+            assert_eq!(refused_arguments(tool, Some(&args(arguments))), message);
+        }
+        refused_arguments(COMPRESS, None);
+    }
+
+    #[test]
+    fn the_accepted_arguments_are_exactly_the_declared_properties() {
+        let listed = catalogue();
+        let accepted = [TEXT_ARGUMENTS, ARCHIVE_ARGUMENTS, TEXT_ARGUMENTS];
+        for (item, accepted) in listed.as_array().unwrap().iter().zip(accepted) {
+            let declared: Vec<&str> = item
+                .get("inputSchema")
+                .and_then(|schema| schema.get("properties"))
+                .and_then(Value::as_object)
+                .unwrap()
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .collect();
+            assert_eq!(declared, accepted, "{item}");
+        }
+    }
+
+    #[test]
+    fn an_argument_the_schema_does_not_declare_is_refused_by_name() {
+        for (tool, arguments, accepted) in [
+            (COMPRESS, r#"{"text":"{}","profil":"x"}"#, "text, profile"),
+            (ESTIMATE, r#"{"profil":"x"}"#, "text, profile"),
+            (DECOMPRESS, r#"{"archive":"","profil":"x"}"#, "archive"),
+        ] {
+            assert_eq!(
+                refused_arguments(tool, Some(&args(arguments))),
+                format!("unknown argument: profil (accepted: {accepted})"),
+                "{tool}"
+            );
+        }
+        // `profile` belongs to the other two tools and not to this one.
+        refused_arguments(
+            DECOMPRESS,
+            Some(&args(r#"{"archive":"","profile":"balanced"}"#)),
+        );
+    }
+
+    #[test]
+    fn a_wide_unknown_argument_is_not_echoed_whole() {
+        let wide = "k".repeat(10_000);
+        let arguments = Object::new().set(&wide, Value::Null).build();
+        let message = refused_arguments(COMPRESS, Some(&arguments));
+        assert!(message.len() < 250, "{}", message.len());
     }
 
     #[test]
@@ -969,14 +1089,6 @@ mod tests {
                 "{tool} {arguments}"
             );
         }
-        // `null` is read as absent, so the missing key names itself.
-        let error = call(COMPRESS, Some(&args("null")))
-            .map(drop)
-            .expect_err("null arguments carry no `text`");
-        assert_eq!(
-            error.message,
-            "`text` must be a string: it was not supplied"
-        );
     }
 
     #[test]
@@ -985,7 +1097,7 @@ mod tests {
         // here. A hardcoded list would keep passing after the enum and the handler
         // drifted apart — which is precisely the failure a client hits: it validates
         // against the advertised enum, sends a value that enum permits, and the
-        // server rejects it as INVALID_PARAMS.
+        // server rejects it.
         let listed = catalogue();
         let schema = listed
             .as_array()
@@ -1008,7 +1120,7 @@ mod tests {
                 .set("profile", Value::string(profile))
                 .build();
             assert!(
-                call(COMPRESS, Some(&arguments)).is_ok(),
+                call(COMPRESS, Some(&arguments)).is_ok_and(|outcome| !outcome.is_error),
                 "{profile} is advertised but rejected"
             );
         }
@@ -1016,7 +1128,7 @@ mod tests {
             .set("text", Value::string(r#"{"a":1}"#))
             .set("profile", Value::string("turbo"))
             .build();
-        assert!(call(COMPRESS, Some(&bad)).is_err());
+        refused_arguments(COMPRESS, Some(&bad));
     }
 
     /// `every_documented_profile_is_accepted_and_others_are_not` proves each advertised
