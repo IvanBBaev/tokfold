@@ -91,9 +91,10 @@
 //!
 //! # Determinism
 //!
-//! The union is built with an `FxHashMap` keyed by the full key lexeme — unlike E2's
-//! shape table, the lookup compares the key text, so a hash collision cannot merge two
-//! keys. The map is only ever probed, never iterated: the column order comes from a
+//! The union is built with a `BTreeMap` keyed by the full key lexeme, so unlike in E2's
+//! shape table no hash collision can merge two keys. Nor can one slow the lookup: the
+//! keys are the input's, and against a hash with a fixed seed an input can make every
+//! one of them collide, which costs the square of their number. The map is only ever probed, never iterated: the column order comes from a
 //! linked list threaded through the union in insertion order, and rows are emitted
 //! in source order. Identical input therefore yields identical output.
 //!
@@ -106,8 +107,11 @@
 //! A plain row writes a cell for every non-constant column, present or not, so a
 //! sparse array — every element carrying a key no other element has — would cost
 //! rows × columns bytes for an input of rows + columns. E5 declines an array when
-//! its plain rows times its leaf columns exceed the array's own source bytes, which
-//! keeps every grid linear in the input. The check runs before any cell is built.
+//! its plain rows times its leaf columns exceed the array's own source bytes. A header
+//! repeats a flattened key once per leaf under it, so a long key over many leaves would
+//! cost their product; E5 also declines when the header's paths alone exceed the source.
+//! Together these keep every grid linear in the input. Both checks run before any cell
+//! is built.
 //!
 //! # When it declines (returns `None`)
 //!
@@ -123,7 +127,7 @@
 //! Whether the grid is shorter than the input, or than E2's table, is decided
 //! afterwards by [`select`](super::select), as for every encoder.
 
-use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 use super::e2_tabular::{RenderFrame, emit_compact, open_key, open_value, push_usize, span_str};
 use crate::tape::{Node, NodeKind, Tape};
@@ -303,7 +307,7 @@ fn matching_ends(nodes: &[Node]) -> Option<Vec<usize>> {
 struct Level<'a> {
     columns: Vec<Column<'a>>,
     /// Key lexeme to its position in `columns`. Probed, never iterated.
-    rank: FxHashMap<&'a str, usize>,
+    rank: BTreeMap<&'a str, usize>,
 }
 
 /// One key of a level: a leaf column, or a flattened key with a level of its own.
@@ -329,7 +333,7 @@ fn build_level<'a>(
     let mut keys: Vec<&'a str> = vec![""];
     let mut next: Vec<usize> = vec![NIL];
     let mut values: Vec<Vec<usize>> = vec![Vec::new()];
-    let mut slot_of: FxHashMap<&'a str, usize> = FxHashMap::default();
+    let mut slot_of: BTreeMap<&'a str, usize> = BTreeMap::new();
 
     for &obj in objects {
         let mut cursor = 0usize;
@@ -352,7 +356,7 @@ fn build_level<'a>(
     }
 
     let mut columns: Vec<Column<'a>> = Vec::new();
-    let mut rank: FxHashMap<&'a str, usize> = FxHashMap::default();
+    let mut rank: BTreeMap<&'a str, usize> = BTreeMap::new();
     let mut slot = *next.first()?;
     while slot != NIL {
         let key = *keys.get(slot)?;
@@ -438,6 +442,9 @@ fn plan_grid<'a>(ctx: &Ctx<'a>, arr: usize) -> Option<Planned<'a>> {
         Some(cells) if cells <= source => {}
         _ => return Some(Planned::Declined),
     }
+    if path_bytes(&root, 0).is_none_or(|bytes| bytes > source) {
+        return Some(Planned::Declined);
+    }
 
     Some(Planned::Grid(GridPlan {
         elements,
@@ -445,6 +452,22 @@ fn plan_grid<'a>(ctx: &Ctx<'a>, arr: usize) -> Option<Planned<'a>> {
         leaves,
         plain,
     }))
+}
+
+/// Bytes the header spends on the paths of `level`'s leaves, each with its separator,
+/// when `prefix` bytes of path precede them; `None` on overflow.
+fn path_bytes(level: &Level<'_>, prefix: usize) -> Option<usize> {
+    let mut total = 0usize;
+    for column in &level.columns {
+        let path = prefix
+            .checked_add(segment(column.key).len())?
+            .checked_add(1)?;
+        total = total.checked_add(match &column.children {
+            Some(children) => path_bytes(children, path)?,
+            None => path,
+        })?;
+    }
+    Some(total)
 }
 
 /// Whether the object at `obj` lists its keys in strictly increasing column order at
@@ -619,11 +642,11 @@ fn emit_columns<'a>(
                 out.push(',');
             }
             *first = false;
-            for (i, segment) in path.iter().enumerate() {
+            for (i, key) in path.iter().enumerate() {
                 if i > 0 {
                     out.push(PATH_SEP);
                 }
-                push_segment(segment, out);
+                out.push_str(segment(key));
             }
             match constancy.get(column.first_leaf)? {
                 Constancy::Varies => {}
@@ -642,15 +665,15 @@ fn emit_columns<'a>(
     Some(())
 }
 
-/// Write a key lexeme as a path segment: bare when its text is an identifier, the
+/// A key lexeme as a path segment: bare when its text is an identifier, the
 /// lexeme verbatim otherwise.
-fn push_segment(lexeme: &str, out: &mut String) {
+fn segment(lexeme: &str) -> &str {
     match lexeme
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
     {
-        Some(inner) if is_bare(inner) => out.push_str(inner),
-        _ => out.push_str(lexeme),
+        Some(inner) if is_bare(inner) => inner,
+        _ => lexeme,
     }
 }
 
@@ -718,6 +741,17 @@ mod tests {
     fn a_homogeneous_array_is_one_header_and_bare_rows() {
         let body = assert_roundtrip(r#"[{"id":1,"name":"a"},{"id":2,"name":"b"}]"#);
         assert_eq!(body, "\n#2[id,name]\n+1,\"a\"\n+2,\"b\"\n");
+    }
+
+    #[test]
+    fn a_long_flattened_key_over_many_leaves_is_declined() {
+        // The header would repeat the key once per leaf: half the document times the
+        // number of leaves in it, 12.8 MB for a 20 KB document.
+        let children: Vec<String> = (0..1_000).map(|i| format!("\"{i:x}\":0")).collect();
+        let doc = |key: &str| format!("[{{\"{key}\":{{{}}}}},{{}}]", children.join(","));
+        assert_eq!(e5(&doc(&"K".repeat(10_000))), None);
+        // A short key over the same leaves is still a grid.
+        assert_roundtrip(&doc("k"));
     }
 
     #[test]

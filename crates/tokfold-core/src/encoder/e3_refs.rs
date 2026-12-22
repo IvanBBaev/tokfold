@@ -98,12 +98,12 @@
 //!
 //! # Determinism
 //!
-//! The occurrence counts live in an `FxHashMap` keyed by the full lexeme, which is
-//! compared on lookup, so a hash collision cannot merge two values. The map is only
+//! The occurrence counts live in a `BTreeMap` keyed by the full lexeme: there is no hash
+//! whose collisions could merge two values, or be aimed at to slow the lookup. The map is only
 //! probed; the entries are kept in first-occurrence order in a `Vec`, and every sort
 //! is stable. Identical input and estimator therefore yield identical output.
 
-use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 use super::e2_tabular::{emit_compact, push_usize, span_str};
 use super::e5_grid;
@@ -140,7 +140,7 @@ pub(crate) fn render(tape: &Tape, input: &str, estimator: &dyn TokenEstimator) -
     // value (`None` for a protected lexeme, which is never replaced).
     let mut sites: Vec<(Span, Option<usize>)> = Vec::new();
     let mut values: Vec<Value<'_>> = Vec::new();
-    let mut index: FxHashMap<&str, usize> = FxHashMap::default();
+    let mut index: BTreeMap<&str, usize> = BTreeMap::new();
     for node in tape.nodes() {
         if node.kind != NodeKind::String {
             continue;

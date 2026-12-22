@@ -102,7 +102,7 @@
 //!
 //! # Determinism
 //!
-//! Shapes are interned in an `FxHashMap<u64, ShapeId>` keyed by a hash of the
+//! Shapes are interned in a `BTreeMap<u64, ShapeId>` keyed by a hash of the
 //! ordered key list; the header is the most frequent *hash*, ties broken by first
 //! appearance, and its keys are those of the first element that produced it. The
 //! lookup compares only the hash, never the keys, so two key lists that collide are
@@ -170,6 +170,8 @@
 //! by [`select`](super::select) under the token estimator, exactly as for E1.
 
 use core::hash::Hasher;
+
+use std::collections::BTreeMap;
 
 use rustc_hash::{FxHashMap, FxHasher};
 
@@ -297,7 +299,7 @@ struct AnalyzeFrame {
     elem_count: u32,
     /// Shape interning by ordered-key-list hash (arrays only). Keyed by `u64` on
     /// purpose: see the module determinism note.
-    shape_ids: FxHashMap<u64, ShapeId>,
+    shape_ids: BTreeMap<u64, ShapeId>,
     /// Per-shape accumulators in first-appearance order (arrays only).
     shapes: Vec<ShapeAcc>,
 }
@@ -310,7 +312,7 @@ impl AnalyzeFrame {
             keys: Vec::new(),
             all_objects: true,
             elem_count: 0,
-            shape_ids: FxHashMap::default(),
+            shape_ids: BTreeMap::new(),
             shapes: Vec::new(),
         }
     }
@@ -322,7 +324,7 @@ impl AnalyzeFrame {
             keys: Vec::new(),
             all_objects: true,
             elem_count: 0,
-            shape_ids: FxHashMap::default(),
+            shape_ids: BTreeMap::new(),
             shapes: Vec::new(),
         }
     }

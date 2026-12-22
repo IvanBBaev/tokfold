@@ -65,7 +65,7 @@
 //! The archive is still the only byte-exact path back: see
 //! [`Compressor::decompress`](crate::Compressor::decompress).
 
-use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 use crate::compressor::{DEFAULT_MAX_DEPTH, DEFAULT_MAX_INPUT_BYTES, EncoderId};
 use crate::encoder::{
@@ -666,7 +666,7 @@ impl<'a> Column<'a> {
 #[derive(Default)]
 struct Grid<'a> {
     columns: Vec<Column<'a>>,
-    children: FxHashMap<(usize, &'a str), usize>,
+    children: BTreeMap<(usize, &'a str), usize>,
     /// The leaves a plain row's cells fill, in header order.
     varying: Vec<usize>,
     /// The constant columns present in every plain row, with their cells.

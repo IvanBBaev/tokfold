@@ -19,6 +19,15 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Fixed
 
+- **A small document could make the grid encoder use memory quadratic in its size.** E5
+  wrote a flattened key once per leaf under it and its size bound did not count that, so
+  an 80 KB document rendered to 197 MB, and a 134 KB `tokfold_estimate` call took the MCP
+  server to 853 MB. An array whose header paths exceed its source is now declined. E5 is
+  not in `0.0.1`.
+- **Keys chosen to collide made compression quadratic in time.** The maps keyed by input
+  text used a hash with a fixed seed: 40 000 such keys (2.7 MB) took 14.7 s under
+  `balanced` against 0.09 s for ordinary ones. E5, E3, E2's shape table and the rendering
+  decoder now use ordered maps. Renderings do not change.
 - **CI's `clippy` job had failed on every push since `1c685ea`.** Clippy 1.100.0,
   the stable toolchain `ci.yml` installs, added the `assert_is_empty` lint. It fires on
   an `assert!(x.is_empty())` or `assert!(!x.is_empty())` that carries no message, and
