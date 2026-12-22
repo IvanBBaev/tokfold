@@ -190,7 +190,8 @@ const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH it
      was opened. The report prints counts, token sums, ratios and shares, and the names of \
      the tools whose results it measured and of the MCP servers those names carry; never a \
      result, a message or a path inside the tree.\n\n\
-     Every main-chain tool result is compressed with --profile and replaced only when an \
+     Every main-chain tool result (a copy the same file repeats before the next compaction \
+     counts once) is compressed with --profile and replaced only when an \
      encoder other than passthrough wins with a rendering shorter in bytes (the rule tokfold \
      hook applies under its default --tokenizer heuristic); --tokenizer only chooses what the texts are counted with. Each number is \
      printed beside the tokenizer and the profile it was measured with. Shares of the bill \
@@ -201,8 +202,9 @@ const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH it
      bytes, replaced -- the last two per encoder), the mcp__ tools rolled up by server (the \
      name between mcp__ and the next __ or the end), and all three profiles side by side \
      whichever one --profile names.\n\n\
-     Exit codes: 0 report printed; 2 a PATH that is missing, not a directory or regular \
-     file, or holds no .jsonl file, a --tokenizer this build cannot count with, or a report \
+     Exit codes: 0 report printed, with every file or subdirectory that could not be read \
+     counted in it; 2 a PATH that is missing, not a directory or regular file, a directory \
+     that cannot be listed or in which no .jsonl file was found, a --tokenizer this build cannot count with, or a report \
      that cannot be written.";
 
 fn main() -> ExitCode {

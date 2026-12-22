@@ -129,13 +129,15 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   hook* below. Run as a hook with arguments it accepts, it always exits `0`.
 - `tokfold bench <PATH>` — measures what tokfold would save on real Claude Code
   transcripts before you install the hook. `PATH` is a directory searched recursively
-  for `*.jsonl` (such as `~/.claude/projects`) or one transcript. Every main-chain tool
-  result is compressed with `--profile` and counted as replaced under the hook's rule
+  for `*.jsonl` (such as `~/.claude/projects`) or one transcript. A result the same file
+  holds more than once counts once until the next compaction; the copies are reported as
+  repeated. Every main-chain tool result is compressed with `--profile` and counted as replaced under the hook's rule
   (an encoder other than passthrough wins and the rendering is shorter in bytes); the
   report gives, per tool name, the results, tokens before and after, the ratio and the
   replacements, with sums for all tools and for the hook's `mcp__.*` matcher. It then
   prices the results against the bill the transcripts record: each request's usage is
-  taken once (`requestId`, else `message.id`), cache writes, reads, input and output
+  taken once over the whole run (`requestId`, else `message.id`), so a copy of a
+  transcript adds results and no cost, cache writes, reads, input and output
   are weighted 1.25 / 2 / 0.10 / 1 / 5 in base-input units, and a result written once
   and re-read on each later request until the next compaction costs `W + 0.10 × (N −
   1)` per token, where `W` is the bill's blended write multiplier and `N` the number
@@ -161,7 +163,10 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   aggregates and tool and server names, never a result, a message or a path inside the
   tree; the text form escapes both names and prints an empty server name as
   `(empty)`. Exit `0` with a report, `2` for a missing `PATH`, one that is neither a
-  directory nor a regular file, a tree without a `.jsonl` file, or a report it cannot write.
+  directory nor a regular file, a tree in which no
+  `.jsonl` file was found, a directory it cannot list, or a report it cannot write. A
+  file or subdirectory that could not be read is counted in the report, and named by
+  number in the refusal when nothing else was found.
 
 Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable

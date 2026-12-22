@@ -5650,6 +5650,7 @@ fn bench_json_reports_the_model_on_a_synthetic_transcript() {
         ("records", 5),
         ("sidechainRecordsSkipped", 1),
         ("unparsedLines", 1),
+        ("repeatedResults", 0),
         ("compactions", 0),
     ] {
         assert_eq!(int(&report, key), Some(want), "{key}");
@@ -5771,7 +5772,8 @@ fn bench_json_breaks_the_ratio_down_by_class_server_and_profile() {
         .expect("encoders");
     assert_eq!(encoders.len(), 1, "{encoders:?}");
     let grid = encoders.first().expect("one encoder");
-    assert_eq!(grid.get("encoder").and_then(Value::as_str), Some("e5-grid"));
+    // The name `stats --json` gives this encoder, not the text report's `e5-grid`.
+    assert_eq!(grid.get("encoder").and_then(Value::as_str), Some("grid"));
     assert_eq!(int(grid, "encoderId"), Some(5));
     assert_eq!(count(grid), (Some(1), Some(mcp_before)));
     assert_eq!(int(grid, "renderingTokens"), Some(mcp_after));
@@ -6023,6 +6025,34 @@ fn bench_refuses_a_tree_without_transcripts() {
     let out = run_bench(&["/nonexistent/tokfold-bench-tree"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+}
+
+/// A tree whose only transcripts sit in a subdirectory `bench` cannot list is refused
+/// with the count of what was not read, so it is not mistaken for a tree without any.
+///
+/// Root lists a mode-`000` directory anyway, so a canary decides whether the mode bites.
+#[cfg(unix)]
+#[test]
+fn bench_says_when_a_tree_without_transcripts_was_not_read_whole() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = bench_dir("bench_unlistable");
+    let locked = dir.join("project");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("lock");
+    let bites = fs::read_dir(&locked).is_err();
+    let out = run_bench(&[path_str(&dir)]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock");
+    if !bites {
+        return;
+    }
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "tokfold: no .jsonl transcript under {} (1 entry could not be read)\n",
+            dir.display()
+        )
+    );
 }
 
 /// A build without the `tiktoken` feature refuses an exact tokenizer on `bench` with

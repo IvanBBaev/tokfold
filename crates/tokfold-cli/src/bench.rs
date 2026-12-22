@@ -27,7 +27,9 @@
 //! is counted as a skipped entry. A file is read up to the length it had when it was
 //! opened, so a transcript a live session is still appending to cannot keep the read
 //! going; a record cut at that length fails to parse and is counted as an unparsed
-//! line.
+//! line. So is a record holding an unpaired surrogate escape (`"\ud83d"` with no low half
+//! after it), which Claude Code can write and this crate's JSON parser refuses: its results
+//! and its usage are out of the report.
 //!
 //! One race is narrowed, not closed: an entry classified as a regular file can be
 //! replaced between that check and the `open`. A replacement by a link to a device is
@@ -55,6 +57,13 @@
 //!   ignored, and an empty text is not a result. Its tool is the `name` of the
 //!   `tool_use` block in the same file whose `id` is its `tool_use_id`, or
 //!   [`UNKNOWN_TOOL`].
+//! * **A repeated result counts once.** Claude Code can write one result into a file
+//!   several times. Within a file, a result whose `tool_use_id` was already measured since
+//!   the last compaction boundary is skipped and counted as repeated; the first copy is
+//!   the one measured. A copy after a boundary is measured again, because the requests
+//!   after it carry it again, and a result without a `tool_use_id` is never a repeat. A
+//!   copy in *another* file (a resumed session starts from its parent's records) is in the
+//!   result and token counts of both, but costs only what the next bullets charge it.
 //! * **The replacement rule** is `tokfold hook`'s under its default `--tokenizer
 //!   heuristic`, whatever `--tokenizer` this report counts with: a result is replaced
 //!   only when the engine accepts it and an encoder other than passthrough wins with a
@@ -75,7 +84,9 @@
 //!   installed hook reaches.
 //! * **Requests** are assistant records carrying `message.usage`, identified by
 //!   `requestId` or, failing that, `message.id`. One request spans several records, so
-//!   usage is kept once per identifier, the last record's winning. The bill sums
+//!   usage is kept once per identifier over the whole run, the last record's winning,
+//!   and a request already met in an earlier file is not a later request of any result
+//!   either: what a result costs is counted in the requests the bill holds. The bill sums
 //!   `input_tokens`, `output_tokens`, `cache_read_input_tokens` and the two
 //!   `cache_creation` buckets (`ephemeral_1h_input_tokens`,
 //!   `ephemeral_5m_input_tokens`), reading `cache_creation_input_tokens` as 5-minute
@@ -132,6 +143,7 @@ use anyhow::{Context, Result, ensure};
 use clap::ValueEnum as _;
 use tokfold_core::{CompressError, Compressor, EncoderId, HeuristicEstimator, TokenEstimator};
 use tokfold_mcp::json::{self, Object, Value};
+use tokfold_mcp::tools;
 
 use crate::{BenchArgs, ProfileArg};
 
@@ -188,8 +200,13 @@ pub fn run(args: &BenchArgs) -> Result<ExitCode> {
     let mut walk = collect(&args.path)?;
     ensure!(
         !walk.files.is_empty(),
-        "no .jsonl transcript under {}",
-        args.path.display()
+        "no .jsonl transcript under {}{}",
+        args.path.display(),
+        match walk.unreadable {
+            0 => String::new(),
+            1 => " (1 entry could not be read)".to_owned(),
+            n => format!(" ({n} entries could not be read)"),
+        }
     );
     let compressors = PerProfile::build(|profile| Compressor::new(crate::config_for(profile)));
     let mut tally = Tally::new(&compressors, args.profile, counter.as_ref());
@@ -736,10 +753,15 @@ struct Tally<'a> {
     records: u64,
     sidechain: u64,
     unparsed: u64,
+    /// Results skipped because the same `tool_use_id` was already measured.
+    repeated: u64,
     compactions: u64,
     // Per-file state, reset by `end_file`.
     names: HashMap<String, Rc<str>>,
     requests_seen: HashSet<String>,
+    /// The `tool_use_id`s measured since the last boundary.
+    results_seen: HashSet<String>,
+    /// Requests of this file that no earlier file held.
     requests: u64,
     pending: Vec<Pending>,
     at_boundary: bool,
@@ -765,9 +787,11 @@ impl<'a> Tally<'a> {
             records: 0,
             sidechain: 0,
             unparsed: 0,
+            repeated: 0,
             compactions: 0,
             names: HashMap::new(),
             requests_seen: HashSet::new(),
+            results_seen: HashSet::new(),
             requests: 0,
             pending: Vec::new(),
             at_boundary: false,
@@ -850,10 +874,12 @@ impl<'a> Tally<'a> {
             return;
         };
         if self.requests_seen.insert(id.to_owned()) {
-            self.requests += 1;
             self.at_boundary = false;
         }
-        self.usage.insert(id.to_owned(), Usage::from_value(usage));
+        let known = self.usage.insert(id.to_owned(), Usage::from_value(usage));
+        if known.is_none() {
+            self.requests += 1;
+        }
     }
 
     /// Measure one `tool_result` block under every profile.
@@ -872,9 +898,17 @@ impl<'a> Tally<'a> {
         if text.is_empty() {
             return;
         }
-        let tool = block
+        let id = block
             .get("tool_use_id")
             .and_then(Value::as_str)
+            .filter(|id| !id.is_empty());
+        if let Some(id) = id {
+            if !self.results_seen.insert(id.to_owned()) {
+                self.repeated += 1;
+                return;
+            }
+        }
+        let tool = id
             .and_then(|id| self.names.get(id))
             .map_or_else(|| Rc::from(UNKNOWN_TOOL), Rc::clone);
         let before = to_u64(self.counter.estimate(&text));
@@ -902,6 +936,7 @@ impl<'a> Tally<'a> {
             self.compactions += 1;
             self.at_boundary = true;
         }
+        self.results_seen.clear();
         self.settle();
     }
 
@@ -936,6 +971,7 @@ impl<'a> Tally<'a> {
         self.settle();
         self.names.clear();
         self.requests_seen.clear();
+        self.results_seen.clear();
         self.requests = 0;
         self.at_boundary = false;
     }
@@ -1075,14 +1111,32 @@ fn count_fields(object: Object, count: &Count, rendering: bool) -> Object {
     }
 }
 
-/// A class kept per encoder: its sum, then one entry per encoder that won, by id.
+/// The name the JSON reports give the encoder with wire id `id`. An [`EncoderId`] cannot
+/// be built outside its crate, so the id is looked up among the ones this build names.
+fn json_encoder_name(id: u8) -> &'static str {
+    [
+        EncoderId::PASSTHROUGH,
+        EncoderId::E1_MINIFY,
+        EncoderId::E2_TABULAR,
+        EncoderId::E3_REFS,
+        EncoderId::E4_JSONL,
+        EncoderId::E5_GRID,
+    ]
+    .into_iter()
+    .find(|encoder| encoder.0 == id)
+    .map_or("unknown", tools::encoder_name)
+}
+
+/// A class kept per encoder: its sum, then one entry per encoder that won, by id. The
+/// names are the ones `stats --json` and the hook's log use (`grid`), not the text
+/// report's (`e5-grid`).
 fn by_encoder_json(by_encoder: &BTreeMap<u8, Count>) -> Value {
     let encoders = by_encoder
         .iter()
         .map(|(id, count)| {
             count_fields(
                 Object::new()
-                    .set("encoder", Value::string(crate::encoder_name(*id)))
+                    .set("encoder", Value::string(json_encoder_name(*id)))
                     .set("encoderId", Value::Int(i64::from(*id))),
                 count,
                 true,
@@ -1239,6 +1293,7 @@ impl Report<'_> {
             .set("records", int(self.tally.records))
             .set("sidechainRecordsSkipped", int(self.tally.sidechain))
             .set("unparsedLines", int(self.tally.unparsed))
+            .set("repeatedResults", int(self.tally.repeated))
             .set("compactions", int(self.tally.compactions))
             .set("tools", Value::Array(tools))
             .set("total", row_json(Object::new(), &total, named))
@@ -1325,11 +1380,12 @@ impl Report<'_> {
         writeln!(
             out,
             "read:      {} files, {} records, {} sidechain records skipped, {} unparsed \
-             lines, {} entries skipped (links, special files), {} unreadable, {} compactions",
+             lines, {} repeated results skipped, {} entries skipped (links, special files), {} unreadable, {} compactions",
             self.files,
             self.tally.records,
             self.tally.sidechain,
             self.tally.unparsed,
+            self.tally.repeated,
             self.skipped,
             self.unreadable,
             self.tally.compactions
@@ -1837,6 +1893,87 @@ mod tests {
                 rendering: 0
             }
         );
+    }
+
+    /// The lookup names every id the text report names, in the spelling of `stats --json`.
+    #[test]
+    fn the_json_encoder_names_are_the_ones_stats_prints() {
+        let names: Vec<_> = (0..=6).map(super::json_encoder_name).collect();
+        assert_eq!(
+            names,
+            [
+                "passthrough",
+                "minify",
+                "tabular",
+                "refs",
+                "jsonl",
+                "grid",
+                "unknown"
+            ]
+        );
+        assert_eq!(crate::encoder_name(5), "e5-grid");
+        assert_eq!(crate::encoder_name(6), "unknown");
+    }
+
+    #[test]
+    fn a_result_written_twice_is_measured_once_until_a_boundary() {
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        let unnamed =
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"x"}]}}"#;
+        feed(
+            &mut tally,
+            &[
+                assistant("r1", Some(("t1", "Read"))),
+                result("t1", "first copy"),
+                assistant("r2", None),
+                result("t1", "another text under the same id"),
+                r#"{"subtype":"compact_boundary"}"#.to_owned(),
+                result("t1", "first copy"), // carried again after the boundary
+                assistant("r3", None),
+                unnamed.to_owned(), // no id, so neither is a repeat of the other
+                unnamed.to_owned(),
+            ],
+        );
+        let once = est("first copy");
+        let row = &tally.tools["Read"];
+        assert_eq!((row.results, tally.repeated), (2, 1));
+        assert_eq!((row.before.total, row.before.written), (2 * once, 2 * once));
+        assert_eq!(tally.tools[UNKNOWN_TOOL].results, 2);
+
+        // The ids are forgotten at the end of a file.
+        feed(&mut tally, &[result("t1", "first copy")]);
+        assert_eq!(tally.repeated, 1);
+    }
+
+    /// A resumed session's file starts with its parent's records. The bill holds each
+    /// request once, so a copy must not cost a second time.
+    #[test]
+    fn a_copied_transcript_adds_results_and_no_cost() {
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        let lines = [
+            assistant("r1", Some(("t1", "Read"))),
+            result("t1", TABLE),
+            assistant("r2", None),
+            assistant("r3", None),
+        ];
+        feed(&mut tally, &lines);
+        let one = tally.tools["Read"].before;
+        assert_eq!((one.written, one.reread), (est(TABLE), est(TABLE)));
+        feed(&mut tally, &lines);
+        let two = tally.tools["Read"].before;
+        assert_eq!(two.total, 2 * one.total);
+        assert_eq!((two.written, two.reread), (one.written, one.reread));
+
+        // A copy that went on: the one new request writes the result again.
+        let mut resumed = lines.to_vec();
+        resumed.push(assistant("r4", None));
+        feed(&mut tally, &resumed);
+        let three = tally.tools["Read"].before;
+        assert_eq!(three.written, 2 * one.written);
+        assert_eq!(three.reread, one.reread);
+        assert_eq!(tally.usage.len(), 4);
     }
 
     #[test]

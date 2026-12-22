@@ -165,6 +165,23 @@ Important fixes:
   open with #". Both now decode to the same JSON as the exact text. A document cut before
   its closing brackets is still refused, as JSON that does not parse. The decoder is newer
   than `0.0.1`, which has no `expand --rendering`.
+- **`tokfold bench` counted a repeated result, and a copied transcript, again.** Claude
+  Code can write one tool result into a file several times, and a resumed session's file
+  starts with its parent's records. `bench` measured every copy, and charged each
+  file's results for requests whose usage the bill holds once, so three identical
+  transcripts reported three times one transcript's share of the bill (122.92% where
+  one gives 40.97%). A `tool_use_id` already measured in the file since the last
+  compaction is now skipped and counted, as `repeatedResults` in `--json` and
+  "repeated results skipped" in the text, and a request already met in another file
+  costs no result anything. A copied file still adds to the result and token counts.
+  The 2026-11-26 figures under *Added* were measured before this. `0.0.1` has no `bench`.
+- **`tokfold bench --json` named encoders unlike `stats --json`.** The `classes` entries
+  said `e5-grid`, the text report's name, where `stats --json`, the MCP tools and the
+  hook's log say `grid`. They now say `grid`; `encoderId` is unchanged.
+- **`tokfold bench` refused an unreadable tree as an empty one.** When the only
+  transcripts sat in a subdirectory it could not list, the error was "no .jsonl
+  transcript under PATH" and nothing else. It now adds how many entries could not be
+  read. The exit code stays `2`.
 - **CI's `clippy` job had failed on every push since `1c685ea`.** Clippy 1.100.0,
   the stable toolchain `ci.yml` installs, added the `assert_is_empty` lint. It fires on
   an `assert!(x.is_empty())` or `assert!(!x.is_empty())` that carries no message, and
