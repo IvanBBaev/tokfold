@@ -400,18 +400,57 @@ mod exact {
     /// `encode_ordinary` treats the whole input as literal text: a substring that
     /// looks like a special token (`<|endoftext|>`) is counted as the bytes a
     /// provider actually sends in message content, never collapsed to a single
-    /// special token. That is both the honest count for a rendering and panic-free —
-    /// there is no fallible path here at all, which is what the workspace's `panic`,
-    /// `unwrap_used` and `expect_used` clippy denies ask for. Those are lints on
-    /// explicit panicking constructs, not a proof that this crate cannot panic: no such
-    /// proof exists, which is why the MCP stdio loop keeps a `catch_unwind` bulkhead.
+    /// special token.
+    ///
+    /// The tokenizer first splits text into pieces such as a word or a run of spaces, and
+    /// merges each piece in time quadratic in its length; on a run of about 1.2 million
+    /// spaces its regex engine panics. So a run longer than [`MAX_RUN`] is cut and its
+    /// parts counted apart. Text without one is counted exactly; a cut can move the count
+    /// by a token or so.
     fn count(bpe: &CoreBPE, text: &str) -> usize {
-        bpe.encode_ordinary(text).len()
+        let mut total = 0usize;
+        let mut rest = text;
+        while let Some((head, tail)) = rest.split_at_checked(run_limit(rest)) {
+            total = total.saturating_add(bpe.encode_ordinary(head).len());
+            if tail.is_empty() {
+                break;
+            }
+            rest = tail;
+        }
+        total
+    }
+
+    /// The longest run of characters counted as one piece.
+    const MAX_RUN: usize = 1024;
+
+    /// Where to cut `text`: after the first run of [`MAX_RUN`] characters that could be
+    /// one piece, or at its end.
+    ///
+    /// The kinds of run are spaces, words and symbols. A character outside ASCII counts
+    /// towards both of the last two, because the vocabularies differ on which it is.
+    fn run_limit(text: &str) -> usize {
+        let (mut spaces, mut word, mut symbols) = (0usize, 0usize, 0usize);
+        for (at, c) in text.char_indices() {
+            let space = c.is_whitespace();
+            let wide = !space && !c.is_ascii();
+            let extend = |run: usize, extends: bool| if extends { run + 1 } else { 0 };
+            spaces = extend(spaces, space);
+            word = extend(word, wide || c.is_ascii_alphabetic());
+            symbols = extend(
+                symbols,
+                wide || c.is_ascii_punctuation() || c.is_ascii_control(),
+            );
+            if spaces.max(word).max(symbols) >= MAX_RUN {
+                return at + c.len_utf8();
+            }
+        }
+        text.len()
     }
 
     /// Exact `cl100k_base` tokenizer (GPT-3.5 / GPT-4), [`ids::CL100K_BASE`].
     ///
-    /// Ground truth for the GPT family rather than an approximation, so unlike
+    /// Ground truth for the GPT family rather than an approximation (but see `count` on
+    /// runs over 1 024 characters), so unlike
     /// [`HeuristicEstimator`](super::HeuristicEstimator) the gate it drives cannot
     /// over- or under-count that family. Opt-in only, under feature `tiktoken`.
     pub struct Cl100kEstimator {
@@ -1284,6 +1323,21 @@ mod tiktoken_tests {
         let o200k = O200kEstimator::new().unwrap();
         assert_eq!(format!("{cl100k:?}"), "Cl100kEstimator { .. }");
         assert_eq!(format!("{o200k:?}"), "O200kEstimator { .. }");
+    }
+
+    #[test]
+    fn a_long_run_is_counted_in_parts_without_a_panic() {
+        let o200k = O200kEstimator::new().unwrap();
+        // Uncut, each took minutes or panicked.
+        for unit in [" ", "a", "=", "\u{e9}", "e\u{301}"] {
+            let text = unit.repeat(1_300_000);
+            let tokens = o200k.estimate(&text);
+            assert!(tokens > 0 && tokens <= text.len(), "{unit:?}: {tokens}");
+        }
+        // A run of the limit is still one piece, and many short ones are never cut.
+        let words = "word ".repeat(2_000);
+        assert_eq!(o200k.estimate(&words), 2_001);
+        assert_eq!(o200k.estimate(""), 0);
     }
 
     #[test]

@@ -19,6 +19,17 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Fixed
 
+- **`tokfold bench` no longer panics on a tool name of 65 536 characters or more.** Its
+  tables pad every row to the widest name, and the formatter refuses such a width. Names
+  are now cut after 120 characters in the tables; `--json` prints them whole. Each result
+  also kept its own copy of the name, so 2 MB of transcript could take 1.6 GB.
+  Neither was released: `bench` is not in `0.0.1`.
+- **An exact token count no longer panics or stalls on a long run of one kind of
+  character.** With the `tiktoken` feature, 1.2 million spaces panicked the tokenizer and
+  320 000 letters took `hook` 50 s. A run over 1 024 characters is now counted in parts,
+  which can move its count by a token or so per part. `0.0.1` has no `hook`, but its
+  `tokfold-core` does the same when built with `tiktoken`. The feature is off by default
+  and not in the published binaries.
 - **A small document could make the grid encoder use memory quadratic in its size.** E5
   wrote a flattened key once per leaf under it and its size bound did not count that, so
   an 80 KB document rendered to 197 MB, and a 134 KB `tokfold_estimate` call took the MCP

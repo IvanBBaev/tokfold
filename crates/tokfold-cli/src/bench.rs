@@ -118,6 +118,7 @@ use std::fs;
 use std::io::{self, BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use anyhow::{Context, Result, ensure};
 use clap::ValueEnum as _;
@@ -125,6 +126,9 @@ use tokfold_core::{CompressError, Compressor, EncoderId, HeuristicEstimator, Tok
 use tokfold_mcp::json::{self, Object, Value};
 
 use crate::{BenchArgs, ProfileArg};
+
+/// The most characters of an escaped name a table prints; `--json` prints it whole.
+const MAX_LABEL_CHARS: usize = 120;
 
 /// The tool name a result is filed under when no `tool_use` in its file names it.
 ///
@@ -705,7 +709,7 @@ impl Row {
 /// A result waiting for its file's next compaction boundary or end.
 #[derive(Debug)]
 struct Pending {
-    tool: String,
+    tool: Rc<str>,
     before: u64,
     /// What each profile makes of it.
     outcomes: PerProfile<Outcome>,
@@ -726,7 +730,7 @@ struct Tally<'a> {
     unparsed: u64,
     compactions: u64,
     // Per-file state, reset by `end_file`.
-    names: HashMap<String, String>,
+    names: HashMap<String, Rc<str>>,
     requests_seen: HashSet<String>,
     requests: u64,
     pending: Vec<Pending>,
@@ -807,7 +811,7 @@ impl<'a> Tally<'a> {
                     let id = block.get("id").and_then(Value::as_str);
                     let name = block.get("name").and_then(Value::as_str);
                     if let (Some(id), Some(name)) = (id, name) {
-                        self.names.insert(id.to_owned(), name.to_owned());
+                        self.names.insert(id.to_owned(), Rc::from(name));
                     }
                 }
                 Some("tool_result") => self.result(block),
@@ -861,7 +865,7 @@ impl<'a> Tally<'a> {
             .get("tool_use_id")
             .and_then(Value::as_str)
             .and_then(|id| self.names.get(id))
-            .map_or_else(|| UNKNOWN_TOOL.to_owned(), Clone::clone);
+            .map_or_else(|| Rc::from(UNKNOWN_TOOL), Rc::clone);
         let before = to_u64(self.counter.estimate(&text));
         let mut priced = Vec::new();
         let outcomes = PerProfile::build(|profile| {
@@ -895,7 +899,13 @@ impl<'a> Tally<'a> {
         let named = self.named;
         for pending in self.pending.drain(..) {
             let later = self.requests - pending.at;
-            let row = self.tools.entry(pending.tool).or_default();
+            let tool: &str = &pending.tool;
+            if !self.tools.contains_key(tool) {
+                self.tools.insert(tool.to_owned(), Row::default());
+            }
+            let Some(row) = self.tools.get_mut(tool) else {
+                continue;
+            };
             row.results += 1;
             row.before.add(pending.before, later);
             row.classes
@@ -1112,12 +1122,24 @@ fn fraction(part: u64, whole: u64) -> Option<f64> {
     (whole > 0).then(|| part as f64 / whole as f64)
 }
 
+/// A name from a transcript as a table prints it: escaped, and cut after
+/// [`MAX_LABEL_CHARS`]. Every row is padded to the widest name, so an uncut one would
+/// set the width of the whole table, and a width past `u16::MAX` panics the formatter.
+fn label(name: &str) -> String {
+    let mut chars = name.chars().flat_map(char::escape_debug);
+    let mut label: String = chars.by_ref().take(MAX_LABEL_CHARS).collect();
+    if chars.next().is_some() {
+        label.push('…');
+    }
+    label
+}
+
 /// A server name for the text report: escaped like a tool name, `(empty)` for none.
 fn server_label(server: &str) -> String {
     if server.is_empty() {
         "(empty)".to_owned()
     } else {
-        server.escape_debug().to_string()
+        label(server)
     }
 }
 
@@ -1307,10 +1329,7 @@ impl Report<'_> {
     fn text_table(&self, out: &mut String, total: &Row, hooked: &Row) -> fmt::Result {
         let chosen = self.named;
         let tools = self.tools();
-        let names: Vec<String> = tools
-            .iter()
-            .map(|(tool, _)| tool.escape_debug().to_string())
-            .collect();
+        let names: Vec<String> = tools.iter().map(|(tool, _)| label(tool)).collect();
         let w = names
             .iter()
             .map(|name| name.chars().count())
@@ -1636,7 +1655,8 @@ mod tests {
 
     use super::{
         Classes, Count, MULTIPLIERS, Outcome, PerProfile, Refusal, Report, Row, Tally, Tokens,
-        UNKNOWN_TOOL, Usage, hook_matches, judge, server_label, server_of, sum_counts, truthy,
+        UNKNOWN_TOOL, Usage, hook_matches, judge, label, server_label, server_of, sum_counts,
+        truthy,
     };
     use crate::ProfileArg;
     use tokfold_core::{Compressor, Config, EncoderId, HeuristicEstimator, TokenEstimator};
@@ -2043,6 +2063,16 @@ mod tests {
             ["1", &before, "100.00%", "-", "0", "0", "n/a", "-"],
             "{row}"
         );
+    }
+
+    #[test]
+    fn a_long_name_is_cut_in_the_tables() {
+        assert_eq!(label(&"A".repeat(120)), "A".repeat(120));
+        // Wide enough to panic the formatter if it set a column's width.
+        let cut = label(&"A".repeat(70_000));
+        assert_eq!(cut, format!("{}…", "A".repeat(120)));
+        assert_eq!(server_label(&"A".repeat(70_000)), cut);
+        assert_eq!(label(&"\u{1b}".repeat(70_000)).chars().count(), 121);
     }
 
     #[test]
