@@ -1295,16 +1295,19 @@ released says so, and names what `0.0.1` does in the same case.
   tool call.** Neither holds. A hook run whose command line clap refuses exits `2`
   with a usage message, before the event is read, as for every subcommand: an unknown
   flag, a misspelt `--profile`, an empty `--log`, `--matcher` without `--print-config`.
-  `--matcher`'s own help said so, while the subcommand's summary line, the `Exit code:`
-  paragraph, both READMEs and the threat model said "always". A misspelt flag in a
+  `--matcher`'s own help said so. The subcommand's summary line, the `Exit code:`
+  paragraph and the CLI README said it always exits `0`, the root README that it exits
+  `0` whatever it is given, and the threat model that it does in every case but a
+  signal death. A misspelt flag in a
   hand-edited `settings.json` is how a user meets it. The reason given beside it, that
   a hook which fails fails the tool call it sits in front of, was never measured, and
   Claude Code's hooks reference (read 2026-12-22) says otherwise: a `PostToolUse` hook
   cannot block, because "the tool already ran", and the standard error of one that
   exits `2` is shown to the model. The help, the READMEs, the threat model and the
-  rustdoc now say that a hook run exits `0` once its arguments parse, so that it
-  reports no failure of its own beside a result that was fine. They cite the reference
-  for what Claude Code does with an exit `2`, and say that this was not measured here.
+  rustdoc now say that a hook run exits `0` once its arguments parse. Where they give
+  a reason, it is that the hook reports no failure of its own beside a result that was
+  fine. The two READMEs and the `hook` module's rustdoc cite the reference for what
+  Claude Code does with an exit `2`, and say that this was not measured here.
   `a_hook_run_clap_refuses_exits_two_before_reading_the_event` holds standard input
   open and writes nothing to it, so a refusal that waited for the event would fail at
   the ten-second bound. The threat model also said every failure ends "with nothing
