@@ -273,10 +273,17 @@ and outside `--print-config` it is a usage error (exit `2`).
 {"tool":"mcp__demo__query","outcome":"replaced","encoder":"grid","bytesBefore":153,"bytesAfter":81,"estTokensBefore":105,"estTokensAfter":48,"realTokensBefore":null,"realTokensAfter":null}
 ```
 
-The `outcome` is `replaced`, `not_cheaper` (an encoder won, but its rendering was not
+The `outcome` is `replaced` (the reply was written without an error), `write_failed`
+(a replacement was decided, with the numbers of one, and writing the reply returned an
+error: its reader had gone, or standard output was not open for writing), `not_cheaper`
+(an encoder won, but its rendering was not
 cheaper by the `--tokenizer` measure), `passthrough` (no encoder won), `rejected` (the
 engine refused the string), `no_tokenizer`, `not_a_string` (every built-in tool's
-object result), `other_event`, `unreadable` or `panicked`. A number the run did not
+object result), `other_event`, `unreadable` or `panicked`. `replaced` is about the
+write and nothing after it: what Claude Code then showed the model is not something
+the hook can see. `write_failed` was measured on Unix, where the reply is written
+through a duplicate of descriptor 1; elsewhere it goes through the standard library's
+handle, and a failure that handle reports as a success is logged `replaced`. A number the run did not
 measure is `null`: the bytes and the engine's estimates exist once the engine accepted
 the string, and the `real` counts only where `cl100k` or `o200k` priced a rendering.
 The tool name is the only text from the event in the line; the result and the rendering

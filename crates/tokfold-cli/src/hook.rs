@@ -127,15 +127,25 @@ pub enum Price {
 
 /// What one hook run did: the line `--log` appends.
 ///
-/// `outcome` is one of `replaced`, `not_cheaper` (an encoder won, the rendering was not
-/// cheaper by the `--tokenizer` measure), `passthrough` (no encoder won), `rejected`
-/// (the engine refused the string), `no_tokenizer` (an exact tokenizer was needed and
-/// could not be loaded), `not_a_string` (`tool_response` is missing, empty or not a
-/// string — every built-in tool), `other_event`, `unreadable` (standard input is not
-/// UTF-8 JSON, or could not be read) and `panicked`. The numbers are present only
-/// where the run measured them: the bytes and the engine's estimates once the engine
-/// accepted the string, the exact counts only where an exact tokenizer priced a
-/// rendering.
+/// `outcome` is one of `replaced` (the reply was written), `write_failed` (a
+/// replacement was decided and writing the reply returned an error — a reader that had
+/// gone, a standard output not open for writing — so Claude Code got no reply, or a
+/// truncated one; [`run`] sets it, [`decide`] never does), `not_cheaper` (an encoder
+/// won, the rendering was not cheaper by the `--tokenizer` measure), `passthrough` (no
+/// encoder won), `rejected` (the engine refused the string), `no_tokenizer` (an exact
+/// tokenizer was needed and could not be loaded), `not_a_string` (`tool_response` is
+/// missing, empty or not a string — every built-in tool), `other_event`, `unreadable`
+/// (standard input is not UTF-8 JSON, or could not be read) and `panicked`. The numbers
+/// are present only where the run measured them: the bytes and the engine's estimates
+/// once the engine accepted the string, the exact counts only where an exact tokenizer
+/// priced a rendering.
+///
+/// `replaced` says that the write returned no error, not that the model saw the
+/// rendering: what Claude Code does with a reply is not visible from here. And only a
+/// write that *returns* an error is `write_failed`. On Unix the reply goes through a
+/// duplicate of descriptor 1, which reports a read-only standard output; elsewhere it
+/// goes through `io::stdout()`, and a failure that handle reports as a success is
+/// logged `replaced`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Record {
     tool: Option<String>,
@@ -283,8 +293,9 @@ pub fn decide(stdin: &[u8], profile: Profile, price: Price) -> (Option<String>, 
 /// output and shows the original result.
 ///
 /// With `log`, the run's [`Record`] is appended there after the reply has been
-/// written — a panic is recorded as `panicked`, a read error as `unreadable` — and a
-/// log that cannot be written is skipped without a word.
+/// written — a panic is recorded as `panicked`, a read error as `unreadable`, a reply
+/// whose write returned an error as `write_failed` with the numbers of the replacement
+/// it decided — and a log that cannot be written is skipped without a word.
 pub fn run(profile: Profile, price: Price, log: Option<&Path>) {
     let mut stdin = Vec::new();
     if io::stdin().lock().read_to_end(&mut stdin).is_err() {
@@ -295,9 +306,10 @@ pub fn run(profile: Profile, price: Price, log: Option<&Path>) {
     }
     let decided = panic::catch_unwind(AssertUnwindSafe(|| decide(&stdin, profile, price)));
     let record = match decided {
-        Ok((reply, record)) => {
-            if let Some(line) = reply {
-                let _ = crate::write_stdout(line.as_bytes());
+        Ok((reply, mut record)) => {
+            let written = reply.is_none_or(|line| crate::try_write_stdout(line.as_bytes()).is_ok());
+            if !written {
+                record.outcome = "write_failed";
             }
             record
         }
@@ -689,8 +701,9 @@ mod tests {
         decide(event(response).as_bytes(), Profile::Balanced, price).1
     }
 
-    /// One fixture per outcome code the module docs list (all but `panicked`, which
-    /// needs a panic), with every number pinned.
+    /// One fixture per outcome code [`Record`] lists, with every number pinned — all but
+    /// `panicked`, which needs a panic, and `write_failed`, which [`decide`] never
+    /// returns: `run` sets it, and `tests/cli.rs` reaches it through the binary.
     #[test]
     fn each_outcome_is_recorded_with_the_numbers_the_run_measured() {
         let tool = Some("mcp__demo__query".to_owned());

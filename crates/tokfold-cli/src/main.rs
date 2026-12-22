@@ -1546,23 +1546,28 @@ fn source_label(path: Option<&Path>) -> String {
 /// [`parse_failure`] — except `mcp`, whose transport writes through its own duplicate
 /// for the same reason, so bypassing the standard handle's buffer loses no ordering.
 fn write_stdout(bytes: &[u8]) -> Result<()> {
-    #[cfg(unix)]
-    let mut out = {
-        use std::os::fd::AsFd as _;
-        fs::File::from(
-            io::stdout()
-                .as_fd()
-                .try_clone_to_owned()
-                .context("writing to standard output")?,
-        )
-    };
-    #[cfg(not(unix))]
-    let mut out = io::stdout().lock();
-    match out.write_all(bytes).and_then(|()| out.flush()) {
+    match try_write_stdout(bytes) {
         Ok(()) => Ok(()),
         Err(e) if is_reader_gone(e.kind()) => Ok(()),
         Err(e) => Err(e).context("writing to standard output"),
     }
+}
+
+/// The write [`write_stdout`] makes, with the error it got and no opinion about it: a
+/// reader that has gone is an `Err` here like any other failure.
+///
+/// `hook` calls this one, because its log says whether the reply went out, and "the
+/// reader had gone" is a reply that did not. Off Unix the write goes through
+/// `io::stdout()`, so whatever that handle reports as a success is an `Ok` here too.
+fn try_write_stdout(bytes: &[u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    let mut out = {
+        use std::os::fd::AsFd as _;
+        fs::File::from(io::stdout().as_fd().try_clone_to_owned()?)
+    };
+    #[cfg(not(unix))]
+    let mut out = io::stdout().lock();
+    out.write_all(bytes).and_then(|()| out.flush())
 }
 
 /// Whether a write failed only because the reader of the stream has gone.
@@ -2052,11 +2057,13 @@ struct HookArgs {
     matcher: Option<String>,
 
     /// Append one line of JSON per run to this file: the tool's name, an outcome code
-    /// (`replaced`, `not_cheaper`, `passthrough`, `rejected`, `no_tokenizer`,
-    /// `not_a_string`, `other_event`, `unreadable`, `panicked`) and the byte and token
-    /// counts behind it.
+    /// (`replaced`, `write_failed`, `not_cheaper`, `passthrough`, `rejected`,
+    /// `no_tokenizer`, `not_a_string`, `other_event`, `unreadable`, `panicked`) and the
+    /// byte and token counts behind it.
     ///
-    /// No result or rendering is written, only the tool name and numbers. It is written
+    /// No result or rendering is written, only the tool name and numbers. `replaced`
+    /// means the reply was written without an error; a reply whose write failed is
+    /// `write_failed`. It is written
     /// after the reply, created with mode 0600 on Unix, and skipped without a word when
     /// it cannot be written or is not a regular file (a FIFO, a device, or /dev/stdout
     /// while standard output is a pipe, as under Claude Code), so it never fails the

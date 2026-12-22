@@ -6422,6 +6422,78 @@ fn hook_log_that_cannot_be_written_costs_the_call_nothing() {
     );
 }
 
+/// The log says `replaced` only for a reply whose write returned no error. The same
+/// event, with the same numbers, is logged `write_failed` when standard output is open
+/// read-only (`EBADF`) and when its reader has gone before the reply (`EPIPE`); both
+/// runs still exit `0` and say nothing on standard error.
+///
+/// Unix only: off Unix the reply goes through `io::stdout()`, and which of its
+/// failures that handle reports as a success was not measured.
+#[cfg(unix)]
+#[test]
+fn hook_log_says_when_the_reply_could_not_be_written() {
+    let dir = scratch_dir("hook_log_write_failed");
+    let event = hook_event(std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8"));
+    let line = |outcome: &str| {
+        format!(
+            "{{\"tool\":\"mcp__demo__query\",\"outcome\":\"{outcome}\",\"encoder\":\"grid\",\
+             \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":105,\
+             \"estTokensAfter\":48,\"realTokensBefore\":null,\"realTokensAfter\":null}}\n"
+        )
+    };
+
+    // The control: a reply that is written is `replaced`.
+    let delivered = dir.join("delivered.jsonl");
+    let out = hook_within_ten_seconds(&["--log", path_str(&delivered)], &event);
+    assert!(!out.stdout.is_empty(), "the fixture is a replacement");
+    assert_eq!(
+        fs::read_to_string(&delivered).expect("read the log"),
+        line("replaced")
+    );
+
+    // A standard output open for reading only: the write returns `EBADF`.
+    let event_file = dir.join("event.json");
+    fs::write(&event_file, &event).expect("write the event");
+    let sink = dir.join("sink");
+    fs::write(&sink, b"").expect("create the sink");
+    let read_only = dir.join("read-only.jsonl");
+    let out = run_tokfold_on(
+        &["hook", "--log", path_str(&read_only)],
+        Stdio::from(fs::File::open(&event_file).expect("open the event")),
+        fs::File::open(&sink).expect("open the sink read-only"),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(
+        fs::read_to_string(&read_only).expect("read the log"),
+        line("write_failed")
+    );
+
+    // A reader that has gone: the read end is closed before the event is sent, so the
+    // hook, which reads the whole event first, can only write into a closed pipe.
+    let gone = dir.join("reader-gone.jsonl");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tokfold"))
+        .args(["hook", "--log", path_str(&gone)])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn tokfold");
+    drop(child.stdout.take().expect("child stdout"));
+    let _ = child.stdin.take().expect("child stdin").write_all(&event);
+    assert!(
+        finished_within_ten_seconds(&mut child),
+        "the hook did not finish after its reader went away"
+    );
+    let out = child.wait_with_output().expect("collect the hook's output");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(
+        fs::read_to_string(&gone).expect("read the log"),
+        line("write_failed")
+    );
+}
+
 /// A log path made only of characters no shell treats specially is written as it is,
 /// without quotes; one other character and the whole word is quoted.
 ///

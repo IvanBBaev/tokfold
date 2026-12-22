@@ -820,8 +820,18 @@ released says so, and names what `0.0.1` does in the same case.
   each run appends `{"tool", "outcome", "encoder", "bytesBefore", "bytesAfter",
   "estTokensBefore", "estTokensAfter", "realTokensBefore", "realTokensAfter"}` after
   its reply. `null` marks a number that run did not measure. The outcome codes are
-  `replaced`, `not_cheaper`, `passthrough`, `rejected`, `no_tokenizer`,
-  `not_a_string`, `other_event`, `unreadable` and `panicked`. The tool name is the only
+  `replaced`, `write_failed`, `not_cheaper`, `passthrough`, `rejected`, `no_tokenizer`,
+  `not_a_string`, `other_event`, `unreadable` and `panicked`. `replaced` is logged
+  only for a reply whose write returned no error. As first written (`27804aa`) the
+  outcome was fixed before the write, so a reply that never went out was logged
+  `replaced` too: measured on macOS with a reader that had gone (`tokfold hook --log L
+  < event | true`) and with standard output open read-only (`1</dev/null`). Such a run
+  is now `write_failed`, with the encoder and the numbers of the replacement it
+  decided; the exit code is still `0`. That holds on Unix, where the reply is written
+  through a duplicate of descriptor 1. Elsewhere it goes through the standard library's
+  handle, and a failure that handle reports as a success is still logged `replaced`.
+  `hook_log_says_when_the_reply_could_not_be_written` pins both cases beside a
+  delivered reply. The tool name is the only
   text from the event that reaches the file. A new log is created `0600` on Unix.
   Every failure to write it is silent and leaves the reply and the exit code as they
   were. A path that is not a regular file once resolved is skipped before the open:
