@@ -351,22 +351,22 @@
     {
       "document": "sparse-min",
       "profile": "balanced",
-      "outcome": "loss",
-      "encoder": "tabular",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
       "bytesBefore": 2779,
-      "bytesAfter": 2749,
+      "bytesAfter": 2779,
       "tokensBefore": 851,
-      "tokensAfter": 916
+      "tokensAfter": 851
     },
     {
       "document": "sparse-min",
       "profile": "aggressive",
-      "outcome": "loss",
-      "encoder": "tabular",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
       "bytesBefore": 2779,
-      "bytesAfter": 2749,
+      "bytesAfter": 2779,
       "tokensBefore": 851,
-      "tokensAfter": 916
+      "tokensAfter": 851
     },
     {
       "document": "sparse-pretty",
@@ -382,21 +382,21 @@
       "document": "sparse-pretty",
       "profile": "balanced",
       "outcome": "smaller",
-      "encoder": "tabular",
+      "encoder": "minify",
       "bytesBefore": 4190,
-      "bytesAfter": 2749,
+      "bytesAfter": 2790,
       "tokensBefore": 1575,
-      "tokensAfter": 916
+      "tokensAfter": 857
     },
     {
       "document": "sparse-pretty",
       "profile": "aggressive",
       "outcome": "smaller",
-      "encoder": "tabular",
+      "encoder": "minify",
       "bytesBefore": 4190,
-      "bytesAfter": 2749,
+      "bytesAfter": 2790,
       "tokensBefore": 1575,
-      "tokensAfter": 916
+      "tokensAfter": 857
     },
     {
       "document": "nested-min",
@@ -801,22 +801,22 @@
     {
       "document": "small-list",
       "profile": "balanced",
-      "outcome": "loss",
-      "encoder": "grid",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
       "bytesBefore": 49,
-      "bytesAfter": 47,
+      "bytesAfter": 49,
       "tokensBefore": 19,
-      "tokensAfter": 21
+      "tokensAfter": 19
     },
     {
       "document": "small-list",
       "profile": "aggressive",
-      "outcome": "loss",
-      "encoder": "grid",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
       "bytesBefore": 49,
-      "bytesAfter": 47,
+      "bytesAfter": 49,
       "tokensBefore": 19,
-      "tokensAfter": 21
+      "tokensAfter": 19
     },
     {
       "document": "prose-in-json",

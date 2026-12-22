@@ -19,6 +19,18 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Fixed
 
+- **A table no longer replaces JSON on a saving too small to trust.** The heuristic
+  counts every punctuation character as a token, while `cl100k` and `o200k` merge `","`
+  or `"},{"` into one, so it overstated what a table saves. In `bench/ratio`, sparse
+  records cost 7.6% more `o200k` tokens under `balanced` and a two-row list 10.5% more.
+  The tabular, grid and value dictionary encoders must now be estimated at least 16
+  tokens plus 5% below the minified text. Neither document grows any more, and on 1 080
+  other synthetic documents the tokens lost to such renderings fell from 1 742 to 485
+  while the total saving rose. A rendering can still cost more than its input. Small or
+  sparse documents that `0.0.1` renders as a table may now be minified or passed through.
+  Estimates, archives and `conservative` do not change. `TokenEstimator` gains a provided
+  method, `reencoding_margin`, which is 0 unless an estimator sets it, and
+  `stats --explain` shows the refusal as `under the margin`.
 - **An MCP batch is no longer abandoned while an answer it already holds can be
   refused.** When there was no room to keep a refusal for every later member, the answers
   already given were never cut, and the first member that did not fit turned the whole
@@ -877,9 +889,9 @@ released says so, and names what `0.0.1` does in the same case.
 - **A ratio benchmark, `bench/ratio/`.** A versioned synthetic corpus of 25 documents and
   a dependency-free Node script that reports bytes and tokens before and after, per
   document and profile, with losses, passthroughs and declined inputs shown. `--check`
-  compares a run with the committed `expected.json`. Two documents cost more `o200k`
-  tokens under `balanced` than their input (+7.6% and +10.5%): the gate prices with the
-  heuristic estimate, which saw a saving. Latency is not reported.
+  compares a run with the committed `expected.json`. No document in it costs more
+  `o200k` tokens than its input; two did until the margin described under *Fixed*.
+  Latency is not reported.
 - **`tokfold hook --log PATH`: what the hook did, one JSON line per tool call.**
   The savings a user got were visible only by running `bench` afterwards. With `--log`
   each run appends `{"tool", "outcome", "encoder", "bytesBefore", "bytesAfter",

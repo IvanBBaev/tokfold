@@ -1666,9 +1666,9 @@ mod tests {
     /// rendering shorter in bytes; `conservative` passes it through.
     const TABLE: &str = r#"[{"id":0,"name":"item0","active":true},{"id":1,"name":"item1","active":true},{"id":2,"name":"item2","active":true},{"id":3,"name":"item3","active":true}]"#;
 
-    /// A table the grid encoder wins on in tokens with a rendering longer in bytes
-    /// (29 bytes in, 31 out under `balanced`).
-    const SMALL_TABLE: &str = r#"[{"a":1,"b":2},{"a":3,"b":4}]"#;
+    /// Records the JSON Lines encoder wins on in tokens with a rendering longer in bytes
+    /// (42 bytes in, 47 out under `balanced`).
+    const SMALL_TABLE: &str = "{\"a\":1,\"b\":2}\n{\"a\":3,\"b\":4}\n{\"a\":5,\"b\":6}\n";
 
     /// An object of one repeated long value: only `aggressive` (E3) wins on it.
     fn repeated() -> String {
@@ -1816,7 +1816,7 @@ mod tests {
         let grep = &tally.tools["Grep"];
         assert_eq!((grep.results, grep.profiles.balanced.replaced), (1, 0));
         assert_eq!(grep.profiles.balanced.after, grep.before);
-        let not_shorter = grep.classes.not_shorter[&EncoderId::E5_GRID.0];
+        let not_shorter = grep.classes.not_shorter[&EncoderId::E4_JSONL.0];
         assert_eq!(not_shorter.results, 1);
         assert_eq!(not_shorter.before, est(SMALL_TABLE));
         // The encoder won on tokens, which is why the class exists.
@@ -1828,14 +1828,14 @@ mod tests {
     }
 
     /// The hook replaces a result only with a rendering *shorter* in bytes, so one
-    /// exactly as long is not a replacement. `SMALL_TABLE` padded by two spaces is as
-    /// long as its grid rendering, which whitespace in the input does not change.
+    /// exactly as long is not a replacement. `SMALL_TABLE` padded by five spaces is as
+    /// long as its rendering, which whitespace in the input does not change.
     #[test]
     fn a_rendering_as_long_as_the_result_is_not_a_replacement() {
-        let text = r#"[{"a":1,"b":2},  {"a":3,"b":4}]"#;
+        let text = &format!("{SMALL_TABLE}     ");
         let compressor = Compressor::new(crate::config_for(ProfileArg::Balanced));
         let artifact = compressor.compress(text.as_bytes()).unwrap();
-        assert_eq!(artifact.stats.encoder, EncoderId::E5_GRID);
+        assert_eq!(artifact.stats.encoder, EncoderId::E4_JSONL);
         assert_eq!(
             artifact.rendering.len(),
             text.len(),
@@ -1846,7 +1846,7 @@ mod tests {
         assert_eq!(
             outcome,
             Outcome::NotShorter {
-                encoder: EncoderId::E5_GRID,
+                encoder: EncoderId::E4_JSONL,
                 rendering: est(&artifact.rendering)
             }
         );

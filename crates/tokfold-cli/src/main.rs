@@ -1779,8 +1779,8 @@ fn format_exact_counts(exact: &ExactCounts) -> Result<String> {
 /// tried, or one `candidates: none offered` row when the profile offered none (a JSON
 /// Lines input under `conservative`). The estimates are the heuristic's, the one the
 /// pass was priced with, whatever `--tokenizer` names. The margin is always `0 bps`
-/// here — [`config_for`] sets none and the heuristic declares none — so no row reads
-/// `under the margin`; the wording exists for the verdict the library can return.
+/// here — [`config_for`] sets none and the heuristic declares none — so a row that reads
+/// `under the margin` was refused by the heuristic's re-encoding margin.
 fn format_candidates(stats: &Stats) -> Result<String> {
     let mut out = String::new();
     let w = STATS_LABEL_WIDTH;
@@ -2180,15 +2180,15 @@ struct StatsArgs {
 
     /// Also list every encoder the profile offered and what became of it: declined
     /// (it does not apply to this input), not a win (refused by the do-no-harm gate:
-    /// estimated at least as many tokens as the input), lost (cleared the gate; another
+    /// estimated at least as many tokens as the input), under the margin (refused too: a
+    /// table, grid or value dictionary not estimated at least 16 tokens plus 5% below the
+    /// minified text), lost (cleared the gate; another
     /// was preferred, with a lower estimate or an equal one and a lower id) or won, with
     /// its estimate and byte length.
     ///
     /// The estimates are the heuristic ones the encoder was chosen by, whatever
     /// --tokenizer names. The text report adds a `min saving:` row, the margin the gate
     /// applied, and one `candidate:` row per encoder; --json adds a `candidates` array.
-    /// The gate's other refusal, `under the margin` (`under_margin` in JSON), needs a
-    /// margin above 0, which this command never sets, so it does not occur here.
     #[arg(long)]
     explain: bool,
 }
@@ -2258,9 +2258,7 @@ mod tests {
     //! - `stats --tokenizer`. A build without the `tiktoken` feature refuses two of its
     //!   three spellings, so in that build only these tests reach their parse and the
     //!   rows `format_exact_counts` prints.
-    //! - The candidate verdict wording of `stats --explain`. `UnderMargin` needs a
-    //!   margin above `0`, which no command sets, so its text and code are reached only
-    //!   here.
+    //! - The candidate verdict wording of `stats --explain`.
 
     use super::{
         Cli, Command, EXIT_BAD_INPUT, EXIT_CORRUPT, Parser, Profile, TokenizerArg, encoder_name,
@@ -2270,8 +2268,6 @@ mod tests {
     use tokfold_core::{ByteLenEstimator, CandidateVerdict, Compressor, Config, EncoderId};
 
     /// Every verdict has its own wording in the text report and its own JSON code.
-    /// `UnderMargin` is the one `tests/cli.rs` cannot reach: no command sets a
-    /// minimum saving, so the gate never refuses a win for being under it.
     #[test]
     fn each_candidate_verdict_has_its_own_text_and_code() {
         let table = [

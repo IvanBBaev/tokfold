@@ -519,10 +519,9 @@ mod tests {
         assert!(respond(bare.as_bytes(), Profile::Balanced, Price::Bytes).is_some());
     }
 
-    /// A two-row array whose grid rendering is *longer* in bytes (40 against 39)
-    /// although the engine's heuristic still picks the grid encoder for it. Its cells
-    /// differ, so there is no constant column for E5 to hoist.
-    const LONGER_IN_BYTES: &str = r#"[{"id":10,"v":"ab"},{"id":20,"v":"cd"}]"#;
+    /// Three JSON Lines records whose rendering is *longer* in bytes (47 against 42)
+    /// although the engine's heuristic still picks it.
+    const LONGER_IN_BYTES: &str = "{\"a\":1,\"b\":2}\n{\"a\":3,\"b\":4}\n{\"a\":5,\"b\":6}\n";
 
     /// A stand-in tokenizer: every rendering (it opens with the sentinel) costs
     /// `rendering`, every other text costs `original`.
@@ -581,7 +580,7 @@ mod tests {
     /// The token rule replaces the byte rule rather than adding to it: a rendering
     /// longer in bytes but cheaper in tokens is forwarded, and the byte rule refuses it.
     /// `Fake` stands in for the tokenizer because neither exact one is known to price
-    /// a byte-longer rendering cheaper (`cl100k` and `o200k` both count this one 19 -> 21).
+    /// a byte-longer rendering cheaper (`cl100k` and `o200k` both count this one 27 -> 29).
     #[test]
     fn a_token_price_does_not_also_compare_bytes() {
         let stdin = event(Value::string(LONGER_IN_BYTES));
@@ -673,16 +672,16 @@ mod tests {
     }
 
     /// The byte price is strict too: a rendering exactly as long as the result is not
-    /// cheaper, even when it saves estimated tokens. Five trailing spaces make this
-    /// array 25 bytes, the length of its 25-byte grid (18 estimated tokens to 15).
+    /// cheaper, even when it saves estimated tokens. Five trailing spaces make these
+    /// records 47 bytes, the length of their rendering (40 estimated tokens to 35).
     #[test]
     fn a_byte_price_replaces_only_on_strictly_fewer_bytes() {
-        let tie = r#"[{"f": 1}, {"f": 1}]     "#;
+        let tie = &format!("{LONGER_IN_BYTES}     ");
         let rendering = Compressor::new(Config::default())
             .compress(tie.as_bytes())
             .unwrap()
             .rendering;
-        assert!(rendering.starts_with("#tkfd1 grid\n"), "{rendering}");
+        assert!(rendering.starts_with("#tkfd1 jsonl\n"), "{rendering}");
         assert_eq!(rendering.len(), tie.len(), "{rendering:?}");
         let (reply, record) = decide(
             event(Value::string(tie)).as_bytes(),
@@ -691,8 +690,8 @@ mod tests {
         );
         assert_eq!(reply, None);
         assert_eq!(record.outcome, "not_cheaper");
-        assert_eq!(record.est_tokens_before, Some(18));
-        assert_eq!(record.est_tokens_after, Some(15));
+        assert_eq!(record.est_tokens_before, Some(40));
+        assert_eq!(record.est_tokens_after, Some(35));
         // One byte more in the result and the same rendering is a win.
         let longer = format!("{tie} ");
         assert!(
@@ -728,6 +727,7 @@ mod tests {
             real_tokens_after: None,
         };
         let grid = Some(tokfold_core::EncoderId::E5_GRID);
+        let jsonl = Some(tokfold_core::EncoderId::E4_JSONL);
 
         assert_eq!(
             record(Value::string(TABLE), Price::Bytes),
@@ -735,7 +735,7 @@ mod tests {
         );
         assert_eq!(
             record(Value::string(LONGER_IN_BYTES), Price::Bytes),
-            measured("not_cheaper", grid, (39, 40), (33, 25))
+            measured("not_cheaper", jsonl, (42, 47), (39, 35))
         );
         assert_eq!(
             record(Value::string("{\"a\":1}"), Price::Bytes),

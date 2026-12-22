@@ -48,7 +48,9 @@
 //!   [`Stats::token_ratio`] reports for it is exact. The guarantee is "a rendering
 //!   replaces the input only when the estimate prices it lower, sentinel included,
 //!   and is otherwise the input" — a statement about estimated tokens only: a real
-//!   tokenizer can count a winning rendering as more tokens than the input.
+//!   tokenizer can count a winning rendering as more tokens than the input. A table,
+//!   grid or value dictionary must also beat the minified text by the estimator's
+//!   [`reencoding_margin`](TokenEstimator::reencoding_margin), which makes that rarer.
 //! * **Fail closed.** [`Compressor::decompress`] returns an error on any integrity
 //!   mismatch rather than partially recovered bytes, and [`decode`](fn@decode) returns
 //!   an error on a rendering it cannot read rather than partial JSON: what it does

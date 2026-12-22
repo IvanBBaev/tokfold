@@ -134,6 +134,14 @@ fuzz_target!(|data: &[u8]| {
             // matched against the rendering, the gate flag against the refusals.
             let before = stats.est_tokens_before as u128;
             let bar = before * u128::from(stats.min_saving_bps);
+            // What a table, grid or value dictionary must beat, and by how much.
+            let minified = stats
+                .candidates
+                .iter()
+                .find(|c| c.encoder.0 == 1)
+                .and_then(|c| c.est_tokens)
+                .map_or(stats.est_tokens_before, |e| e.min(stats.est_tokens_before));
+            let margin = estimator.reencoding_margin(minified) as u128;
             let winner = stats
                 .candidates
                 .iter()
@@ -163,7 +171,9 @@ fuzz_target!(|data: &[u8]| {
                 let est = est as u128;
                 let expected = if est >= before {
                     CandidateVerdict::NotAWin
-                } else if (before - est) * 10_000 < bar {
+                } else if (before - est) * 10_000 < bar
+                    || (matches!(candidate.encoder.0, 2 | 3 | 5) && est + margin > minified as u128)
+                {
                     CandidateVerdict::UnderMargin
                 } else if candidate.verdict == CandidateVerdict::Won {
                     CandidateVerdict::Won

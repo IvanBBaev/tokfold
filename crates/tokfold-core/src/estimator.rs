@@ -59,8 +59,8 @@ pub trait TokenEstimator: Send + Sync {
     /// The candidate rule keeps a rendering only when its *claimed* saving exceeds
     /// this margin, so an estimator that is known to rate its own output too cheaply
     /// can state that error budget once rather than leaving every caller to re-derive
-    /// it. `0` means "no declared error": the gate then keeps any strict token win,
-    /// which is exactly the v0.0.1 rule. An estimator that is exact for its target
+    /// it. `0` means "no declared error": the gate then keeps any strict token win that
+    /// [`reencoding_margin`](TokenEstimator::reencoding_margin) allows. An estimator that is exact for its target
     /// tokenizer should keep the default — its comparison is already sound.
     ///
     /// The value is empirical, never a proof. A margin shrinks the band of inputs
@@ -72,6 +72,24 @@ pub trait TokenEstimator: Send + Sync {
     /// public extension point, so a required method would break every third-party
     /// implementor on upgrade.
     fn over_claim_bps(&self) -> u32 {
+        0
+    }
+
+    /// How many tokens less than `minified` the rendering of a re-encoder must be
+    /// estimated at to be kept. Default: `0`, no such bar.
+    ///
+    /// The re-encoders of a single document are the table (E2), the value dictionary
+    /// (E3) and the grid (E5). `minified` is this estimator's count of the document
+    /// without a re-encoder: the lower of its counts of the input and of the minified
+    /// rendering. An estimator that overprices JSON punctuation overstates what they
+    /// save, and can state that here. An exact one should keep the default.
+    ///
+    /// Minification and the JSON Lines encoder are not held to it. It applies in
+    /// addition to [`over_claim_bps`](TokenEstimator::over_claim_bps) and
+    /// [`ConfigBuilder::min_saving_bps`](crate::ConfigBuilder::min_saving_bps), whatever
+    /// they are set to. Provided, not required, for the reason given there.
+    fn reencoding_margin(&self, minified: usize) -> usize {
+        let _ = minified;
         0
     }
 }
@@ -143,6 +161,14 @@ const PUNCTUATION_TOKEN_WEIGHT: usize = 1;
 /// Bytes per token charged to non-ASCII runs. Multi-byte UTF-8 fragments into
 /// several BPE tokens, so each such byte is dearer than an ASCII alphanumeric one.
 const NON_ASCII_BYTES_PER_TOKEN: usize = 2;
+
+/// Fixed part of [`HeuristicEstimator`]'s [`TokenEstimator::reencoding_margin`], in
+/// tokens. A sentinel, a header and a few row boundaries cost more than the model says
+/// however small the document is.
+const REENCODING_MARGIN_TOKENS: usize = 16;
+
+/// Proportional part of the same margin: one token in this many, 5%.
+const REENCODING_MARGIN_DIVISOR: usize = 20;
 
 /// Token contribution of an ASCII alphanumeric run of `len` characters.
 ///
@@ -285,7 +311,8 @@ impl HeuristicEstimator {
     /// recomputes them.
     ///
     /// Not applied by default: [`TokenEstimator::over_claim_bps`] returns `0` for
-    /// this estimator so v0.0.1 selection is byte-for-byte unchanged. Opt in with
+    /// this estimator, whose [`reencoding_margin`](TokenEstimator::reencoding_margin)
+    /// covers the encoders that over-claim and leaves minification alone. Opt in with
     /// [`ConfigBuilder::min_saving_bps`](crate::ConfigBuilder::min_saving_bps).
     /// Making it the default would change which encoder wins for a band of inputs
     /// and is therefore a format change, not a tuning tweak — see the FORMAT-AFFECTING
@@ -341,6 +368,19 @@ impl TokenEstimator for HeuristicEstimator {
 
     fn tokenizer_id(&self) -> u16 {
         ids::HEURISTIC
+    }
+
+    /// 16 tokens plus 5% of `minified`.
+    ///
+    /// This model charges each punctuation character one token. `cl100k` and `o200k`
+    /// charge one for the whole of `":"`, `","` or `"},{"`, which is what a table
+    /// removes, and two or three for the row boundary it writes instead, which this
+    /// model prices about right. So it overstates what a table saves over minified JSON,
+    /// most of all in small documents and sparse records. The margin was chosen on
+    /// synthetic documents and checked on others generated afterwards. It makes a
+    /// rendering that costs real tokens rarer; it does not rule one out.
+    fn reencoding_margin(&self, minified: usize) -> usize {
+        REENCODING_MARGIN_TOKENS.saturating_add(minified / REENCODING_MARGIN_DIVISOR)
     }
 }
 
@@ -817,9 +857,8 @@ mod tests {
 
     #[test]
     fn shipped_estimators_declare_no_margin() {
-        // Every estimator the crate ships leaves the candidate rule at "any strict
-        // token win", so selection is unchanged from the release that predates the
-        // margin. The two exact tokenizers behind feature `tiktoken` are covered by the
+        // No estimator the crate ships asks a minimum saving of every encoder; the
+        // heuristic's bar for the re-encoders is `reencoding_margin`. The two exact tokenizers behind feature `tiktoken` are covered by the
         // same fact without being constructed here (each ctor loads megabytes of BPE
         // data): they do not override `over_claim_bps`, so they inherit the trait's `0`.
         // `HeuristicEstimator::MEASURED_OVER_CLAIM_BPS` records the measurement
@@ -827,6 +866,14 @@ mod tests {
         assert_eq!(HeuristicEstimator.over_claim_bps(), 0);
         assert_eq!(ByteLenEstimator.over_claim_bps(), 0);
         assert_eq!(HeuristicEstimator::MEASURED_OVER_CLAIM_BPS, 600);
+    }
+
+    #[test]
+    fn the_heuristic_reencoding_margin_is_16_tokens_plus_5_percent() {
+        let margins = [0, 19, 20, 400].map(|n| HeuristicEstimator.reencoding_margin(n));
+        assert_eq!(margins, [16, 16, 17, 36]);
+        assert!(HeuristicEstimator.reencoding_margin(usize::MAX) > usize::MAX / 21);
+        assert_eq!(ByteLenEstimator.reencoding_margin(1_000), 0);
     }
 
     #[test]
@@ -845,6 +892,7 @@ mod tests {
             }
         }
         assert_eq!(Minimal.over_claim_bps(), 0);
+        assert_eq!(Minimal.reencoding_margin(1_000), 0);
     }
 
     #[test]
@@ -1119,6 +1167,32 @@ mod tiktoken_tests {
             assert_eq!(delta(&cl100k), 29, "cl100k, before {legend:?}");
             assert_eq!(delta(&o200k), 29, "o200k, before {legend:?}");
         }
+    }
+
+    /// The reason for the heuristic's re-encoding margin, as its docs state it, and one
+    /// document where it shows.
+    #[test]
+    fn json_punctuation_is_overpriced_and_row_boundaries_are_not() {
+        let cl100k = Cl100kEstimator::new().unwrap();
+        let o200k = O200kEstimator::new().unwrap();
+        let rows = r#"[{"id":1,"name":"cache"},{"id":2,"name":"queue"}]"#;
+        let grid = "#tkfd1 grid\n\n#2[id,name]\n+1,\"cache\"\n+2,\"queue\"\n";
+        for (text, heuristic, real) in [
+            ("\":\"", 3, 1),
+            ("\",\"", 3, 1),
+            ("\"},{\"", 5, 1),
+            ("\"\n+", 2, 2),
+            ("}\n*{\"", 4, 3),
+            (rows, 37, 19),
+            (grid, 28, 21),
+        ] {
+            assert_eq!(HeuristicEstimator.estimate(text), heuristic, "{text:?}");
+            assert_eq!(cl100k.estimate(text), real, "cl100k {text:?}");
+            assert_eq!(o200k.estimate(text), real, "o200k {text:?}");
+        }
+        // An exact count needs no such margin.
+        assert_eq!(cl100k.reencoding_margin(1_000), 0);
+        assert_eq!(o200k.reencoding_margin(1_000), 0);
     }
 
     /// What minification is actually worth per construct, pinned per tokenizer.

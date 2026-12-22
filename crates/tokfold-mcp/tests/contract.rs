@@ -970,7 +970,7 @@ fn the_encoder_name_and_its_wire_id_never_disagree() {
     ];
 
     // Six inputs chosen to reach all six encoders: uniform rows are what the grid
-    // encoder exists for; four like rows around one wide outlier are the shape the tabular
+    // encoder exists for; six like rows around one wide outlier are the shape the tabular
     // encoder's dominant-shape table still wins; two long ids trading columns from row
     // to row, under `aggressive`, are what only the value dictionary folds (E5 has no
     // constant column to hoist); newline-delimited objects are a JSONL
@@ -986,7 +986,7 @@ fn the_encoder_name_and_its_wire_id_never_disagree() {
             None,
         ),
         (
-            r#"{"rows":[{"id":1,"name":"ada"},{"id":2,"name":"grace"},{"id":3,"name":"alan"},{"id":4,"name":"bob"},{"code":1,"label":"x","ok":true,"kind":"y","zone":"eu"}]}"#,
+            r#"{"rows":[{"id":1,"name":"ada"},{"id":2,"name":"grace"},{"id":3,"name":"alan"},{"id":4,"name":"bob"},{"id":5,"name":"eve"},{"id":6,"name":"kay"},{"code":1,"label":"x","ok":true,"kind":"y","zone":"eu"}]}"#,
             None,
         ),
         (

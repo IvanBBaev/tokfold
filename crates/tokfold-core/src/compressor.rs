@@ -235,7 +235,9 @@ impl ConfigBuilder {
     /// in v0.0.1 (the heuristic, the byte-length reference, and the two exact
     /// tokenizers behind feature `tiktoken`, which override nothing and so inherit the
     /// trait's `0` default), i.e. "keep any strict token win". Setting it explicitly
-    /// overrides the estimator's declaration in both directions.
+    /// overrides the estimator's declaration in both directions. It does not replace
+    /// [`TokenEstimator::reencoding_margin`], the separate bar for the table, grid and
+    /// value dictionary encoders, which the heuristic sets.
     ///
     /// Raise this when a mis-selection is expensive and the cost model is inexact:
     /// with the default [`HeuristicEstimator`] a claimed saving in the low single
@@ -365,7 +367,8 @@ pub struct Stats {
     /// `true` when some enabled encoder produced a rendering and the gate turned it
     /// down. The gate refuses for either of two reasons and this flag does not say
     /// which: the rendering was not a strict token win at all, or it was a win too
-    /// small to clear [`min_saving_bps`](Stats::min_saving_bps).
+    /// small to clear [`min_saving_bps`](Stats::min_saving_bps) or the estimator's
+    /// [`reencoding_margin`](TokenEstimator::reencoding_margin).
     ///
     /// `false` only when nothing was refused — every encoder the profile enabled
     /// either declined to render this input (E2 declines when no array qualifies) or
@@ -446,7 +449,9 @@ pub enum CandidateVerdict {
     /// Refused: the rendering was estimated at least as many tokens as the input.
     NotAWin,
     /// Refused: a strict win, but smaller than [`Stats::min_saving_bps`] of the input
-    /// estimate.
+    /// estimate, or, for E2, E3 and E5, not below the minified text by the estimator's
+    /// [`reencoding_margin`](TokenEstimator::reencoding_margin). The second can happen at
+    /// a `min_saving_bps` of 0.
     UnderMargin,
     /// Cleared the gate, and another candidate was preferred: a lower estimate, or an
     /// equal one from the lower encoder id.
@@ -962,9 +967,9 @@ mod tests {
     /// `o200k_base` tables (frozen vocabularies, as stable as the `"hello world"`
     /// anchor test):
     ///
-    /// * **False positive** — a small homogeneous array. The heuristic over-counts
-    ///   and picks the E5 grid; both exact tokenizers see that hoisting two short,
-    ///   already-cheap key sets is not a token win and pass through. The exact gate
+    /// * **False positive** — a short list of one-key objects. The heuristic over-counts
+    ///   and picks the E5 grid; both exact tokenizers see that hoisting one short,
+    ///   already-cheap key is not a token win and pass through. The exact gate
     ///   *suppresses* a transform the heuristic wrongly rated as helpful.
     /// * **False negative** — a small pretty-printed config object. The heuristic
     ///   under-counts the per-line indentation and passes through; both exact
@@ -993,7 +998,7 @@ mod tests {
 
         // False positive: heuristic picks E5 (id 5); both exact tokenizers pass
         // through (id 0). Selection diverges by estimator.
-        let pos_input = "[{\"id\":0,\"name\":\"a\"},{\"id\":1,\"name\":\"a\"}]";
+        let pos_input = "[{\"n\":8},{\"n\":9},{\"n\":20},{\"n\":33},{\"n\":8}]";
         let pos_heur = heuristic.compress(pos_input.as_bytes()).unwrap();
         let pos_cl = cl100k.compress(pos_input.as_bytes()).unwrap();
         let pos_o2 = o200k.compress(pos_input.as_bytes()).unwrap();
@@ -1558,7 +1563,7 @@ mod tests {
         );
         // Two alternating shapes: E2 hoists each shape once, while the grid's
         // union header pays a `~` for every absent column on every row.
-        let two_shapes = "[{\"id\":0,\"name\":\"n0\"},{\"code\":1,\"label\":\"l1\",\"ok\":true},{\"id\":2,\"name\":\"n2\"}]";
+        let two_shapes = "[{\"id\":0,\"name\":\"n0\"},{\"code\":1,\"label\":\"l1\",\"ok\":true},{\"id\":2,\"name\":\"n2\"},{\"code\":3,\"label\":\"l3\",\"ok\":true},{\"id\":4,\"name\":\"n4\"},{\"id\":5,\"name\":\"n5\"},{\"id\":6,\"name\":\"n6\"}]";
         assert_eq!(
             c.compress(two_shapes.as_bytes()).unwrap().stats.encoder,
             EncoderId::E2_TABULAR
@@ -2223,13 +2228,40 @@ mod tests {
         );
     }
 
+    /// The two-row list of `bench/ratio`. Its grid is estimated at 28 tokens against 37,
+    /// and costs 21 `o200k` tokens against 19.
+    const TWO_ROWS: &str = r#"[{"id":1,"name":"cache"},{"id":2,"name":"queue"}]"#;
+
+    /// Both table renderings of a small list are strict wins by the estimate, and both
+    /// are under the heuristic's re-encoding margin at a minimum saving of 0.
+    #[test]
+    fn a_small_table_is_refused_under_the_reencoding_margin() {
+        use CandidateVerdict::{NotAWin, UnderMargin};
+        for bps in [None, Some(0)] {
+            let stats = stats_under(Profile::Balanced, bps, TWO_ROWS);
+            assert_eq!(stats.encoder, EncoderId::PASSTHROUGH);
+            assert_eq!(stats.est_tokens_before, 37);
+            assert_eq!(stats.min_saving_bps, 0);
+            assert!(stats.gate_rejected_candidate);
+            assert_eq!(
+                rows(&stats),
+                [
+                    (1, NotAWin, Some(41), Some(60)),
+                    (2, UnderMargin, Some(35), Some(54)),
+                    (5, UnderMargin, Some(28), Some(47)),
+                ]
+            );
+        }
+    }
+
     /// What `Stats::candidates` promises about the rest of `Stats`, read back over the
-    /// corpus, both fixtures above, every profile and three margins.
+    /// corpus, the fixtures above, every profile and three margins.
     #[test]
     fn the_candidates_agree_with_the_rest_of_the_stats() {
         let mut inputs = corpus();
         inputs.push(PRETTY_ROWS.to_owned());
         inputs.push(THREE_RECORDS.to_owned());
+        inputs.push(TWO_ROWS.to_owned());
         for input in &inputs {
             let records = input == THREE_RECORDS;
             for profile in [
@@ -2282,7 +2314,20 @@ mod tests {
                             }
                             CandidateVerdict::UnderMargin => {
                                 assert!(est < stats.est_tokens_before, "{}", at());
-                                assert!(stats.min_saving_bps > 0, "{}", at());
+                                let minified = stats
+                                    .candidates
+                                    .iter()
+                                    .find(|c| c.encoder == EncoderId::E1_MINIFY)
+                                    .and_then(|c| c.est_tokens)
+                                    .map_or(stats.est_tokens_before, |e| {
+                                        e.min(stats.est_tokens_before)
+                                    });
+                                let margin = HeuristicEstimator.reencoding_margin(minified);
+                                assert!(
+                                    stats.min_saving_bps > 0 || est + margin > minified,
+                                    "{}",
+                                    at()
+                                );
                             }
                             CandidateVerdict::Lost => {
                                 let winner = won.first().expect("a loser implies a winner");

@@ -256,9 +256,10 @@ node bench/ratio/bench.mjs
 The results, per document, are in [`expected.json`](bench/ratio/expected.json). In
 corpus version 1, lists of uniform records shrink. A configuration object, rows of
 integers, random strings and prose inside JSON gain nothing beyond minification, and
-plain text is declined. Under `balanced`, two documents (sparse records and a two-row
-list) cost **more** `o200k` tokens than the minified JSON they replace, because tokfold
-picks an encoder by its own estimate.
+plain text is declined. Sparse records and a two-row list are left as they are, or only
+minified: their tables would cost more `o200k` tokens than minified JSON. tokfold picks
+an encoder by its own estimate, so a rendering can still cost more than its input, though
+none does in this corpus.
 
 There is no headline number: an average would only describe the mix of documents
 chosen. The corpus is synthetic, so its ratios say nothing about your workload;
@@ -405,8 +406,10 @@ every result alone, prints nothing and exits `0`.
 `--explain` says why the pass came out as it did. It lists every encoder the profile
 offered, in the order they were tried, with its verdict: `declined` (it does not apply
 to this input), `not a win` (the do-no-harm gate refused it: it was estimated at least as
-many tokens as the input), `lost` (it cleared the gate and another was preferred: a lower estimate, or an equal one
-from a lower encoder id) or `won`.
+many tokens as the input), `under the margin` (a table, grid or value dictionary that was
+not estimated at least 16 tokens plus 5% below the minified text), `lost` (it cleared the
+gate and another was preferred: a lower estimate, or an equal one from a lower encoder id)
+or `won`.
 Each rendered candidate also gets its estimate and byte length. On a small
 pretty-printed array under `balanced`:
 
@@ -449,11 +452,12 @@ rendering is the input itself, byte for byte, with no sentinel line, so that `1.
 exact. Every other rendering opens with a one-line `#tkfd1 <tag>` sentinel (`min`,
 `tbl`, `refs`, `jsonl` or `grid`), and the do-no-harm gate prices that line in: an encoder wins only
 when the estimate of its whole rendering, sentinel included, is lower than the
-input's. A `refs` rendering, which only the `Aggressive` profile offers, follows its
-sentinel with a line explaining the legend, the legend of repeated string values as
-one JSON array (`$=[…]`), and the body that refers to its entries as `"$0"`,
-`"$1"`, … — a grid, or minified JSON on one line when no array fits a grid; those lines
-are priced in too. Invalid input (including `NaN`/`Infinity`, truncated
+input's. A table, grid or value dictionary must also be estimated at least 16 tokens
+plus 5% below the minified text, because the default estimate overstates what they save.
+A `refs` rendering, which only the `Aggressive` profile offers, follows its sentinel with
+a line explaining the legend, the legend of repeated string values as one JSON array
+(`$=[…]`), and the body that refers to its entries as `"$0"`, `"$1"`, … — a grid, or
+minified JSON on one line when no array fits a grid; those lines are priced in too. Invalid input (including `NaN`/`Infinity`, truncated
 documents, or trailing garbage) returns a `CompressError`; the caller then forwards
 the original bytes unmodified. The engine never repairs input.
 

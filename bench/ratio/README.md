@@ -46,7 +46,8 @@ Each cell gives the size after, the encoder that won and the change.
 - `declined`: the input is not JSON or JSON Lines. `compress` forwards it unchanged;
   `stats` gives no token counts for it, so none are shown.
 - `LOSS`: the rendering is larger than the input. In tokens this can happen because
-  tokfold picks an encoder by its own estimate, not by `o200k`.
+  tokfold picks an encoder by its own estimate, not by `o200k`. Corpus version 1 has
+  none.
 
 The `-min` and `-pretty` documents of a pair hold the same data. For pretty-printed
 input much of the saving is plain minification, which any JSON library can do: the

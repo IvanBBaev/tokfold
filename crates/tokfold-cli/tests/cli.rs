@@ -1222,13 +1222,13 @@ fn stats_appends_exact_counts_without_changing_the_report() {
 }
 
 /// The exact rows report; they do not vote. On this array the heuristic prices the
-/// grid rendering as a win (33 -> 25 estimated tokens) while `cl100k` counts it as a
-/// loss (19 -> 21), and the encoder stays the one the heuristic chose -- the gate's
+/// grid rendering as a win (41 -> 21 estimated tokens) while `cl100k` counts it as a
+/// loss (22 -> 25), and the encoder stays the one the heuristic chose -- the gate's
 /// estimator is unchanged, which is what makes a ratio above `1.0000` possible.
 #[cfg(feature = "tiktoken")]
 #[test]
 fn stats_reports_an_exact_loss_the_heuristic_priced_as_a_win() {
-    let input = br#"[{"id":10,"v":"aa"},{"id":11,"v":"bb"}]"#;
+    let input = SHORTER_BUT_DEARER.as_bytes();
     let out = run_tokfold(
         &["stats", "--profile", "balanced", "--tokenizer", "cl100k"],
         input,
@@ -1242,21 +1242,21 @@ fn stats_reports_an_exact_loss_the_heuristic_priced_as_a_win() {
             .find(|(l, _)| l == label)
             .map_or_else(|| panic!("no {label} row: {report}"), |(_, v)| v.as_str())
     };
-    assert_eq!(value("token ratio"), "0.7576");
+    assert_eq!(value("token ratio"), "0.5122");
     assert_eq!(value("encoder"), "e5-grid (id 5)");
-    assert_eq!(value("real tokens before"), "19");
-    assert_eq!(value("real tokens after"), "21");
-    assert_eq!(value("real token ratio"), "1.1053");
+    assert_eq!(value("real tokens before"), "22");
+    assert_eq!(value("real tokens after"), "25");
+    assert_eq!(value("real token ratio"), "1.1364");
 }
 
 /// `stats --json --tokenizer cl100k` is the MCP object followed by the four exact
 /// counts, under the keys the help names, and the same numbers the text rows print for
-/// the same pass (the exact-loss array above: 19 -> 21). Without an exact tokenizer the
+/// the same pass (the exact-loss array above: 22 -> 25). Without an exact tokenizer the
 /// line is the MCP object alone, pinned by the test below.
 #[cfg(feature = "tiktoken")]
 #[test]
 fn stats_json_appends_the_exact_counts_after_the_mcp_object() {
-    let input = br#"[{"id":10,"v":"aa"},{"id":11,"v":"bb"}]"#;
+    let input = SHORTER_BUT_DEARER.as_bytes();
     let out = run_tokfold(
         &[
             "stats",
@@ -1277,8 +1277,8 @@ fn stats_json_appends_the_exact_counts_after_the_mcp_object() {
     assert_eq!(
         line,
         format!(
-            "{object},\"realTokensBefore\":19,\"realTokensAfter\":21,\
-             \"realTokenRatio\":1.105263157894737,\"realTokenizerId\":2}}\n"
+            "{object},\"realTokensBefore\":22,\"realTokensAfter\":25,\
+             \"realTokenRatio\":1.1363636363636365,\"realTokenizerId\":2}}\n"
         )
     );
 }
@@ -5236,15 +5236,15 @@ fn hook_honours_the_profile_flag() {
 }
 
 /// A table array the byte rule and the token rule disagree on: its grid rendering is
-/// shorter (30 bytes against 31) and costs more real tokens (18 against 14, in both
+/// shorter (36 bytes against 43) and costs more real tokens (25 against 22, in both
 /// `cl100k` and `o200k`).
-const SHORTER_BUT_DEARER: &str = r#"[{"a":"","b":0},{"a":"","b":1}]"#;
+const SHORTER_BUT_DEARER: &str = r#"[{"n":8},{"n":9},{"n":20},{"n":33},{"n":8}]"#;
 
-/// A table array the two exact tokenizers disagree on: its grid rendering (33 bytes
-/// against 35) costs 19 real tokens in both, the input 19 in `cl100k` and 21 in
+/// A table array the two exact tokenizers disagree on: its grid rendering (42 bytes
+/// against 49) costs 26 real tokens in both, the input 26 in `cl100k` and 29 in
 /// `o200k`, so the counts tie under one and the rendering wins under the other.
 #[cfg(feature = "tiktoken")]
-const TIES_IN_CL100K: &str = r#"[{"n":-1,"a":"x"},{"n":-2,"a":"x"}]"#;
+const TIES_IN_CL100K: &str = r#"[{"n":67,"a":-8},{"n":99,"a":-4},{"n":63,"a":-3}]"#;
 
 /// The default `--tokenizer heuristic` keeps the byte rule: a shorter rendering is
 /// forwarded, whatever it costs in tokens.
@@ -6159,6 +6159,28 @@ fn stats_explain_appends_the_candidates_to_the_unchanged_report() {
             "{row:?} not in {plain}"
         );
     }
+}
+
+/// A small list: both tables are estimated below the input, and too little below it to be
+/// kept. The text and the JSON name that refusal.
+#[test]
+fn stats_explain_names_a_table_under_the_margin() {
+    let rows = br#"[{"id":1,"name":"cache"},{"id":2,"name":"queue"}]"#;
+    let text = stats_with(&["stats", "--explain"], rows);
+    assert!(
+        text.ends_with(
+            "candidate:          e1-minify (id 1): not a win, est 41 tokens, 60 bytes\n\
+             candidate:          e2-tabular (id 2): under the margin, est 35 tokens, 54 bytes\n\
+             candidate:          e5-grid (id 5): under the margin, est 28 tokens, 47 bytes\n"
+        ),
+        "{text}"
+    );
+    let json = stats_with(&["stats", "--explain", "--json"], rows);
+    assert_eq!(
+        json.matches("\"verdict\":\"under_margin\"").count(),
+        2,
+        "{json}"
+    );
 }
 
 /// A JSON Lines input under `conservative` is offered no encoder at all, and the report

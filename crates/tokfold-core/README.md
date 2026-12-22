@@ -103,7 +103,9 @@ byte, with no sentinel line, so on that path the `*_after` fields equal their
 `*_before` counterparts because the rendering *is* the input. Every other rendering
 opens with a one-line `#tkfd1 <tag>` sentinel (`min`, `tbl`, `refs`, `jsonl` or `grid`), and the
 do-no-harm gate prices that line in: an encoder wins only when the estimate of its
-whole rendering, sentinel included, is lower than the input's. (`0.0.1` renderings
+whole rendering, sentinel included, is lower than the input's. A table, grid or value
+dictionary must also be estimated at least 16 tokens plus 5% below the minified text,
+because the default estimate overstates what they save. (`0.0.1` renderings
 open with a `⟦tkfd:v1:<tag>⟧` line instead, a passthrough one included; archives
 did not change, and every `0.0.1` archive still decompresses.)
 

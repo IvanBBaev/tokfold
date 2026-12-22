@@ -105,15 +105,16 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   `candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes`. The verdict is
   `declined` (the encoder does not apply to this input; no numbers follow), `not a win`
   (refused by the do-no-harm gate: estimated at least as many tokens as the input),
+  `under the margin` (refused too: a table, grid or value dictionary not estimated at
+  least 16 tokens plus 5% below the minified text),
   `lost` (cleared the gate; another encoder was preferred, with a lower estimate or an
   equal one and a lower id) or `won`. A JSON Lines input
   under `conservative` is offered nothing and gets one `candidates:          none
   offered` row. With `--json` the line gains a last key, `candidates`, an array of
   `{"encoder", "encoderId", "verdict", "estTokens", "bytes"}` with the MCP encoder
-  names, the verdicts `declined`, `not_a_win`, `lost` and `won`, and `null` numbers for
+  names, the verdicts `declined`, `not_a_win`, `under_margin`, `lost` and `won`, and `null` numbers for
   a declined encoder. The estimates are the heuristic ones the encoder was chosen by,
-  whatever `--tokenizer` names. The library's fifth verdict, `under the margin`
-  (`under_margin`), needs a margin above `0` and does not occur here.
+  whatever `--tokenizer` names.
 - `tokfold mcp` — EXPERIMENTAL. Serves the engine as Model Context Protocol tools
   (`tokfold_compress`, `tokfold_decompress`, `tokfold_estimate`) over stdio, one
   JSON-RPC message per line, until the client closes the stream. A warning goes to
@@ -346,6 +347,9 @@ is shown over the original, all results / MCP only:
 | `heuristic` | 165 (141) | 0.9718 / 0.9394 | 43 (42 MCP) | 0.9751 / 0.9476 | 44 (43 MCP) |
 | `o200k` | 122 (99) | 0.9709 / 0.9371 | 0 | 0.9739 / 0.9447 | 2 (2 MCP) |
 | `cl100k` | 120 (97) | 0.9709 / 0.9372 | 0 | 0.9739 / 0.9447 | 0 |
+
+These figures also predate the margin a table must now clear (see `--explain` above), so
+a current build replaces fewer results.
 
 So comparing bytes forwards about a quarter of its replacements at a loss, and an
 exact tokenizer removes those losses in its own vocabulary — but the saving moves by
