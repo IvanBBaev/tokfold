@@ -843,7 +843,8 @@ released says so, and names what `0.0.1` does in the same case.
   FIFO swapped in between the two still blocks; that window is documented, as `bench`'s
   is. A test with the pre-open check removed hangs on a reader-less FIFO and fails at its
   10 s bound. `--print-config --log` writes the path into the installed command, made
-  absolute and shell-quoted, and refuses a non-UTF-8 path with exit `2`.
+  absolute and quoted as one POSIX shell word, and refuses with exit `2` a path that
+  is not UTF-8 or cannot be made absolute.
   `docs/privacy.md` and `docs/threat-model.md` said `--archive` was the one file
   tokfold writes; both now name the log beside it. Internally `hook::respond` became
   `hook::decide`, which returns the reply together with the `Record`.
@@ -933,7 +934,7 @@ released says so, and names what `0.0.1` does in the same case.
   exact tokenizers need the `tiktoken` feature (the `stats` plumbing). Without it the
   setup step and the hook part ways on purpose: `--print-config --tokenizer cl100k`
   refuses with exit `2`, as `stats` and `bench` do, while a running hook with that
-  flag never fails the tool call — it leaves every result alone, prints nothing and
+  flag reports no failure — it leaves every result alone, prints nothing and
   exits `0`. `--print-config` now writes `--profile` and `--tokenizer` into the
   printed command when they differ from their defaults. Measured with a `tiktoken`
   release build, `--profile balanced`, on 2 180 whole-JSON results (246 MCP) from one
@@ -1018,9 +1019,10 @@ released says so, and names what `0.0.1` does in the same case.
   the model is shown the rendering instead of the result. Otherwise it prints nothing.
   A passthrough is never forwarded: its rendering is the input itself, so it would
   change nothing. A
-  built-in tool's result is an object and is left alone. As a hook it always exits
-  `0` — a read or write failure, a malformed event and a panic in the engine all
-  leave the result unchanged — so it cannot fail the tool call it sits in front of.
+  built-in tool's result is an object and is left alone. As a hook, once its
+  arguments parse, it always exits `0` — a read or write failure, a malformed event and
+  a panic in the engine all leave the result unchanged — so it reports no failure of
+  its own beside the result.
   `tokfold hook --print-config` prints the `settings.json` fragment (matcher
   `mcp__.*`) and exits `2` if it cannot write it; `--profile` works as for
   `compress`. No format change: the rendering is exactly what `tokfold compress`
@@ -1289,6 +1291,46 @@ released says so, and names what `0.0.1` does in the same case.
   npm `package.json` files keep their `homepage`; this change does not touch them.
 
 ### Documentation
+- **A hook's exit code was documented as always `0`, and the reason as protecting the
+  tool call.** Neither holds. A hook run whose command line clap refuses exits `2`
+  with a usage message, before the event is read, as for every subcommand: an unknown
+  flag, a misspelt `--profile`, an empty `--log`, `--matcher` without `--print-config`.
+  `--matcher`'s own help said so, while the subcommand's summary line, the `Exit code:`
+  paragraph, both READMEs and the threat model said "always". A misspelt flag in a
+  hand-edited `settings.json` is how a user meets it. The reason given beside it, that
+  a hook which fails fails the tool call it sits in front of, was never measured, and
+  Claude Code's hooks reference (read 2026-12-22) says otherwise: a `PostToolUse` hook
+  cannot block, because "the tool already ran", and the standard error of one that
+  exits `2` is shown to the model. The help, the READMEs, the threat model and the
+  rustdoc now say that a hook run exits `0` once its arguments parse, so that it
+  reports no failure of its own beside a result that was fine. They cite the reference
+  for what Claude Code does with an exit `2`, and say that this was not measured here.
+  `a_hook_run_clap_refuses_exits_two_before_reading_the_event` holds standard input
+  open and writes nothing to it, so a refusal that waited for the event would fail at
+  the ten-second bound. The threat model also said every failure ends "with nothing
+  on standard output". A write that fails part-way leaves a truncated reply: a reader
+  that took 40 bytes of a 380 233-byte reply and closed got exactly those 40 bytes, the
+  hook exited `0`, and the log said `write_failed` (measured on macOS).
+- **`--print-config --log` quotes for a POSIX shell, and no test had run one.** The
+  docs said "shell-quoted" without naming the shell. The form is `sh`'s: single
+  quotes, with a `'` written `'\''`. The hooks reference names `sh`, and Git Bash on
+  Windows, as the shells a command hook runs in by default, and PowerShell as the
+  alternative, whose quoting of a `'` is different. The docs now name the shell and say
+  PowerShell was not tried. The one test compared the printed text with the expected
+  text. `the_printed_hook_command_reaches_its_log_path_through_sh` runs the printed
+  command through `sh -c`, with this build first on `PATH`. The file name holds a
+  space, both quotes, `$`, a backslash, glob characters, `;`, `&`, a backtick, `#`, a
+  tab and a newline, and the one log line is found in that file. With `shell_quote`
+  changed to double quotes the test fails.
+- **`--print-config` has a fourth way to exit `2`.** The help listed three: a
+  `--tokenizer` this build cannot count with, a `--log` path that is not UTF-8, and a
+  snippet it cannot write. A relative `--log` path also cannot be made absolute once
+  the working directory has been deleted (`cannot make --log rel.jsonl absolute: No
+  such file or directory`, measured on macOS). The help, the CLI README and
+  `hook_command`'s rustdoc now list it.
+  `hook_print_config_refuses_a_relative_log_path_it_cannot_make_absolute` pins it
+  beside an absolute path, which the same deleted directory still prints. The root
+  README's description of the printed command also left out `--log`.
 - **The root README's "What is in v0.0.1" lists what `main` added since.** It still
   called legend folding unimplemented although E3 `refs` is in the `Aggressive`
   profile, and named neither E5 `grid`, JSON Lines input, the `#tkfd1` sentinel,

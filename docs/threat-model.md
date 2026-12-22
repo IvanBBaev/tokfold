@@ -122,10 +122,12 @@ or a tool get back what was really there.
   compresses to a cheaper non-passthrough rendering — shorter in bytes under the
   default `--tokenizer heuristic`, strictly fewer tokens under `cl100k` or `o200k` —
   writes one JSON line naming that rendering as `updatedToolOutput`. Otherwise it
-  writes nothing. It exits `0` in every case but a signal death: a read error, a parse
-  failure, a write error, an exact tokenizer this build lacks (no `tiktoken` feature)
-  and a panic (caught by `catch_unwind` in `run`) all end with nothing on standard output
-  (a panic still prints Rust's default panic message on standard error). It writes no
+  writes nothing. Once its arguments parse it exits `0` in every case but a signal
+  death: a read error, a parse failure, a write error, an exact tokenizer this build
+  lacks (no `tiktoken` feature) and a panic (caught by `catch_unwind` in `run`) all end
+  with no reply on standard output, or with a truncated one when the write failed
+  part-way (a panic still prints Rust's default panic message on standard error). A
+  command line clap refuses exits `2` with a usage message, before the event is read. It writes no
   archive.
 - **`--log PATH`.** Off unless the flag is in the installed command. Each run then
   appends one JSON line to `PATH` after the reply (`append_log` in `hook.rs`): the event's

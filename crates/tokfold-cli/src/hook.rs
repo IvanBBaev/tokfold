@@ -10,10 +10,17 @@
 //!
 //! # The policy
 //!
-//! A hook sits in front of every tool call it matches, so the one rule above all
-//! others is that it never costs the call anything: every path below that does not
-//! end in a replacement prints nothing and exits `0`, and Claude Code then shows the
-//! model the original result. A replacement is printed only when all of these hold:
+//! A hook sits between every tool result it matches and the model, so the one rule
+//! above all others is that it never costs the call anything: every path below that
+//! does not end in a replacement prints nothing and exits `0`, and Claude Code then
+//! shows the model the original result. The call itself is not what is at stake.
+//! Claude Code runs a `PostToolUse` hook after the tool, and its hooks reference (read
+//! 2026-12-22) says the event cannot block — "the tool already ran" — and that the
+//! standard error of a hook that exits `2` is shown to the model. What a failing hook
+//! costs is that: its own failure reported beside a result that was fine. Neither
+//! behaviour of Claude Code was measured here. Nothing in this module exits non-zero;
+//! a hook run can still exit `2`, outside it, when clap refuses the command line,
+//! before the event is read. A replacement is printed only when all of these hold:
 //!
 //! * standard input is UTF-8 and parses as one JSON object;
 //! * `hook_event_name`, when present, is `PostToolUse` — any other event would be
@@ -286,11 +293,13 @@ pub fn decide(stdin: &[u8], profile: Profile, price: Price) -> (Option<String>, 
 /// Run the hook: read standard input, apply [`decide`], print what it returns.
 ///
 /// Nothing here can fail the process. A read error, a panic anywhere in the engine
-/// or the tokenizer (none is known — the bulkhead is there because a hook that aborts
-/// a tool call is the one outcome this subcommand exists to rule out) and a failed
-/// write all end in the same place as "nothing to replace": exit `0`. A write that fails part-way can
-/// leave a truncated object on standard output; Claude Code cannot parse it as hook
-/// output and shows the original result.
+/// or the tokenizer (none is known — the bulkhead is there because a hook that ends in
+/// a panic's exit `101` is the failure this subcommand exists to rule out) and a failed
+/// write all end in the same place as "nothing to replace": exit `0`. A write that
+/// fails part-way can leave a truncated object on standard output. Claude Code's hooks
+/// reference says standard output counts as hook output only when it is one whole JSON
+/// object, which a truncated one is not; that the model is then shown the original
+/// result was not measured here.
 ///
 /// With `log`, the run's [`Record`] is appended there after the reply has been
 /// written — a panic is recorded as `panicked`, a read error as `unreadable`, a reply

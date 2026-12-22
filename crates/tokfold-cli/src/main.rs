@@ -33,9 +33,10 @@
 //!   at every layer a user can meet (the stderr notice, the subcommand's help text,
 //!   the README, and this paragraph) rather than held back until it is hardened.
 //! * `hook` — act as a Claude Code `PostToolUse` hook: replace an MCP tool's result
-//!   with its rendering when an encoder shrinks it, and otherwise print nothing. It
-//!   always exits `0`, because a hook that fails would fail the tool call it sits in
-//!   front of; see the `hook` module.
+//!   with its rendering when an encoder shrinks it, and otherwise print nothing. Once
+//!   its arguments parse it exits `0` whatever the event holds, so that the hook's own
+//!   failure is never what Claude Code reports beside a result that was fine; see the
+//!   `hook` module.
 //! * `bench` — measure what the engine would save on a directory of Claude Code
 //!   transcripts: per tool, per result class, per MCP server and per profile, and as
 //!   a share of the bill those transcripts record. It reads only, writes nothing but
@@ -147,7 +148,8 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
      `expand` write their payload to standard output; `stats` writes a measurement \
      report there and no payload. `mcp` is outside this contract: it speaks a JSON-RPC \
      stream, takes no --input, and never exits 3. So is `hook`: it reads one Claude \
-     Code hook event and, as a hook, always exits 0. And so is `bench`: it reads the \
+     Code hook event and, run as a hook with arguments it accepts, always exits 0. And \
+     so is `bench`: it reads the \
      Claude Code transcripts under PATH, takes no --input and no standard input, and \
      writes nothing but its report.\n\n",
     exit_codes!()
@@ -161,12 +163,15 @@ const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard inp
      {\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"updatedToolOutput\":\"<rendering>\"}} \
      on standard output. Otherwise it prints nothing and Claude Code keeps the original \
      result. A built-in tool's result arrives as an object and is always left alone.\n\n\
-     Exit code: always 0 as a hook, so it can never fail the tool call; a malformed \
+     Exit code: always 0 as a hook once its arguments parse, so the hook never reports \
+     a failure of its own beside the result; a malformed \
      event, a read error, a rejected input and a --tokenizer this build cannot count \
      with all leave the result unchanged, and so does a --log that cannot be written, \
-     which is skipped without a word. --print-config exits 2 if this build cannot count \
-     with its --tokenizer, if a --log path is not UTF-8, or if it cannot write the \
-     snippet.\n\n\
+     which is skipped without a word. Arguments this build refuses -- an unknown flag, \
+     a misspelt value, --matcher without --print-config -- exit 2 with a usage message \
+     before the event is read, as for every subcommand. --print-config exits 2 if this \
+     build cannot count with its --tokenizer, if a --log path cannot be made absolute \
+     or is not UTF-8, or if it cannot write the snippet.\n\n\
      Log: with --log PATH each run appends one line of JSON to PATH -- the tool's name, \
      an outcome code and the byte and token counts, never the result itself.\n\n\
      Install: tokfold hook --print-config, and merge the printed object into \
@@ -1382,16 +1387,17 @@ fn cmd_mcp() -> Result<ExitCode> {
 /// `hook`: act as a Claude Code `PostToolUse` hook, or print the settings that install
 /// it.
 ///
-/// A hook run exits `0` whatever happens — see [`hook::run`]. `--print-config` is not
-/// a hook run but a setup step a person types, so a failure to write the snippet is
-/// reported like any other command's and exits `2`.
+/// A hook run that reaches this function — its arguments have parsed; one clap
+/// refuses exits `2` before this — exits `0` whatever happens, see [`hook::run`].
+/// `--print-config` is not a hook run but a setup step a person types, so a failure to
+/// write the snippet is reported like any other command's and exits `2`.
 ///
 /// The two treat a `--tokenizer` this build cannot count with in opposite ways, for
 /// the same reason. `--print-config` refuses it with exit `2` before printing
 /// anything, so a build without the `tiktoken` feature does not hand out a
 /// `settings.json` entry it cannot honour. A hook run given it anyway — a settings
 /// file copied from a `tiktoken` build — leaves every result alone and exits `0`,
-/// silently, because a hook must not fail the tool call it sits in front of.
+/// silently, because a hook run reports no failure of its own.
 fn cmd_hook(args: &HookArgs) -> Result<ExitCode> {
     if args.print_config {
         exact_tokenizer(args.tokenizer)?;
@@ -1412,9 +1418,12 @@ fn cmd_hook(args: &HookArgs) -> Result<ExitCode> {
 /// when it was given, so the hook that runs is the one the person configured.
 ///
 /// The log path is made absolute against the current directory, because the installed
-/// hook runs in whatever directory Claude Code starts it in, and shell-quoted
-/// ([`shell_quote`]), because Claude Code runs the command through a shell. A path
-/// that is not UTF-8 cannot be written into the JSON string and is refused (exit `2`).
+/// hook runs in whatever directory Claude Code starts it in, and quoted as one POSIX
+/// shell word ([`shell_quote`]), because Claude Code runs the command through a shell:
+/// `sh`, or Git Bash on Windows, unless its settings name PowerShell, whose quoting
+/// this is not. A path that cannot be made absolute — a relative one when the current
+/// directory cannot be resolved — is refused (exit `2`), and so is one that is not
+/// UTF-8, which cannot be written into the JSON string.
 fn hook_command(args: &HookArgs) -> Result<String> {
     let mut command = String::from("tokfold hook");
     if !matches!(args.profile, ProfileArg::Balanced) {
@@ -1980,8 +1989,8 @@ enum Command {
     /// production secrets.
     Mcp,
     /// Claude Code hook run after each tool call: replace an MCP tool's result with its rendering
-    /// when an encoder shrinks it. Always exits 0; prints nothing when it leaves the
-    /// result alone.
+    /// when an encoder shrinks it. Exits 0 whatever the event holds; prints nothing
+    /// when it leaves the result alone.
     #[command(after_help = HOOK_HELP)]
     Hook(HookArgs),
     /// Measure what tokfold would save on the Claude Code transcripts under PATH, per tool,

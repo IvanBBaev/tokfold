@@ -123,7 +123,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   layer a user can meet rather than withheld — so treat "experimental" as a current
   description, not a plan.
 - `tokfold hook` — a Claude Code `PostToolUse` hook; see *Using it as a Claude Code
-  hook* below. It always exits `0`.
+  hook* below. Run as a hook with arguments it accepts, it always exits `0`.
 - `tokfold bench <PATH>` — measures what tokfold would save on real Claude Code
   transcripts before you install the hook. `PATH` is a directory searched recursively
   for `*.jsonl` (such as `~/.claude/projects`) or one transcript. Every main-chain tool
@@ -221,11 +221,19 @@ against and that redirect is not refused, which *The `--archive` path belongs to
 tokfold* states for every command. Earlier in development this subcommand was an
 unimplemented stub that always exited `69`.
 
-`hook` is outside every rule above except the signal deaths: run as a hook it exits
-`0` whatever happens — an unreadable standard input, a standard output it cannot
-write, an event it cannot parse — because a hook that fails fails the tool call it
-sits in front of. `hook --print-config` is a setup step, not a hook run, and exits
-`2` when it cannot write the snippet.
+`hook` is outside every rule above except the signal deaths and the usage error. Run
+as a hook, with arguments it accepts, it exits `0` whatever happens — an unreadable
+standard input, a standard output it cannot write, an event it cannot parse — so that
+the hook's own failure is never what Claude Code reports beside a tool result that was
+fine. The call itself is not at stake: Claude Code's hooks reference (read 2026-12-22)
+says a `PostToolUse` hook cannot block, because the tool has already run, and that the
+standard error of a hook that exits `2` is shown to the model. Neither was measured
+here. That exit `2` is what a command line this build refuses gives — an unknown flag,
+a misspelt `--profile`, an empty `--log`, `--matcher` without `--print-config` — with
+a usage message on standard error and nothing on standard output, before the event is
+read. `hook --print-config` is a setup step, not a hook run, and exits `2` when it
+cannot write the snippet, when this build cannot count with its `--tokenizer`, and
+when a `--log` path cannot be made absolute or is not UTF-8.
 
 ## Using it as a Claude Code hook
 
@@ -296,8 +304,15 @@ is not compared with the hook's own streams, so a hook run by hand can write int
 With standard output redirected to a regular file, `--log /dev/stdout` resolves to that
 file, and the line follows the reply there. `--log ev.json < ev.json` appends the line
 to the event file the hook read. With `--print-config` the path is made absolute against the current directory
-and written, shell-quoted, into the installed command, because the hook runs wherever
-Claude Code starts it. A path that is not UTF-8 is refused there with exit `2`.
+and written into the installed command as one POSIX shell word, because the hook runs
+wherever Claude Code starts it: unchanged when it holds only ASCII letters, digits and
+`/._-+:@%,=`, otherwise in single quotes with each `'` written `'\''`. That is the
+quoting of `sh` and of Git Bash, which Claude Code's hooks reference (read 2026-12-22)
+names as the shells a command hook runs in unless its settings, or a Windows machine
+without Git Bash, select PowerShell. PowerShell quotes a `'` differently and was not
+tried; the printed command was run through `sh` only. A path that is not UTF-8 is
+refused there with exit `2`, and so is a relative path when the current directory
+cannot be resolved, as after it was deleted.
 
 `--tokenizer` decides what "cheaper" means. Under `heuristic`, the default, the
 rendering must be shorter in bytes. Under `cl100k` or `o200k` it must have strictly
@@ -307,7 +322,7 @@ alone. The encoder is still chosen by the engine's heuristic estimate either way
 `cl100k` or `o200k` needs a build with the `tiktoken` feature, which the release and
 npm binaries do not have. In a build without it, `--print-config --tokenizer cl100k`
 refuses with exit `2` — installing a hook that cannot count is a setup mistake — while
-a hook already running with that flag never fails the tool call: it leaves every
+a hook already running with that flag reports no failure: it leaves every
 result alone, prints nothing and exits `0`. `--print-config` writes `--profile` and
 `--tokenizer` into the command it prints whenever they differ from their defaults.
 

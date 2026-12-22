@@ -5300,7 +5300,7 @@ fn hook_with_an_exact_tokenizer_replaces_only_on_fewer_tokens() {
 }
 
 /// A build without `tiktoken` cannot count with `cl100k` or `o200k`. A running hook
-/// must never fail the tool call, so it leaves every result alone, silently, with exit
+/// reports no failure of its own, so it leaves every result alone, silently, with exit
 /// `0` — even one the byte rule would replace. `--print-config` is a setup step, so it
 /// refuses with exit `2` and prints no fragment that would install such a hook.
 #[cfg(not(feature = "tiktoken"))]
@@ -5379,7 +5379,7 @@ fn hook_print_config_carries_non_default_flags_into_the_command() {
     }
 }
 
-/// A hook whose reply cannot be delivered must still not fail the tool call: a
+/// A hook whose reply cannot be delivered still reports no failure: a
 /// read-only standard output loses the reply and the exit code stays `0`, and so does
 /// an unreadable standard input. The setup command is not a hook run, so the same
 /// output failure there is reported and exits `2`.
@@ -5474,12 +5474,15 @@ fn hook_print_config_prints_the_settings_fragment() {
 }
 
 /// The help screens say what a hook author needs before trusting it: the exit code is
-/// always `0`, and the exact object it prints.
+/// always `0` once the arguments parse and `2` with a usage message when they do not,
+/// and the exact object it prints.
 #[test]
 fn hook_help_states_its_contract() {
     let help = flatten(&run_tokfold_without_stdin(&["hook", "--help"]).stdout);
     for phrase in [
-        "always 0 as a hook",
+        "always 0 as a hook once its arguments parse",
+        "exit 2 with a usage message before the event is read",
+        "a --log path cannot be made absolute or is not UTF-8",
         "updatedToolOutput",
         "prints nothing",
         "--print-config exits 2",
@@ -6314,6 +6317,42 @@ fn hook_matcher_without_print_config_is_a_usage_error() {
     );
 }
 
+/// A hook run clap refuses is the one hook run that does not exit `0`: an unknown flag,
+/// a misspelt value, an empty `--log` and `--matcher` without `--print-config` each exit
+/// `2` with a usage message on standard error and nothing on standard output. Standard
+/// input is held open and never written, so a run that waited for the event would be
+/// killed at the bound: the refusal comes before the event is read.
+#[test]
+fn a_hook_run_clap_refuses_exits_two_before_reading_the_event() {
+    for args in [
+        &["--bogus"][..],
+        &["--profile", "agressive"],
+        &["--log", ""],
+        &["--matcher", "mcp__.*"],
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tokfold"))
+            .arg("hook")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn tokfold");
+        assert!(
+            finished_within_ten_seconds(&mut child),
+            "hook {args:?} waited for an event it should have refused before reading"
+        );
+        let out = child.wait_with_output().expect("collect the output");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).starts_with("error: "),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 /// Run `tokfold hook` with `args` over `stdin`, bounded at ten seconds, and return its
 /// output; a run that outlives the bound fails the test instead of stalling it.
 fn hook_within_ten_seconds(args: &[&str], stdin: &[u8]) -> Output {
@@ -6328,7 +6367,7 @@ fn hook_within_ten_seconds(args: &[&str], stdin: &[u8]) -> Output {
     let _ = child.stdin.take().expect("child stdin").write_all(stdin);
     assert!(
         finished_within_ten_seconds(&mut child),
-        "hook {args:?} did not finish: a hook that hangs costs the tool call"
+        "hook {args:?} did not finish: a hook that hangs holds up the tool's result"
     );
     child.wait_with_output().expect("collect the hook's output")
 }
@@ -6542,7 +6581,8 @@ fn hook_print_config_leaves_a_plain_log_path_unquoted() {
 }
 
 /// `--print-config --log` writes the path into the installed command, made absolute
-/// against the working directory and quoted for the shell Claude Code runs it in.
+/// against the working directory and in the POSIX quoted form. The text only: what a
+/// shell makes of it is `the_printed_hook_command_reaches_its_log_path_through_sh`.
 #[test]
 fn hook_print_config_carries_the_log_path_absolute_and_quoted() {
     let dir = scratch_dir("hook_log_print_config");
@@ -6572,5 +6612,116 @@ fn hook_print_config_carries_the_log_path_absolute_and_quoted() {
     assert!(
         !dir.join("it's here.jsonl").exists(),
         "the setup step writes no log"
+    );
+}
+
+/// The command `--print-config --log` prints is quoted for a POSIX shell, and this is
+/// that claim measured rather than read off the text: `sh -c` runs the printed command,
+/// with this build's directory first on `PATH` so that `tokfold` is this binary, and
+/// the log line lands in the one file whose name holds a space, both quotes, `$`, a
+/// backslash, glob characters, `;`, `&`, a backtick, `#`, a tab and a newline. No other
+/// shell is run.
+#[cfg(unix)]
+#[test]
+fn the_printed_hook_command_reaches_its_log_path_through_sh() {
+    let dir = scratch_dir("hook_log_through_sh");
+    let log = dir.join("it's \"here\" $HOME \\ *?[a] ;& `id` #\t\n.jsonl");
+    let (_, command) = printed_hook_entry(&["--log", path_str(&log)]);
+    let command = command.expect("the snippet has a command");
+    let bin_dir = Path::new(env!("CARGO_BIN_EXE_tokfold"))
+        .parent()
+        .expect("the binary sits in a directory");
+    let search = std::env::join_paths(std::iter::once(bin_dir.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .expect("join PATH");
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(&command)
+        .env("PATH", search)
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn sh");
+    let event = hook_event(std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8"));
+    let _ = child.stdin.take().expect("child stdin").write_all(&event);
+    assert!(
+        finished_within_ten_seconds(&mut child),
+        "sh did not finish running {command:?}"
+    );
+    let out = child.wait_with_output().expect("collect the output");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!out.stdout.is_empty(), "the fixture is a replacement");
+    let written: Vec<_> = fs::read_dir(&dir)
+        .expect("list the scratch directory")
+        .map(|entry| entry.expect("read an entry").file_name())
+        .collect();
+    assert_eq!(
+        written,
+        [log.file_name().expect("the log has a name").to_owned()],
+        "{command:?} wrote something other than the one log"
+    );
+    assert_eq!(
+        fs::read_to_string(&log)
+            .expect("read the log")
+            .lines()
+            .count(),
+        1
+    );
+}
+
+/// `--print-config --log` needs the working directory to make a relative path absolute.
+/// When that directory has been deleted it cannot: the setup step says so and exits `2`
+/// with no fragment. An absolute path needs no working directory and is printed there
+/// as anywhere else.
+#[cfg(unix)]
+#[test]
+fn hook_print_config_refuses_a_relative_log_path_it_cannot_make_absolute() {
+    let dir = scratch_dir("hook_print_config_no_cwd");
+    let from_a_deleted_directory = |log: &str| {
+        let gone = dir.join("gone");
+        fs::create_dir(&gone).expect("create the directory to delete");
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg("cd \"$1\" && rmdir \"$1\" && exec \"$0\" hook --print-config --log \"$2\"")
+            .arg(env!("CARGO_BIN_EXE_tokfold"))
+            .arg(path_str(&gone))
+            .arg(log)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        assert!(
+            finished_within_ten_seconds(&mut child),
+            "--print-config --log {log} did not finish"
+        );
+        assert!(!gone.exists(), "the working directory was not deleted");
+        child.wait_with_output().expect("collect the output")
+    };
+
+    let relative = from_a_deleted_directory("rel.jsonl");
+    assert_eq!(relative.status.code(), Some(2), "{relative:?}");
+    assert_eq!(String::from_utf8_lossy(&relative.stdout), "");
+    assert!(
+        String::from_utf8_lossy(&relative.stderr).contains("cannot make --log rel.jsonl absolute"),
+        "{}",
+        String::from_utf8_lossy(&relative.stderr)
+    );
+
+    let absolute = dir.join("abs.jsonl");
+    let printed = from_a_deleted_directory(path_str(&absolute));
+    assert_eq!(printed.status.code(), Some(0), "{printed:?}");
+    assert!(
+        String::from_utf8_lossy(&printed.stdout).contains("abs.jsonl"),
+        "{}",
+        String::from_utf8_lossy(&printed.stdout)
     );
 }

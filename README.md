@@ -285,10 +285,16 @@ Code shows the model the rendering instead of the result. In every other case it
 prints nothing and the model sees the original. A passthrough rendering is the input
 itself, so there is nothing to forward. A built-in tool's
 result arrives as an object and is left alone, so in practice the hook acts on MCP
-tools only. As a hook it exits `0` whatever it is given — a malformed event, an
+tools only. As a hook it exits `0` whatever event it is given — a malformed event, an
 unreadable standard input or an unwritable standard output leaves the result
-unchanged — so it does not fail the tool call it sits in front of; a signal that
-kills the process is the one way around that, as for any process. It writes no
+unchanged — so the hook never reports a failure of its own beside a result that was
+fine. Two things get around that: a signal that kills the process, as for any
+process, and a command line this build refuses, such as a misspelt flag in a
+hand-edited `settings.json`, which exits `2` with a usage message before the event is
+read. The tool call itself is not at stake either way: Claude Code's hooks reference
+(read 2026-12-22) says a `PostToolUse` hook cannot block, because the tool has already
+run, and that the standard error of a hook that exits `2` is shown to the model.
+Neither was measured here. It writes no
 recovery archive: what it replaces is what the model is shown.
 
 "Cheaper" is what `--tokenizer` says. Under `heuristic`, the default, the rendering
@@ -307,7 +313,8 @@ tokfold hook --print-config
 
 prints the `settings.json` fragment that installs it for every MCP tool (event
 `PostToolUse`, matcher `mcp__.*`, command `tokfold hook`, followed by `--profile` and
-`--tokenizer` when they were given values other than their defaults); merge it into
+`--tokenizer` when they were given values other than their defaults, and by `--log`
+when it was given); merge it into
 `~/.claude/settings.json` or a project's `.claude/settings.json`. The command is
 looked up on `PATH`, so it must resolve to a build that has `hook`: the npm `0.0.1`
 binary exits `2` on it. `--profile` selects the encoders as it does for `compress`
@@ -381,7 +388,7 @@ A build without it — every default build, and the release workflow builds with
 it — refuses `cl100k` and `o200k` with exit `2` before reading any input, for
 `stats`, `bench` and `hook --print-config` alike, and never falls back to the
 heuristic. A running `hook --tokenizer cl100k|o200k` in such a build is the one
-exception, because a hook must not fail the tool call it sits in front of: it leaves
+exception, because a hook run reports no failure of its own: it leaves
 every result alone, prints nothing and exits `0`.
 
 `--explain` says why the pass came out as it did. It lists every encoder the profile
