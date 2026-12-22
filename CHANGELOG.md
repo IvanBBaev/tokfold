@@ -19,6 +19,13 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Fixed
 
+- **An MCP batch is no longer abandoned while an answer it already holds can be
+  refused.** When there was no room to keep a refusal for every later member, the answers
+  already given were never cut, and the first member that did not fit turned the whole
+  batch into one id-less error. Later answers can be narrower than a refusal, so the
+  batch could still have fitted: 100 000 pings at 90 % of their full reply were lost.
+  `0.0.1` never cuts an answer it has given, so it loses such a batch too. The widest
+  answer is now replaced by its refusal, then the next, until the member at hand fits.
 - **`tokfold bench` no longer panics on a tool name of 65 536 characters or more.** Its
   tables pad every row to the widest name, and the formatter refuses such a width. Names
   are now cut after 120 characters in the tables; `--json` prints them whole. Each result

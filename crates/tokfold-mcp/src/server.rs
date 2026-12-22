@@ -24,6 +24,9 @@
 //! break clients over a formality. Strictness is spent where it changes an outcome —
 //! an unsupported protocol revision, a second `initialize`, a malformed envelope.
 
+use core::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use crate::MAX_MESSAGE_BYTES;
 use crate::json::{Object, Value, parse};
 use crate::jsonrpc::{
@@ -248,12 +251,15 @@ impl Server {
     /// 1. **Its refusal with its id.** Every member is then answered under its own id.
     /// 2. **Its refusal without one**, when the ids are too wide for that. Every member
     ///    still gets an entry, and an id where there is room.
-    /// 3. **Nothing.** Members take what is left in order, and the first that cannot fit
-    ///    even an id-less refusal replaces the whole array with one id-less error.
+    /// 3. **Nothing.** Members take what is left in order. The batch can still fit, because
+    ///    an answer can be narrower than a refusal and is not known until it is computed.
+    ///    A member that cannot fit even an id-less refusal replaces the whole array with
+    ///    one id-less error.
     ///
-    /// Under the first two, answers already in the frame can be in the way. The widest is
-    /// replaced by its refusal, then the next, until the plan fits. After that each
-    /// member takes the widest form that fits beside what is kept for the others.
+    /// Answers already in the frame can be in the way: of the plan under the first two, of
+    /// the member at hand under the third. The widest is replaced by its refusal, then the
+    /// next, until there is room. After that each member takes the widest form that fits
+    /// beside what is kept for the others.
     ///
     /// A refusal's width depends on two decimal numbers it spells out, the room and the
     /// limit; the plan charges the room at the limit's width, which it never exceeds. A
@@ -537,6 +543,11 @@ struct BatchFrame {
     plan: Option<std::vec::IntoIter<usize>>,
     /// The sum of what `plan` still holds.
     reserved: usize,
+    /// The members by width, widest first and then in order, once nothing can be kept for
+    /// later ones. `None` before that.
+    widest: Option<BinaryHeap<(usize, Reverse<usize>)>>,
+    /// The width of an id-less refusal, its room charged at the limit's width.
+    bare: usize,
 }
 
 impl BatchFrame {
@@ -547,6 +558,8 @@ impl BatchFrame {
             used: 1,
             plan: None,
             reserved: 0,
+            widest: None,
+            bare: member_refusal(None, max, max).len(),
         }
     }
 
@@ -559,6 +572,7 @@ impl BatchFrame {
         }
         let own = self.plan.as_mut().and_then(Iterator::next).unwrap_or(0);
         self.reserved = self.reserved.saturating_sub(own);
+        self.make_room(answer.len());
 
         let taken = self.used.saturating_add(self.reserved).saturating_add(1);
         let Some(budget) = self.max.checked_sub(taken) else {
@@ -569,16 +583,48 @@ impl BatchFrame {
             return false;
         }
         self.used = self.used.saturating_add(member.len()).saturating_add(1);
+        if let Some(widest) = &mut self.widest {
+            widest.push((member.len(), Reverse(self.members.len())));
+        }
         self.members.push((member, id));
         true
+    }
+
+    /// Without a plan to keep, replaces held members by narrower refusals, widest first,
+    /// until an answer of `width` bytes or an id-less refusal of it fits.
+    ///
+    /// Each step takes a member off the heap and narrows it, and a member is narrowed only
+    /// a few times, so a batch costs `n log n` however often this runs.
+    fn make_room(&mut self, width: usize) {
+        let Some(widest) = &mut self.widest else {
+            return;
+        };
+        let needed = width.min(self.bare);
+        // What the held members may use: all but `needed` and its byte of framing.
+        let kept = self.max.saturating_sub(needed.saturating_add(1));
+        while self.used > kept {
+            let Some((held, Reverse(index))) = widest.pop() else {
+                return;
+            };
+            if held <= self.bare {
+                // The widest cannot be narrowed, so no other can.
+                return;
+            }
+            let Some((text, id)) = self.members.get_mut(index) else {
+                return;
+            };
+            let others = self.used.saturating_sub(held);
+            let room = kept.saturating_sub(others);
+            *text = fit_member(core::mem::take(text), id.clone(), room, self.max);
+            self.used = others.saturating_add(text.len());
+            widest.push((text.len(), Reverse(index)));
+        }
     }
 
     /// Decides what to keep free for the current member and every later one, and makes
     /// room for it among the answers already held.
     fn make_plan(&mut self, current: Option<&Id>, later: &[Value]) {
-        let bare = member_refusal(None, self.max, self.max)
-            .len()
-            .saturating_add(1);
+        let bare = self.bare.saturating_add(1);
         let mut ids = vec![id_field_width(current)];
         ids.extend(
             later
@@ -607,6 +653,13 @@ impl BatchFrame {
             }
         }
         self.plan = Some(Vec::new().into_iter());
+        self.widest = Some(
+            self.members
+                .iter()
+                .enumerate()
+                .map(|(index, (text, _))| (text.len(), Reverse(index)))
+                .collect(),
+        );
     }
 
     /// Replaces held answers by their refusals, widest first, until `reserved` more bytes
@@ -619,7 +672,7 @@ impl BatchFrame {
         let mut order: Vec<usize> = (0..self.members.len()).collect();
         order.sort_by_key(|index| {
             let width = self.members.get(*index).map_or(0, |(text, _)| text.len());
-            core::cmp::Reverse(width)
+            Reverse(width)
         });
         for index in order {
             if total <= self.max {
@@ -2075,6 +2128,121 @@ mod tests {
             catalogue.len() - 2,
             2_521,
             "the tool catalogue as a batch member"
+        );
+    }
+
+    /// A held answer is refused when that is what lets a later member be answered.
+    ///
+    /// Before the last two members are read, room for a refusal of each is not there, and
+    /// nothing is kept for them. Their answers are narrower than a refusal, so the batch
+    /// fits once the `ping` is refused, and it used to be abandoned instead.
+    #[test]
+    fn a_batch_is_not_abandoned_while_a_held_answer_can_still_be_refused() {
+        let batch = concat!(
+            r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"},"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"nope"},"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"nope"}]"#
+        );
+        // Two id-less refusals of at most 123 bytes, two answers of 81, and 5 of framing.
+        for max in 413..=600 {
+            let frame = Server::new()
+                .with_max_message_bytes(max)
+                .handle_line(batch)
+                .unwrap();
+            assert!(frame.len() <= max, "{max}: {} bytes", frame.len());
+            let reply = parse(&frame).unwrap();
+            let members = reply.as_array().map_or(0, <[Value]>::len);
+            assert_eq!(members, 4, "{max}: {frame}");
+        }
+    }
+
+    /// Small batches of every kind of member, checked against what must fit.
+    ///
+    /// The floor of a member is its answer or its refusal, whichever is narrower, with the
+    /// room in the refusal charged at the limit's width. The batches are pseudo-random with
+    /// a fixed seed.
+    #[test]
+    fn small_batches_are_answered_whenever_their_narrowest_answers_fit() {
+        use crate::jsonrpc::{id_field_width, member_refusal, read_id};
+
+        let mut state = 88_172_645_463_325_252_u64;
+        let mut random = |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % below).unwrap()
+        };
+        let mut tight = 0;
+        for _ in 0..40 {
+            let batch: Vec<String> = (0..=random(6))
+                .map(|index| {
+                    let id = match random(5) {
+                        0 => format!("\"{}{index}\"", "\\u0001é".repeat(random(20))),
+                        _ => index.to_string(),
+                    };
+                    let head = format!(r#"{{"jsonrpc":"2.0","id":{id}"#);
+                    match random(10) {
+                        0 => r#"{"jsonrpc":"2.0","method":"ping"}"#.to_owned(),
+                        1 => format!(r#"{head},"result":1}}"#),
+                        2 => "7".to_owned(),
+                        3 => format!(r#"{{"id":{id}}}"#),
+                        4 => format!(r#"{head},"method":"initialize"}}"#),
+                        5 => format!(r#"{head},"method":"tools/list"}}"#),
+                        6 => format!(
+                            r#"{head},"method":"tools/call","params":{{"name":"tokfold_estimate","arguments":{{"text":"[1]"}}}}}}"#
+                        ),
+                        7 => format!(r#"{head},"method":"nope"}}"#),
+                        _ => format!(r#"{head},"method":"ping"}}"#),
+                    }
+                })
+                .collect();
+            let line = format!("[{}]", batch.join(","));
+            let Some(free) = Server::new().handle_line(&line) else {
+                assert_eq!(
+                    Server::new().with_max_message_bytes(95).handle_line(&line),
+                    None
+                );
+                continue;
+            };
+            let answers = parse(&free).unwrap();
+            let answers = answers.as_array().unwrap();
+
+            for max in (95..=1_100).step_by(3) {
+                let mut server = Server::new().with_max_message_bytes(max);
+                let frame = server.handle_line(&line).unwrap();
+                assert!(frame.len() <= max, "{max}: {line}");
+                assert_eq!(server.protocol_version(), LATEST_PROTOCOL_VERSION);
+                if free.len() <= max {
+                    assert_eq!(frame, free, "{max}: {line}");
+                }
+
+                let bare = member_refusal(None, max, max).len();
+                let least = answers.iter().fold(1, |sum, answer| {
+                    sum + answer.to_string().len().min(bare) + 1
+                });
+                let refusals = answers.iter().fold(1, |sum, answer| {
+                    sum + bare + id_field_width(read_id(answer).as_ref()) + 1
+                });
+                let reply = parse(&frame).unwrap();
+                let Some(members) = reply.as_array() else {
+                    assert!(least > max, "{max} lost a batch that needs {least}: {line}");
+                    continue;
+                };
+                tight += usize::from(free.len() > max);
+                assert_eq!(members.len(), answers.len(), "{max}: {line}");
+                for (member, answer) in members.iter().zip(answers) {
+                    let id = member.get("id");
+                    assert!(
+                        id == answer.get("id") || (id.is_none() && refusals > max),
+                        "{max}: {member} answers {answer}: {line}"
+                    );
+                }
+            }
+        }
+        assert!(
+            tight > 1_000,
+            "only {tight} batches had to refuse something"
         );
     }
 
