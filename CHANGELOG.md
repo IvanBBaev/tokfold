@@ -157,6 +157,14 @@ Important fixes:
   `initialize` inside a batch is now refused with `-32600`; the protocol forbids it there.
 - **The MCP server no longer copies `params`.** Every request cloned it, which for a
   14 MB line of small objects held about 190 MB more at the peak.
+- **A rendering whose final newline was trimmed did not decode.** When a table is the
+  whole document, a `tbl`, `jsonl`, `grid` or `refs` rendering ends in a newline, and
+  `R=$(tokfold compress < rows.json)` drops it. `tokfold expand --rendering` and
+  `tokfold_core::decode` then refused the text with "a block is not followed by a line of
+  JSON text", and `echo "$text"` on an untrimmed one failed with "a block header does not
+  open with #". Both now decode to the same JSON as the exact text. A document cut before
+  its closing brackets is still refused, as JSON that does not parse. The decoder is newer
+  than `0.0.1`, which has no `expand --rendering`.
 - **CI's `clippy` job had failed on every push since `1c685ea`.** Clippy 1.100.0,
   the stable toolchain `ci.yml` installs, added the `assert_is_empty` lint. It fires on
   an `assert!(x.is_empty())` or `assert!(!x.is_empty())` that carries no message, and

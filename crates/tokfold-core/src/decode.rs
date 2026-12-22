@@ -44,7 +44,8 @@
 //!
 //! * **Every rendering [`Compressor::compress`](crate::Compressor::compress) writes
 //!   decodes** to JSON semantically equal to its input (for JSON Lines, to the records
-//!   array), under the same [`Config`](crate::Config) limits.
+//!   array), under the same [`Config`](crate::Config) limits. It still does when the
+//!   newline a rendering ends in was trimmed, or when one was added after its end.
 //! * **Every other text is an error or valid JSON within the limits.** The decoder
 //!   never panics, and what it returns always parses under the configured depth — one
 //!   level more for a records array, the level the array itself adds (an array from a
@@ -489,6 +490,11 @@ fn write_blocks<'a, R: Rows<'a>>(
     json_text(text, text_at, out)?;
     let mut count_blocks = 0usize;
     while let Some((header_at, header)) = take(&mut lines) {
+        // One newline more than the encoder wrote, as `echo` adds, leaves an empty line
+        // where the next header would be. It is JSON whitespace after the document.
+        if header.is_empty() && header_at == end && count_blocks > 0 {
+            break;
+        }
         let (count, list, list_at) = block_header(header, header_at)?;
         rows.header(list, list_at)?;
         out.raw("[")?;
@@ -509,12 +515,11 @@ fn write_blocks<'a, R: Rows<'a>>(
             n += 1;
         }
         out.raw("]")?;
-        let Some((text_at, text)) = take(&mut lines) else {
-            return Err(malformed(
-                end,
-                "a block is not followed by a line of JSON text",
-            ));
-        };
+        // The JSON after the last block is empty when the block is the whole document,
+        // so the rendering ends in a newline, and a caller that trims the text (a shell's
+        // `$(…)` does) loses it. The missing line reads as the empty one. A document that
+        // still needed its closing brackets is refused when the rebuilt JSON is parsed.
+        let (text_at, text) = take(&mut lines).unwrap_or((end, ""));
         json_text(text, text_at, out)?;
         count_blocks += 1;
     }

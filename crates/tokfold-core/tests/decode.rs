@@ -319,11 +319,6 @@ fn every_malformed_reason_is_reported_where_it_was_found() {
             "a table row is neither +[…] nor *{…}",
         ),
         (
-            "#tkfd1 tbl\n\n#1[\"a\"]\n+[1]",
-            24,
-            "a block is not followed by a line of JSON text",
-        ),
-        (
             "#tkfd1 tbl\n+[1]\n#1[\"a\"]\n+[1]\n",
             11,
             "a block line where JSON text belongs",
@@ -786,6 +781,59 @@ fn a_block_cut_short_after_a_newline_has_fewer_rows_too() {
     assert_eq!(
         malformed("#tkfd1 grid\n\n#2[a]\n\n+1\n"),
         (19, "a grid row is neither +… nor *{…}")
+    );
+}
+
+/// A block that is the whole document leaves the rendering ending in a newline, which a
+/// shell's `$(…)` trims and `echo` doubles. Both decode to the same JSON.
+#[test]
+fn a_final_newline_trimmed_or_added_changes_nothing() {
+    let refs = format!("{REFS}$=[\"abcdef\"]\n\n#2[a]\n+\"$0\"\n+\"$0\"\n");
+    for (rendering, json) in [
+        (
+            "#tkfd1 tbl\n\n#2[\"a\"]\n+[1]\n+[2]\n",
+            r#"[{"a":1},{"a":2}]"#,
+        ),
+        (
+            "#tkfd1 jsonl\n\n#2[\"a\"]\n+[1]\n+[2]\n",
+            r#"[{"a":1},{"a":2}]"#,
+        ),
+        ("#tkfd1 grid\n\n#2[a]\n+1\n+2\n", r#"[{"a":1},{"a":2}]"#),
+        (
+            &format!("#tkfd1 refs\n{refs}"),
+            r#"[{"a":"abcdef"},{"a":"abcdef"}]"#,
+        ),
+        (
+            "#tkfd1 tbl\n{\"r\":\n#1[\"a\"]\n+[1]\n}\n",
+            r#"{"r":[{"a":1}]}"#,
+        ),
+    ] {
+        let trimmed = rendering.strip_suffix('\n').unwrap();
+        for text in [trimmed, rendering, &format!("{rendering}\n")] {
+            // A text that closes the document on its own line takes no second newline.
+            if text.ends_with("}\n\n") {
+                continue;
+            }
+            assert_eq!(ok(text).1, json, "{text:?}");
+        }
+    }
+}
+
+/// The tolerance is for the end of a finished document only.
+#[test]
+fn a_document_cut_after_its_block_is_still_refused() {
+    for cut in ["", "\n", "\n\n"] {
+        let text = format!("#tkfd1 tbl\n{{\"r\":\n#1[\"a\"]\n+[1]{cut}");
+        assert!(
+            matches!(err(&text), DecodeError::InvalidJson { .. }),
+            "{text:?}: {:?}",
+            err(&text)
+        );
+    }
+    // Two newlines past the end, or one in front of another block, are not a rendering.
+    assert_eq!(
+        malformed("#tkfd1 tbl\n\n#1[\"a\"]\n+[1]\n\n\n"),
+        (26, "a block header does not open with #")
     );
 }
 

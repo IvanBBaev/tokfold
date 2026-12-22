@@ -62,7 +62,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   and minified — except a passthrough
   rendering, which is the input itself and comes back as written — and for a JSON
   Lines input the array of its records, each record as the rendering holds it. It is not byte-exact and checks no checksum, since
-  a rendering carries none; only the archive gives the original bytes back. A text it
+  a rendering carries none; only the archive gives the original bytes back. The newline
+  a rendering ends in may be missing (a shell's `$(…)` trims it) or doubled (`echo`
+  adds one). A text it
   cannot decode exits `3` with the reason (`tokfold: cannot decode standard input as
   a rendering: unknown rendering tag "nope"`), and emits nothing.
   What `compress` prints for an input it *rejects* is that input unchanged, not a
