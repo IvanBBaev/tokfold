@@ -1126,7 +1126,7 @@ fn fraction(part: u64, whole: u64) -> Option<f64> {
 /// [`MAX_LABEL_CHARS`]. Every row is padded to the widest name, so an uncut one would
 /// set the width of the whole table, and a width past `u16::MAX` panics the formatter.
 fn label(name: &str) -> String {
-    let mut chars = name.chars().flat_map(char::escape_debug);
+    let mut chars = name.escape_debug();
     let mut label: String = chars.by_ref().take(MAX_LABEL_CHARS).collect();
     if chars.next().is_some() {
         label.push('…');

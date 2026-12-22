@@ -545,11 +545,16 @@ jobs:
 
           tokfold --version
           # Exercise the real path, not just --version: compress a document and
-          # confirm the round trip returns the original value tree.
-          printf '{"a":[{"x":1,"y":2},{"x":3,"y":4}]}' > sample.json
+          # confirm the round trip returns the original bytes. The document is
+          # large enough for a table to win, and the step insists that one did:
+          # a passthrough would test no encoder at all.
+          printf '[{"x":1,"y":2},{"x":3,"y":4},{"x":5,"y":6},{"x":7,"y":8},{"x":9,"y":10},{"x":11,"y":12}]' > sample.json
           tokfold compress --input sample.json --archive sample.tkfd > rendering.txt
           tokfold expand --input sample.tkfd > restored.json
           cmp sample.json restored.json
+          grep -q '^#tkfd1 grid' rendering.txt
+          tokfold expand --rendering --input rendering.txt > rebuilt.json
+          cmp sample.json rebuilt.json
 
           verdict="round trip verified on $TARGET${emulator:+ (under $emulator)}"
           echo "$verdict" > "smoke-$TARGET.verdict"
@@ -733,8 +738,9 @@ jobs:
           run --version
 
           # Exit code 0 and a real round trip.
-          printf '{"k":[{"a":1,"b":2},{"a":3,"b":4}]}' > in.json
-          run compress --input in.json --archive out.tkfd > /dev/null
+          printf '[{"x":1,"y":2},{"x":3,"y":4},{"x":5,"y":6},{"x":7,"y":8},{"x":9,"y":10},{"x":11,"y":12}]' > in.json
+          run compress --input in.json --archive out.tkfd > rendering.txt
+          grep -q '^#tkfd1 grid' rendering.txt
           run expand --input out.tkfd > back.json
           cmp in.json back.json
           echo "round trip through the launcher: ok"
