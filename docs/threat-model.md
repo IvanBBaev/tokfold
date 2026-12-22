@@ -243,7 +243,7 @@ code holds it today.
 | One large answer costs a batch its other answers | Once an answer does not fit, `BatchFrame` in `server.rs` keeps room for a refusal of every later member (the `a_batch_answers_every_member_by_id_once_the_refusals_fit` test). `0.0.1` keeps none, and the whole batch can become one id-less error. |
 | Two peers answering each other's errors without end | A message with a `result` or an `error` and no `method` is a JSON-RPC response and is dropped, whatever its id (`is_response` in `jsonrpc.rs`, applied by `handle_message` in `server.rs`; the `responses_are_never_answered` test). `0.0.1` answers one that carries an id with `-32600`. |
 | A misspelt or invented tool argument is silently ignored | Each tool refuses a key its schema does not declare with a tool error, `invalid_arguments`, naming at most `MAX_ECHO_BYTES` of it (`refuse_unknown` in `tools.rs`; the `an_argument_the_schema_does_not_declare_is_refused_by_name` test). `0.0.1` ignores the key. |
-| A client that stops reading | **Open.** Nothing in the code holds this one: the serve loop never reads while it writes, and that is recorded as a documented precondition rather than fixed (see *Known limitations*). Until 2026-10-14 this row carried the cross-reference alone, with no **Open**, so the legend above read it as a mitigation in code. |
+| A client that stops reading | **Open.** Nothing in the code holds this one: the serve loop never reads while it writes, and that is recorded as a documented precondition rather than fixed (see *Known limitations*). The server waits without using CPU or more memory, and the only session it stalls is that client's own. Until 2026-10-14 this row carried the cross-reference alone, with no **Open**, so the legend above read it as a mitigation in code. |
 
 The CLI reads its whole input into memory before the engine's size ceiling applies
 (`read_source` in `main.rs` uses `fs::read` or `read_to_end`). The 16 MiB ceiling
@@ -537,7 +537,14 @@ listed so that nobody mistakes any of them for an undiscovered defect.
   `stdio.rs`). The crate docs treat this as a documented precondition rather than a live
   bug, on the grounds that mainstream MCP client SDKs read a stdio server's output on
   a separate task (`crates/tokfold-mcp/src/lib.rs`, "What the transport expects of a
-  client").
+  client"). It is kept on purpose: the server holds at most one unread answer beyond
+  what the pipe takes, while an unbounded queue would let the peer grow its memory. Measured on
+  2026-12-23 on macOS, with the binary alone and behind the npm launcher (Node 22): the
+  blocked server used no CPU; a client that then read got every answer in order; closing
+  stdout or killing the client ended the server within 0.1 s; and so did `SIGTERM`.
+  Closing stdin alone does not end it until its output is read or closed. `SIGKILL` on
+  the launcher leaves the binary blocked until the client closes that pipe or exits.
+  Linux and Windows were not measured.
 - **Batches are accepted, and `ping` is answered** (measured: a two-`ping` batch
   returned a two-member array). Both are deliberate in the code the revision does not
   ask for: `handle_batch` walks a top-level array, and `dispatch` answers

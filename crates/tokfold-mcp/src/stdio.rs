@@ -84,7 +84,9 @@ pub const MAX_LINE_BYTES: usize = crate::MAX_MESSAGE_BYTES;
 /// deadlock, and it takes no giant payload to get there: once the accumulated replies
 /// fill the stdout pipe the server blocks in `write_all` and stops draining stdin, and
 /// the client then blocks in its own write once the stdin pipe and this loop's 8 KiB
-/// read buffer are full as well. Neither side moves again. The threshold is therefore
+/// read buffer are full as well. Neither side moves until the client reads or closes
+/// stdout. If it reads, the loop goes on where it stopped and every answer arrives in
+/// order; if it closes, the session ends with `Ok`. The threshold is therefore
 /// what those buffers hold together — the replies in one pipe plus the requests in the
 /// other and in the reader — not one large message. Measured on macOS against
 /// [`serve_stdio`] in a spawned process, with an unbuffered writer sending
@@ -364,7 +366,10 @@ mod tests {
         clippy::indexing_slicing
     )]
 
+    use std::collections::VecDeque;
     use std::io::{self, Cursor, Write};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::thread;
 
     use super::{Line, MAX_LINE_BYTES, read_line, recover_id, serve};
     use crate::jsonrpc::Id;
@@ -655,6 +660,126 @@ mod tests {
             pipe.attempts, 1,
             "the loop kept writing after the disconnect"
         );
+    }
+
+    #[derive(Default)]
+    struct PipeState {
+        bytes: VecDeque<u8>,
+        /// A writer found the pipe full and waits for a reader.
+        blocked: bool,
+        /// Either end is gone.
+        closed: bool,
+    }
+
+    type Pipe = Arc<(Mutex<PipeState>, Condvar)>;
+
+    /// One end of an in-memory pipe that holds `CAPACITY` bytes. Unlike a pipe of the
+    /// system, it can say that its writer is blocked, so a test need not guess by time.
+    struct PipeEnd(Pipe);
+
+    /// Waits until the writer is blocked or an end is gone; `true` if it is blocked.
+    fn writer_blocks(pipe: &Pipe) -> bool {
+        let (state, changed) = &**pipe;
+        let state = changed
+            .wait_while(state.lock().unwrap(), |s| !s.blocked && !s.closed)
+            .unwrap();
+        state.blocked
+    }
+
+    impl PipeEnd {
+        const CAPACITY: usize = 512;
+
+        fn pair() -> (Self, Self) {
+            let shared = Arc::default();
+            (Self(Arc::clone(&shared)), Self(shared))
+        }
+    }
+
+    impl io::Read for PipeEnd {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let (state, changed) = &*self.0;
+            let mut state = changed
+                .wait_while(state.lock().unwrap(), |s| s.bytes.is_empty() && !s.closed)
+                .unwrap();
+            let read = state.bytes.read(buffer)?;
+            drop(state);
+            changed.notify_all();
+            Ok(read)
+        }
+    }
+
+    impl Write for PipeEnd {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let (state, changed) = &*self.0;
+            let mut state = state.lock().unwrap();
+            while state.bytes.len() == Self::CAPACITY && !state.closed {
+                state.blocked = true;
+                changed.notify_all();
+                state = changed.wait(state).unwrap();
+            }
+            state.blocked = false;
+            if state.closed {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            let written = bytes.len().min(Self::CAPACITY - state.bytes.len());
+            state.bytes.extend(&bytes[..written]);
+            drop(state);
+            changed.notify_all();
+            Ok(written)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for PipeEnd {
+        fn drop(&mut self) {
+            let (state, changed) = &*self.0;
+            if let Ok(mut state) = state.lock() {
+                state.closed = true;
+            }
+            changed.notify_all();
+        }
+    }
+
+    #[test]
+    fn a_client_that_reads_late_gets_every_answer_in_order() {
+        // The client writes and does not read, so both pipes fill and both sides wait.
+        // Nothing is read before that point, so the answers checked below are the ones a
+        // session delivers after it was stuck.
+        const CALLS: usize = 200;
+        let (stdin, mut client_writes) = PipeEnd::pair();
+        let requests = Arc::clone(&stdin.0);
+        let (client_reads, stdout) = PipeEnd::pair();
+        let server = thread::spawn(move || {
+            serve(
+                io::BufReader::with_capacity(64, stdin),
+                io::BufWriter::new(stdout),
+                &mut Server::new(),
+            )
+        });
+        let client = thread::spawn(move || {
+            for id in 0..CALLS {
+                writeln!(
+                    client_writes,
+                    r#"{{"jsonrpc":"2.0","id":{id},"method":"ping"}}"#
+                )?;
+            }
+            // Returning drops `client_writes`: the client closes stdin.
+            io::Result::Ok(())
+        });
+
+        assert!(writer_blocks(&client_reads.0), "the server never blocked");
+        assert!(writer_blocks(&requests), "the client never blocked");
+
+        let output = io::read_to_string(client_reads).unwrap();
+        client.join().unwrap().unwrap();
+        server.join().unwrap().unwrap();
+        let answers = lines(&output);
+        assert_eq!(answers.len(), CALLS);
+        for (id, answer) in answers.iter().enumerate() {
+            assert!(answer.contains(&format!(r#""id":{id},"#)), "{id}: {answer}");
+        }
     }
 
     #[test]

@@ -373,9 +373,17 @@ once its replies fill the stdout pipe the server blocks in its write and stops d
 stdin, and the client blocks in its own write once the stdin pipe and the server's
 8 KiB read buffer are full too. The threshold is what those buffers hold together, not
 a large payload: on macOS, with each call a 41-byte `ping` line answered with a 144-byte line,
-2,195 pipelined calls completed and 2,200 deadlocked. Making the loop read and write concurrently would mean a second thread or
-an async runtime in a crate that is deliberately sans-io and dependency-free, so the
-requirement is documented rather than designed away.
+2,195 pipelined calls completed and 2,200 deadlocked. A client whose stdin is
+non-blocking met it at 945 calls, about 40 KB of requests, so do not rely on a number.
+
+The wait uses no CPU and loses nothing. When the client starts reading, it gets every
+answer in order. If it closes stdin first, the server still answers each request already
+written and then exits 0, but only as its stdout is read: a client that will not read
+the rest has to close stdout too, or send `SIGTERM`. Closing stdout, or the client's
+death, ends a waiting server at once.
+
+A writer thread would not remove the requirement. With a bounded queue it moves the
+limit; with an unbounded one, a client that never reads makes the server's memory grow.
 
 One frame limit applies in both directions: 32 MiB is the largest message the transport
 will read *and* the largest it will write, measured the same way on both sides — on the
