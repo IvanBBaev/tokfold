@@ -66,7 +66,7 @@ for the command line.
   the digest to match (`tokfold-core`'s `format` module docs).
 
 This README describes what the project *is* and what it *refuses to claim*. It
-contains no benchmark numbers on purpose — see [Benchmarks](#benchmarks).
+quotes no benchmark numbers on purpose — see [Benchmarks](#benchmarks).
 
 ---
 
@@ -245,14 +245,25 @@ project will never claim that it does.
 
 ## Benchmarks
 
-**None published yet.** Numbers will ship with a versioned public corpus and a
-reproducible harness.
+[`bench/ratio/`](bench/ratio/README.md) holds a versioned synthetic corpus and a
+script that measures bytes and tokens before and after, per document and profile:
 
-Until that corpus and harness exist, any ratio, latency, or "cuts tokens by N%"
-figure would be a number nobody could reproduce — which is exactly the marketing
-dishonesty this project positions itself against. So there are zero performance
-numbers in this README, and that is deliberate. When numbers arrive, they will
-arrive with the corpus and the code to regenerate them.
+```sh
+cargo build --release -p tokfold-cli --features tiktoken
+node bench/ratio/bench.mjs
+```
+
+The results, per document, are in [`expected.json`](bench/ratio/expected.json). In
+corpus version 1, lists of uniform records shrink. A configuration object, rows of
+integers, random strings and prose inside JSON gain nothing beyond minification, and
+plain text is declined. Under `balanced`, two documents (sparse records and a two-row
+list) cost **more** `o200k` tokens than the minified JSON they replace, because tokfold
+picks an encoder by its own estimate.
+
+There is no headline number: an average would only describe the mix of documents
+chosen. The corpus is synthetic, so its ratios say nothing about your workload;
+`tokfold bench` measures that. `o200k` is a GPT vocabulary, not Claude's. Latency is
+not reported, because it depends on the machine.
 
 ---
 

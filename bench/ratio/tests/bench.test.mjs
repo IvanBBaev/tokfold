@@ -1,0 +1,117 @@
+// Tests of the corpus, the report and bench.mjs, the last against a fake tokfold.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { CORPUS_VERSION, SEED, buildCorpus, corpusHash } from "../lib/corpus.mjs";
+import { change, differences, outcome } from "../lib/report.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BENCH = path.join(HERE, "..", "bench.mjs");
+const FAKE = path.join(HERE, "fake-tokfold.mjs");
+const EXPECTED = JSON.parse(fs.readFileSync(path.join(HERE, "..", "expected.json"), "utf8"));
+
+function tmp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tokfold-ratio-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function bench(dir, args = [], mode = "") {
+  const r = spawnSync(process.execPath, [BENCH, "--tokfold", FAKE, "--out", dir, "--expected", path.join(dir, "expected.json"), ...args], {
+    encoding: "utf8",
+    env: { ...process.env, FAKE_MODE: mode },
+  });
+  const file = path.join(dir, "results.json");
+  return { ...r, results: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null };
+}
+
+test("the corpus is reproducible and matches the committed expected results", () => {
+  const docs = buildCorpus();
+  assert.equal(corpusHash(docs), corpusHash(buildCorpus()));
+  assert.notEqual(corpusHash(docs), corpusHash(buildCorpus(SEED + 1)));
+  assert.equal(new Set(docs.map((d) => d.id)).size, docs.length);
+  // If this fails, the corpus changed: raise CORPUS_VERSION and run --update.
+  assert.deepEqual([CORPUS_VERSION, corpusHash(docs)], [EXPECTED.corpus.version, EXPECTED.corpus.sha256]);
+  assert.equal(EXPECTED.tokenizer, "o200k");
+});
+
+test("documents are the format their id claims, and pairs hold the same data", () => {
+  const byId = new Map(buildCorpus().map((d) => [d.id, d.text]));
+  for (const [id, text] of byId) {
+    if (id === "prose" || id === "text-log") assert.throws(() => JSON.parse(text));
+    else if (id.endsWith("-jsonl")) for (const line of text.trimEnd().split("\n")) JSON.parse(line);
+    else JSON.parse(text);
+    if (id.endsWith("-min") && byId.has(id.replace("-min", "-pretty"))) {
+      assert.deepEqual(JSON.parse(text), JSON.parse(byId.get(id.replace("-min", "-pretty"))));
+    }
+  }
+});
+
+test("a change keeps its sign and is never rounded to zero", () => {
+  assert.equal(change(100, 100), "0%");
+  assert.equal(change(200, 100), "-50.0%");
+  assert.equal(change(100, 103), "+3.0%");
+  assert.equal(change(100000, 99999), "-<0.1%");
+});
+
+test("outcomes are told apart", () => {
+  const o = (encoder, tokensBefore, tokensAfter) => outcome({ encoder, tokensBefore, tokensAfter });
+  assert.equal(o(null, null, null), "declined");
+  assert.equal(o("passthrough", 5, 5), "passthrough");
+  assert.equal(o("grid", 5, 6), "loss");
+  assert.equal(o("grid", 5, 5), "even");
+  assert.equal(o("grid", 5, 4), "smaller");
+});
+
+test("a difference names the document and profile", () => {
+  const row = (n) => ({ results: [{ document: "d", profile: "p", tokensAfter: n }] });
+  assert.deepEqual(differences(row(1), row(1)), []);
+  assert.deepEqual(differences(row(1), row(2)), ["results.d/p.tokensAfter: expected 1, got 2"]);
+  assert.equal(differences(row(1), { results: [] }).length, 1);
+});
+
+test("two runs write the same bytes, with losses and declined inputs shown", (t) => {
+  const [a, b] = [tmp(t), tmp(t)];
+  const r = bench(a);
+  assert.equal(r.status, 0, r.stderr);
+  bench(b);
+  for (const f of ["results.json", "report.md"]) assert.equal(fs.readFileSync(path.join(a, f), "utf8"), fs.readFileSync(path.join(b, f), "utf8"));
+  assert.equal(r.results.tokenizer, "o200k");
+  assert.equal(r.results.provenance.tokfoldVersion, "tokfold 9.9.9");
+  assert.match(r.stdout, /\| small-object \| 37 \| \*\*39 \(grid, \+5\.4%\) LOSS\*\*/);
+  assert.match(r.stdout, /\| prose \| not counted \| declined \|/);
+});
+
+test("--check passes on the same results and exits 1 on drift", (t) => {
+  const dir = tmp(t);
+  assert.equal(bench(dir, ["--update"]).status, 0);
+  const same = bench(dir, ["--check"]);
+  assert.equal(same.status, 0, same.stderr);
+  const drift = bench(dir, ["--check"], "drift");
+  assert.equal(drift.status, 1);
+  assert.match(drift.stderr, /drift: results\.uniform-min\/balanced\.tokensAfter: expected \d+, got \d+/);
+});
+
+test("a build without tiktoken is counted with the heuristic, and never checked against o200k", (t) => {
+  const dir = tmp(t);
+  bench(dir, ["--update"]);
+  const r = bench(dir, [], "no-tiktoken");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.results.tokenizer, "heuristic");
+  assert.match(r.stdout, /tokens counted by: heuristic/);
+  assert.equal(bench(dir, ["--check"], "no-tiktoken").status, 2);
+  assert.equal(bench(dir, ["--tokenizer", "o200k"], "no-tiktoken").status, 2);
+});
+
+test("a failure other than a rejected input stops the run", (t) => {
+  const r = bench(tmp(t), [], "broken");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /something else went wrong/);
+  assert.equal(r.results, null);
+});

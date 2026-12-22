@@ -856,6 +856,12 @@ released says so, and names what `0.0.1` does in the same case.
 
 ### Added
 
+- **A ratio benchmark, `bench/ratio/`.** A versioned synthetic corpus of 25 documents and
+  a dependency-free Node script that reports bytes and tokens before and after, per
+  document and profile, with losses, passthroughs and declined inputs shown. `--check`
+  compares a run with the committed `expected.json`. Two documents cost more `o200k`
+  tokens under `balanced` than their input (+7.6% and +10.5%): the gate prices with the
+  heuristic estimate, which saw a saving. Latency is not reported.
 - **`tokfold hook --log PATH`: what the hook did, one JSON line per tool call.**
   The savings a user got were visible only by running `bench` afterwards. With `--log`
   each run appends `{"tool", "outcome", "encoder", "bytesBefore", "bytesAfter",

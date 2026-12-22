@@ -1,0 +1,82 @@
+# Ratio benchmark
+
+Measures bytes and tokens before and after tokfold, for each document of a
+synthetic corpus and each profile. It shows which shapes shrink, which are left
+alone, and which get longer.
+
+## Running it
+
+```sh
+cargo build --release -p tokfold-cli --features tiktoken
+node bench/ratio/bench.mjs            # print the tables, write target/ratio/
+node bench/ratio/bench.mjs --check    # also compare with expected.json; exit 1 on drift
+```
+
+It needs Node 18.3 or later and no packages. `--help` lists every option.
+
+A run writes the following to `--out` (default `target/ratio/`, ignored by git):
+
+- `report.md`: the tables printed on standard output;
+- `results.json`: the same numbers, with the corpus version and hash, the
+  tokenizer, the tokfold version, the binary's SHA-256, and the repository HEAD
+  with whether the tree was dirty. HEAD is the checkout the script ran in; nothing
+  proves the binary was built from it;
+- `corpus/`: the exact input documents.
+
+The output has no timestamp: the same binary and checkout give the same bytes.
+
+## What the numbers do not say
+
+- **The corpus is synthetic.** The ratios describe these documents and say nothing
+  about any given workload. `tokfold bench` measures your own transcripts.
+- **The tokenizer is not Claude's.** `o200k` is a GPT vocabulary. Claude's token
+  counts differ, and a small gain or loss here may be the opposite there.
+- **There is no headline number.** An average would only describe the mix of
+  documents chosen for the corpus.
+- **There are no latency numbers.** They depend on the machine, so they could not be
+  checked against a committed file.
+- **Fewer tokens is not better understanding.** `bench/comprehension` tests whether
+  models read the renderings.
+
+## Reading the tables
+
+Each cell gives the size after, the encoder that won and the change.
+
+- `passthrough`: no encoder passed tokfold's gate, so the text is unchanged.
+- `declined`: the input is not JSON or JSON Lines. `compress` forwards it unchanged;
+  `stats` gives no token counts for it, so none are shown.
+- `LOSS`: the rendering is larger than the input. In tokens this can happen because
+  tokfold picks an encoder by its own estimate, not by `o200k`.
+
+The `-min` and `-pretty` documents of a pair hold the same data. For pretty-printed
+input much of the saving is plain minification, which any JSON library can do: the
+`conservative` column shows that part.
+
+A build without the `tiktoken` feature cannot count `o200k` tokens. The run then
+uses tokfold's own estimate and says so in the report. `--check` refuses to compare
+the two.
+
+## The corpus
+
+`lib/corpus.mjs` builds it from a fixed seed and word lists. It holds no data from
+any real system or person. It covers tool results (from the comprehension harness),
+uniform and sparse records, nested objects, a deep configuration object, lists of
+unrelated shapes, integer rows, repeated long strings, JSON Lines logs, random
+strings, small payloads, prose and a plain text log.
+
+`expected.json` holds the corpus version and hash, the tokenizer and every result.
+It leaves out the binary hash, version and commit, which change without changing a
+result.
+
+- After an intended encoder change, run with `--update` and review the diff.
+- After any change to the corpus, also raise `CORPUS_VERSION`. Results from
+  different corpus versions are not comparable.
+
+## Tests
+
+```sh
+node --test bench/ratio/tests/*.test.mjs
+```
+
+They use a fake `tokfold`, so they need no build. One test checks that the corpus
+still matches the hash in `expected.json`.

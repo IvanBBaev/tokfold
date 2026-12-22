@@ -1,0 +1,912 @@
+{
+  "corpus": {
+    "version": 1,
+    "seed": 20261223,
+    "sha256": "04ce9a21f4fcea72000241c93a431c4927c4772521351f4a47c4e0d1af0877b7",
+    "documents": [
+      {
+        "id": "tool-describe-pretty",
+        "shape": "tool result, a few optional fields",
+        "bytes": 2840,
+        "sha256": "dd4d2d2c89d0ae54f2ac1f535f21732d04168369fb605ff94f80900c02d72c61"
+      },
+      {
+        "id": "tool-query-min",
+        "shape": "tool result, a few optional fields",
+        "bytes": 9273,
+        "sha256": "999516448d97310f23cb605401aa0ceba5d6dac27192bc3fc4f7476e24d5ca15"
+      },
+      {
+        "id": "tool-inventory-pretty",
+        "shape": "tool result, a few optional fields",
+        "bytes": 6328,
+        "sha256": "74e8bbc415110875f33631f669e971ddd56da34e38db8035f26c674a5aa032f4"
+      },
+      {
+        "id": "tool-audit-min",
+        "shape": "tool result, a few optional fields",
+        "bytes": 5251,
+        "sha256": "09b7c4bbc50a32b0caec342cda7ac196149658cda9c28a4df0060dc09a9106de"
+      },
+      {
+        "id": "uniform-min",
+        "shape": "uniform records",
+        "bytes": 8035,
+        "sha256": "98b0465f226723a6aca0509b9499ef4146f1ed7302f745f16ad7ea40d4c39ab0"
+      },
+      {
+        "id": "uniform-pretty",
+        "shape": "uniform records",
+        "bytes": 10916,
+        "sha256": "f920284bec2bbcfdde936ae224e1abf7d0447a8f230bb2c0770ef9e59dc46b7c"
+      },
+      {
+        "id": "sparse-min",
+        "shape": "sparse records",
+        "bytes": 2779,
+        "sha256": "9dbf5ccd8a3914b3b702799691add99e883fe1c406daf772827c56950d231a99"
+      },
+      {
+        "id": "sparse-pretty",
+        "shape": "sparse records",
+        "bytes": 4190,
+        "sha256": "4b1536b628456fdf6898dd8e6efbe8664690111295f90f265fc33a02831a3eb9"
+      },
+      {
+        "id": "nested-min",
+        "shape": "nested objects",
+        "bytes": 5600,
+        "sha256": "cb5577df84c94deaed08349527f6c0ef01533530fb0ac6e9de27e8a789c74bca"
+      },
+      {
+        "id": "nested-pretty",
+        "shape": "nested objects",
+        "bytes": 10445,
+        "sha256": "243b44659e85c794bd00932529f41beee411842df66891b414fc88aac59b0739"
+      },
+      {
+        "id": "config-min",
+        "shape": "one deep object",
+        "bytes": 607,
+        "sha256": "d6cf2b9b53f69f8631263e781eb8a1741694f530aee55e19f993e43a2388e70d"
+      },
+      {
+        "id": "config-pretty",
+        "shape": "one deep object",
+        "bytes": 858,
+        "sha256": "6814a7c787d368da3258b8b1a826c9bd18892afd93e5d2765daeb93168ab600a"
+      },
+      {
+        "id": "mixed-min",
+        "shape": "list of unrelated shapes",
+        "bytes": 1432,
+        "sha256": "a2f3c20cc824fcaffa61af6602a23659908337f36b82375100567969ff489509"
+      },
+      {
+        "id": "matrix-min",
+        "shape": "rows of integers",
+        "bytes": 1658,
+        "sha256": "d16bdce621f95fec353f7979fe1de81a62fe6e8a29503163b6e1b0dea4f2969a"
+      },
+      {
+        "id": "repeated-min",
+        "shape": "repeated long strings",
+        "bytes": 8760,
+        "sha256": "d8cc5445c8c165114d91e32a5f03b7f6db986233403bcc4cb72e0133956d4675"
+      },
+      {
+        "id": "logs-jsonl",
+        "shape": "JSON Lines, one shape",
+        "bytes": 9690,
+        "sha256": "eb1e4e14fd2226674c78ba5306843185ae3e60fa92503d0e5818300564646cfb"
+      },
+      {
+        "id": "logs-mixed-jsonl",
+        "shape": "JSON Lines, three shapes",
+        "bytes": 7176,
+        "sha256": "e3b63bd65d8af46a6f581ce22ca8fa0af95a298729e59ccd9b6b45c8d4f4031c"
+      },
+      {
+        "id": "entropy-strings-min",
+        "shape": "list of random strings",
+        "bytes": 2681,
+        "sha256": "4d2ed2101c5e87cac8fc05420958eeeb854379b9042aa94f40ab4b8441495755"
+      },
+      {
+        "id": "entropy-records-min",
+        "shape": "records of random strings",
+        "bytes": 6451,
+        "sha256": "26e8f0188ceda05ea28504b29b2bdf56a6d8b47c64fdda0b5ed281def42b7725"
+      },
+      {
+        "id": "small-object",
+        "shape": "small payload",
+        "bytes": 37,
+        "sha256": "7d884ce69e38f337808d7e026ce364bf5dbf2ab2164f4fd1e25aabb8502f8dcd"
+      },
+      {
+        "id": "small-error",
+        "shape": "small payload",
+        "bytes": 51,
+        "sha256": "28832d382ba2fa3155fc0f99f9f4eb6d00ed6d0acbf549cc75e16133a602a359"
+      },
+      {
+        "id": "small-list",
+        "shape": "small payload",
+        "bytes": 49,
+        "sha256": "f048b2fe889e8df30d195a7ef6dd9f0ffa850e25b28a02ae996898799b3b1768"
+      },
+      {
+        "id": "prose-in-json",
+        "shape": "text inside one JSON string",
+        "bytes": 2583,
+        "sha256": "9f5548e64c12a2fdde4e42141b5a699c6515d5b6509859e1cebdec4f9192875d"
+      },
+      {
+        "id": "prose",
+        "shape": "plain text",
+        "bytes": 2657,
+        "sha256": "d20e265fba1040f0d2d538c957c2feb8149888e2e0b7efd9a26867293466bfc2"
+      },
+      {
+        "id": "text-log",
+        "shape": "plain text log",
+        "bytes": 4059,
+        "sha256": "7d6a7c7c8256bcdc1fbcee6401f83cf16ddeb03a72fe8d70a15ccea9d847a563"
+      }
+    ]
+  },
+  "tokenizer": "o200k",
+  "results": [
+    {
+      "document": "tool-describe-pretty",
+      "profile": "conservative",
+      "outcome": "smaller",
+      "encoder": "minify",
+      "bytesBefore": 2840,
+      "bytesAfter": 1924,
+      "tokensBefore": 821,
+      "tokensAfter": 497
+    },
+    {
+      "document": "tool-describe-pretty",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 2840,
+      "bytesAfter": 1016,
+      "tokensBefore": 821,
+      "tokensAfter": 305
+    },
+    {
+      "document": "tool-describe-pretty",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 2840,
+      "bytesAfter": 1016,
+      "tokensBefore": 821,
+      "tokensAfter": 305
+    },
+    {
+      "document": "tool-query-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 9273,
+      "bytesAfter": 9273,
+      "tokensBefore": 2737,
+      "tokensAfter": 2737
+    },
+    {
+      "document": "tool-query-min",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 9273,
+      "bytesAfter": 5159,
+      "tokensBefore": 2737,
+      "tokensAfter": 1980
+    },
+    {
+      "document": "tool-query-min",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "refs",
+      "bytesBefore": 9273,
+      "bytesAfter": 4834,
+      "tokensBefore": 2737,
+      "tokensAfter": 2030
+    },
+    {
+      "document": "tool-inventory-pretty",
+      "profile": "conservative",
+      "outcome": "smaller",
+      "encoder": "minify",
+      "bytesBefore": 6328,
+      "bytesAfter": 4238,
+      "tokensBefore": 2141,
+      "tokensAfter": 1378
+    },
+    {
+      "document": "tool-inventory-pretty",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 6328,
+      "bytesAfter": 2144,
+      "tokensBefore": 2141,
+      "tokensAfter": 864
+    },
+    {
+      "document": "tool-inventory-pretty",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 6328,
+      "bytesAfter": 2144,
+      "tokensBefore": 2141,
+      "tokensAfter": 864
+    },
+    {
+      "document": "tool-audit-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 5251,
+      "bytesAfter": 5251,
+      "tokensBefore": 1865,
+      "tokensAfter": 1865
+    },
+    {
+      "document": "tool-audit-min",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 5251,
+      "bytesAfter": 3072,
+      "tokensBefore": 1865,
+      "tokensAfter": 1391
+    },
+    {
+      "document": "tool-audit-min",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 5251,
+      "bytesAfter": 3072,
+      "tokensBefore": 1865,
+      "tokensAfter": 1391
+    },
+    {
+      "document": "uniform-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 8035,
+      "bytesAfter": 8035,
+      "tokensBefore": 2740,
+      "tokensAfter": 2740
+    },
+    {
+      "document": "uniform-min",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 8035,
+      "bytesAfter": 4261,
+      "tokensBefore": 2740,
+      "tokensAfter": 1798
+    },
+    {
+      "document": "uniform-min",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "refs",
+      "bytesBefore": 8035,
+      "bytesAfter": 4079,
+      "tokensBefore": 2740,
+      "tokensAfter": 1824
+    },
+    {
+      "document": "uniform-pretty",
+      "profile": "conservative",
+      "outcome": "smaller",
+      "encoder": "minify",
+      "bytesBefore": 10916,
+      "bytesAfter": 8046,
+      "tokensBefore": 4179,
+      "tokensAfter": 2746
+    },
+    {
+      "document": "uniform-pretty",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 10916,
+      "bytesAfter": 4261,
+      "tokensBefore": 4179,
+      "tokensAfter": 1798
+    },
+    {
+      "document": "uniform-pretty",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "refs",
+      "bytesBefore": 10916,
+      "bytesAfter": 4079,
+      "tokensBefore": 4179,
+      "tokensAfter": 1824
+    },
+    {
+      "document": "sparse-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 2779,
+      "bytesAfter": 2779,
+      "tokensBefore": 851,
+      "tokensAfter": 851
+    },
+    {
+      "document": "sparse-min",
+      "profile": "balanced",
+      "outcome": "loss",
+      "encoder": "tabular",
+      "bytesBefore": 2779,
+      "bytesAfter": 2749,
+      "tokensBefore": 851,
+      "tokensAfter": 916
+    },
+    {
+      "document": "sparse-min",
+      "profile": "aggressive",
+      "outcome": "loss",
+      "encoder": "tabular",
+      "bytesBefore": 2779,
+      "bytesAfter": 2749,
+      "tokensBefore": 851,
+      "tokensAfter": 916
+    },
+    {
+      "document": "sparse-pretty",
+      "profile": "conservative",
+      "outcome": "smaller",
+      "encoder": "minify",
+      "bytesBefore": 4190,
+      "bytesAfter": 2790,
+      "tokensBefore": 1575,
+      "tokensAfter": 857
+    },
+    {
+      "document": "sparse-pretty",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "tabular",
+      "bytesBefore": 4190,
+      "bytesAfter": 2749,
+      "tokensBefore": 1575,
+      "tokensAfter": 916
+    },
+    {
+      "document": "sparse-pretty",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "tabular",
+      "bytesBefore": 4190,
+      "bytesAfter": 2749,
+      "tokensBefore": 1575,
+      "tokensAfter": 916
+    },
+    {
+      "document": "nested-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 5600,
+      "bytesAfter": 5600,
+      "tokensBefore": 1550,
+      "tokensAfter": 1550
+    },
+    {
+      "document": "nested-min",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 5600,
+      "bytesAfter": 3409,
+      "tokensBefore": 1550,
+      "tokensAfter": 978
+    },
+    {
+      "document": "nested-min",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 5600,
+      "bytesAfter": 3409,
+      "tokensBefore": 1550,
+      "tokensAfter": 978
+    },
+    {
+      "document": "nested-pretty",
+      "profile": "conservative",
+      "outcome": "smaller",
+      "encoder": "minify",
+      "bytesBefore": 10445,
+      "bytesAfter": 5611,
+      "tokensBefore": 3134,
+      "tokensAfter": 1556
+    },
+    {
+      "document": "nested-pretty",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 10445,
+      "bytesAfter": 3409,
+      "tokensBefore": 3134,
+      "tokensAfter": 978
+    },
+    {
+      "document": "nested-pretty",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 10445,
+      "bytesAfter": 3409,
+      "tokensBefore": 3134,
+      "tokensAfter": 978
+    },
+    {
+      "document": "config-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 607,
+      "bytesAfter": 607,
+      "tokensBefore": 165,
+      "tokensAfter": 165
+    },
+    {
+      "document": "config-min",
+      "profile": "balanced",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 607,
+      "bytesAfter": 607,
+      "tokensBefore": 165,
+      "tokensAfter": 165
+    },
+    {
+      "document": "config-min",
+      "profile": "aggressive",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 607,
+      "bytesAfter": 607,
+      "tokensBefore": 165,
+      "tokensAfter": 165
+    },
+    {
+      "document": "config-pretty",
+      "profile": "conservative",
+      "outcome": "smaller",
+      "encoder": "minify",
+      "bytesBefore": 858,
+      "bytesAfter": 618,
+      "tokensBefore": 270,
+      "tokensAfter": 171
+    },
+    {
+      "document": "config-pretty",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "minify",
+      "bytesBefore": 858,
+      "bytesAfter": 618,
+      "tokensBefore": 270,
+      "tokensAfter": 171
+    },
+    {
+      "document": "config-pretty",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "minify",
+      "bytesBefore": 858,
+      "bytesAfter": 618,
+      "tokensBefore": 270,
+      "tokensAfter": 171
+    },
+    {
+      "document": "mixed-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 1432,
+      "bytesAfter": 1432,
+      "tokensBefore": 353,
+      "tokensAfter": 353
+    },
+    {
+      "document": "mixed-min",
+      "profile": "balanced",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 1432,
+      "bytesAfter": 1432,
+      "tokensBefore": 353,
+      "tokensAfter": 353
+    },
+    {
+      "document": "mixed-min",
+      "profile": "aggressive",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 1432,
+      "bytesAfter": 1432,
+      "tokensBefore": 353,
+      "tokensAfter": 353
+    },
+    {
+      "document": "matrix-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 1658,
+      "bytesAfter": 1658,
+      "tokensBefore": 940,
+      "tokensAfter": 940
+    },
+    {
+      "document": "matrix-min",
+      "profile": "balanced",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 1658,
+      "bytesAfter": 1658,
+      "tokensBefore": 940,
+      "tokensAfter": 940
+    },
+    {
+      "document": "matrix-min",
+      "profile": "aggressive",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 1658,
+      "bytesAfter": 1658,
+      "tokensBefore": 940,
+      "tokensAfter": 940
+    },
+    {
+      "document": "repeated-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 8760,
+      "bytesAfter": 8760,
+      "tokensBefore": 2717,
+      "tokensAfter": 2717
+    },
+    {
+      "document": "repeated-min",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 8760,
+      "bytesAfter": 7323,
+      "tokensBefore": 2717,
+      "tokensAfter": 2412
+    },
+    {
+      "document": "repeated-min",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "refs",
+      "bytesBefore": 8760,
+      "bytesAfter": 1389,
+      "tokensBefore": 2717,
+      "tokensAfter": 606
+    },
+    {
+      "document": "logs-jsonl",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 9690,
+      "bytesAfter": 9690,
+      "tokensBefore": 3075,
+      "tokensAfter": 3075
+    },
+    {
+      "document": "logs-jsonl",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "jsonl",
+      "bytesBefore": 9690,
+      "bytesAfter": 6392,
+      "tokensBefore": 3075,
+      "tokensAfter": 2296
+    },
+    {
+      "document": "logs-jsonl",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "jsonl",
+      "bytesBefore": 9690,
+      "bytesAfter": 6392,
+      "tokensBefore": 3075,
+      "tokensAfter": 2296
+    },
+    {
+      "document": "logs-mixed-jsonl",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 7176,
+      "bytesAfter": 7176,
+      "tokensBefore": 2472,
+      "tokensAfter": 2472
+    },
+    {
+      "document": "logs-mixed-jsonl",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "jsonl",
+      "bytesBefore": 7176,
+      "bytesAfter": 6675,
+      "tokensBefore": 2472,
+      "tokensAfter": 2424
+    },
+    {
+      "document": "logs-mixed-jsonl",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "jsonl",
+      "bytesBefore": 7176,
+      "bytesAfter": 6675,
+      "tokensBefore": 2472,
+      "tokensAfter": 2424
+    },
+    {
+      "document": "entropy-strings-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 2681,
+      "bytesAfter": 2681,
+      "tokensBefore": 1763,
+      "tokensAfter": 1763
+    },
+    {
+      "document": "entropy-strings-min",
+      "profile": "balanced",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 2681,
+      "bytesAfter": 2681,
+      "tokensBefore": 1763,
+      "tokensAfter": 1763
+    },
+    {
+      "document": "entropy-strings-min",
+      "profile": "aggressive",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 2681,
+      "bytesAfter": 2681,
+      "tokensBefore": 1763,
+      "tokensAfter": 1763
+    },
+    {
+      "document": "entropy-records-min",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 6451,
+      "bytesAfter": 6451,
+      "tokensBefore": 3777,
+      "tokensAfter": 3777
+    },
+    {
+      "document": "entropy-records-min",
+      "profile": "balanced",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 6451,
+      "bytesAfter": 5852,
+      "tokensBefore": 3777,
+      "tokensAfter": 3638
+    },
+    {
+      "document": "entropy-records-min",
+      "profile": "aggressive",
+      "outcome": "smaller",
+      "encoder": "grid",
+      "bytesBefore": 6451,
+      "bytesAfter": 5852,
+      "tokensBefore": 3777,
+      "tokensAfter": 3638
+    },
+    {
+      "document": "small-object",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 37,
+      "bytesAfter": 37,
+      "tokensBefore": 13,
+      "tokensAfter": 13
+    },
+    {
+      "document": "small-object",
+      "profile": "balanced",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 37,
+      "bytesAfter": 37,
+      "tokensBefore": 13,
+      "tokensAfter": 13
+    },
+    {
+      "document": "small-object",
+      "profile": "aggressive",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 37,
+      "bytesAfter": 37,
+      "tokensBefore": 13,
+      "tokensAfter": 13
+    },
+    {
+      "document": "small-error",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 51,
+      "bytesAfter": 51,
+      "tokensBefore": 13,
+      "tokensAfter": 13
+    },
+    {
+      "document": "small-error",
+      "profile": "balanced",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 51,
+      "bytesAfter": 51,
+      "tokensBefore": 13,
+      "tokensAfter": 13
+    },
+    {
+      "document": "small-error",
+      "profile": "aggressive",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 51,
+      "bytesAfter": 51,
+      "tokensBefore": 13,
+      "tokensAfter": 13
+    },
+    {
+      "document": "small-list",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 49,
+      "bytesAfter": 49,
+      "tokensBefore": 19,
+      "tokensAfter": 19
+    },
+    {
+      "document": "small-list",
+      "profile": "balanced",
+      "outcome": "loss",
+      "encoder": "grid",
+      "bytesBefore": 49,
+      "bytesAfter": 47,
+      "tokensBefore": 19,
+      "tokensAfter": 21
+    },
+    {
+      "document": "small-list",
+      "profile": "aggressive",
+      "outcome": "loss",
+      "encoder": "grid",
+      "bytesBefore": 49,
+      "bytesAfter": 47,
+      "tokensBefore": 19,
+      "tokensAfter": 21
+    },
+    {
+      "document": "prose-in-json",
+      "profile": "conservative",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 2583,
+      "bytesAfter": 2583,
+      "tokensBefore": 545,
+      "tokensAfter": 545
+    },
+    {
+      "document": "prose-in-json",
+      "profile": "balanced",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 2583,
+      "bytesAfter": 2583,
+      "tokensBefore": 545,
+      "tokensAfter": 545
+    },
+    {
+      "document": "prose-in-json",
+      "profile": "aggressive",
+      "outcome": "passthrough",
+      "encoder": "passthrough",
+      "bytesBefore": 2583,
+      "bytesAfter": 2583,
+      "tokensBefore": 545,
+      "tokensAfter": 545
+    },
+    {
+      "document": "prose",
+      "profile": "conservative",
+      "outcome": "declined",
+      "encoder": null,
+      "bytesBefore": 2657,
+      "bytesAfter": 2657,
+      "tokensBefore": null,
+      "tokensAfter": null
+    },
+    {
+      "document": "prose",
+      "profile": "balanced",
+      "outcome": "declined",
+      "encoder": null,
+      "bytesBefore": 2657,
+      "bytesAfter": 2657,
+      "tokensBefore": null,
+      "tokensAfter": null
+    },
+    {
+      "document": "prose",
+      "profile": "aggressive",
+      "outcome": "declined",
+      "encoder": null,
+      "bytesBefore": 2657,
+      "bytesAfter": 2657,
+      "tokensBefore": null,
+      "tokensAfter": null
+    },
+    {
+      "document": "text-log",
+      "profile": "conservative",
+      "outcome": "declined",
+      "encoder": null,
+      "bytesBefore": 4059,
+      "bytesAfter": 4059,
+      "tokensBefore": null,
+      "tokensAfter": null
+    },
+    {
+      "document": "text-log",
+      "profile": "balanced",
+      "outcome": "declined",
+      "encoder": null,
+      "bytesBefore": 4059,
+      "bytesAfter": 4059,
+      "tokensBefore": null,
+      "tokensAfter": null
+    },
+    {
+      "document": "text-log",
+      "profile": "aggressive",
+      "outcome": "declined",
+      "encoder": null,
+      "bytesBefore": 4059,
+      "bytesAfter": 4059,
+      "tokensBefore": null,
+      "tokensAfter": null
+    }
+  ]
+}
