@@ -20,7 +20,7 @@
 //!
 //! Because only the passthrough encoder is byte-exact reversible (the E1/E2
 //! renderings canonicalize and so cannot reproduce the original byte for byte), the
-//! archive in v0.0.1 is always a passthrough recovery blob: its header records
+//! archive in v0.0.2 is always a passthrough recovery blob: its header records
 //! `encoder_id = 0`, the default `tokenizer_id = 0` and no flags, and its payload is
 //! the original bytes verbatim. Which encoder actually shaped the *rendering* is
 //! reported separately in [`Stats::encoder`], alongside the configured estimator's
@@ -232,7 +232,7 @@ impl ConfigBuilder {
     ///
     /// Unset, the effective margin is whatever the configured estimator declares via
     /// [`TokenEstimator::over_claim_bps`] — `0` for every estimator this crate ships
-    /// in v0.0.1 (the heuristic, the byte-length reference, and the two exact
+    /// in v0.0.2 (the heuristic, the byte-length reference, and the two exact
     /// tokenizers behind feature `tiktoken`, which override nothing and so inherit the
     /// trait's `0` default), i.e. "keep any strict token win". Setting it explicitly
     /// overrides the estimator's declaration in both directions. It does not replace
@@ -298,7 +298,7 @@ impl Default for ConfigBuilder {
 pub struct EncoderId(
     /// The frozen id: `0` = passthrough, `1` = E1 minify, `2` = E2 tabular, `3` = E3 value
     /// dictionary, `4` = E4 JSON Lines, `5` = E5 grid. Reported
-    /// out-of-band via [`Stats::encoder`]; v0.0.1's compressor always records
+    /// out-of-band via [`Stats::encoder`]; v0.0.2's compressor always records
     /// `encoder_id = 0` in the archive header, since the archive is a passthrough blob.
     pub u8,
 );
@@ -352,7 +352,7 @@ pub struct Stats {
     /// Which encoder shaped the rendering.
     pub encoder: EncoderId,
     /// Id of the estimator that drove selection. Reported here only — the archive
-    /// header's `tokenizer_id` (`format` field 4) is always `0` in v0.0.1.
+    /// header's `tokenizer_id` (`format` field 4) is always `0` in v0.0.2.
     pub tokenizer_id: u16,
     /// The margin, in basis points of `est_tokens_before`, that this pass actually
     /// applied — the configured override if there was one, otherwise the estimator's
@@ -395,7 +395,7 @@ pub struct Stats {
     /// [`UnderMargin`](CandidateVerdict::UnderMargin); that list says which encoder
     /// was refused and for which of the two reasons.
     pub gate_rejected_candidate: bool,
-    /// Fidelity of the reconstruction. Always [`Fidelity::Lossless`] in v0.0.1.
+    /// Fidelity of the reconstruction. Always [`Fidelity::Lossless`] in v0.0.2.
     pub fidelity: Fidelity,
     /// Every encoder the profile put forward for this input, in the order they were
     /// tried, and what became of each one.
@@ -665,7 +665,7 @@ impl Compressor {
     /// Reconstructs the exact original bytes from a `TKFD` recovery `archive`.
     ///
     /// Fail-closed: the header is decoded, the metadata is checked against the only
-    /// values v0.0.1 writes (passthrough encoder, default tokenizer id, no flags),
+    /// values v0.0.2 writes (passthrough encoder, default tokenizer id, no flags),
     /// the payload length is cross-checked against the header, and the reconstructed
     /// bytes are verified against the header's `SHA-256` — only then are they
     /// returned. Any mismatch is an error; partially recovered bytes are never
@@ -684,7 +684,7 @@ impl Compressor {
     pub fn decompress(&self, archive: &[u8]) -> Result<Vec<u8>, DecompressError> {
         let (header, payload_start) = Header::decode(archive)?;
 
-        // v0.0.1 only ever writes a passthrough recovery blob: encoder 0, the default
+        // v0.0.2 only ever writes a passthrough recovery blob: encoder 0, the default
         // tokenizer id, no flags. Anything else in a version-1 archive could not have
         // been produced by this build, so fail closed. Gating these fixed fields also
         // makes every header byte load-bearing against single-bit corruption.
@@ -879,7 +879,7 @@ mod tests {
             );
             assert_eq!(art.stats.byte_ratio(), 1.0, "byte_ratio for {input:?}");
             assert_eq!(art.stats.token_ratio(), 1.0, "token_ratio for {input:?}");
-            // `fidelity` is set to `Lossless` unconditionally in v0.0.1, so asserting
+            // `fidelity` is set to `Lossless` unconditionally in v0.0.2, so asserting
             // the tag alone is true by construction and catches nothing. Assert what
             // the tag *claims* instead: the archive gives the input back byte for byte.
             assert!(matches!(art.stats.fidelity, Fidelity::Lossless));
@@ -1590,7 +1590,7 @@ mod tests {
         assert_eq!(MAX_SAVING_BPS, 10_000);
         assert_eq!(stats(50_000).min_saving_bps, MAX_SAVING_BPS);
         assert_eq!(stats(50_000).encoder, EncoderId::PASSTHROUGH);
-        // Unset, the reported margin is the estimator's declaration — 0 in v0.0.1,
+        // Unset, the reported margin is the estimator's declaration — 0 in v0.0.2,
         // which is what keeps E1's win on this input.
         let default_stats = compressor().compress(input.as_bytes()).unwrap().stats;
         assert_eq!(default_stats.min_saving_bps, 0);

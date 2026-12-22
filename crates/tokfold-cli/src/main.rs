@@ -29,7 +29,7 @@
 //! * `mcp` — serve the engine as Model Context Protocol tools over stdio. It prints
 //!   the crate's experimental notice to stderr before serving anything: the server
 //!   sits in the secrets path and has never been through a hardening audit. It
-//!   shipped in the 0.0.1 npm release in exactly that state — labelled experimental
+//!   shipped in the 0.0.1 and 0.0.2 npm releases in exactly that state — labelled experimental
 //!   at every layer a user can meet (the stderr notice, the subcommand's help text,
 //!   the README, and this paragraph) rather than held back until it is hardened.
 //! * `hook` — act as a Claude Code `PostToolUse` hook: replace an MCP tool's result
@@ -480,7 +480,7 @@ fn ensure_archive_is_not_the_input(input: Option<&Path>, archive: Option<&Path>)
 
 /// Refuse a run whose standard output is redirected into the file it reads.
 ///
-/// Every command writes to standard output, and a regular file there that is also the
+/// These commands write to standard output, and a regular file there that is also the
 /// input — `tokfold compress -i log.json >> log.json`, `tokfold expand < a.tkfd >
 /// a.tkfd` — is overwritten or appended to by the very run reading it, whenever that
 /// run writes anything. The check runs before the input is read, so it cannot know
@@ -494,9 +494,9 @@ fn ensure_archive_is_not_the_input(input: Option<&Path>, archive: Option<&Path>)
 /// document would otherwise delete the stale archive at its archive path — which, in
 /// that command line, was the last copy of the document.
 ///
-/// Runs first in every command, before anything is read, cleared or written. Unix
-/// only, like the other same-file guards: elsewhere [`stdout_identity`] is `None` and
-/// nothing is refused.
+/// Runs first in `compress`, `expand`, `stats` and `mcp`, before anything is read,
+/// cleared or written; `hook` and `bench` do not call it. Unix only, like the other
+/// same-file guards: elsewhere [`stdout_identity`] is `None` and nothing is refused.
 fn ensure_output_is_not_the_input(input: Option<&Path>) -> Result<()> {
     ensure!(
         !stdout_is_the_input(input),

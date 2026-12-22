@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "tokfold-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "rustc-hash",
  "sha2",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "tokfold-mcp"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "thiserror",
  "tokfold-core",

@@ -1,6 +1,6 @@
 {
   "name": "tokfold",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Reversible, structure-aware context compression for LLM agents — the tokfold command-line tool",
   "keywords": [
     "llm",
@@ -30,11 +30,11 @@
     "LICENSE-APACHE"
   ],
   "optionalDependencies": {
-    "tokfold-darwin-arm64": "0.0.1",
-    "tokfold-darwin-x64": "0.0.1",
-    "tokfold-linux-arm64-gnu": "0.0.1",
-    "tokfold-linux-x64-gnu": "0.0.1",
-    "tokfold-windows-x64": "0.0.1"
+    "tokfold-darwin-arm64": "0.0.2",
+    "tokfold-darwin-x64": "0.0.2",
+    "tokfold-linux-arm64-gnu": "0.0.2",
+    "tokfold-linux-x64-gnu": "0.0.2",
+    "tokfold-windows-x64": "0.0.2"
   },
   "engines": {
     "node": ">=18"

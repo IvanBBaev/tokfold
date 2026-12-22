@@ -12,10 +12,67 @@ only timezone in which the release timestamps can be checked against anything.
 
 ## [Unreleased]
 
-Nothing here is published. `0.0.1` on npm is unaffected until a release goes out.
+## [0.0.2] - 2026-12-23
+
+Released on **npm** only, like `0.0.1`: `npm i -g tokfold`. Nothing is on crates.io.
 Most behaviour changes here describe a difference from what an installed `0.0.1`
-does today; an entry that fixes a defect introduced after `0.0.1` and never
-released says so, and names what `0.0.1` does in the same case.
+does; an entry that fixes a defect introduced after `0.0.1` and never
+released says so, and names what `0.0.1` does in the same case. The entries were
+written before this version went out, so "unreleased" in one of them means "not in
+`0.0.1`", and "today" or "now" means the day it was written.
+
+### Highlights
+
+For someone upgrading from `0.0.1`. Each point is a summary; the entries below have the
+details.
+
+New:
+
+- `tokfold hook`: a Claude Code `PostToolUse` hook that shows the model the rendering
+  of an MCP tool's result when that is shorter in bytes. `tokfold hook --print-config` prints the
+  settings to install it; `--log PATH` records what each run did, without the content.
+- `tokfold bench <PATH>`: what that hook would save on your own Claude Code transcripts.
+- `tokfold expand --rendering` rebuilds the JSON from a rendering alone. It is
+  semantically equal to the input, not byte-exact; the archive still is.
+- `tokfold stats --json`, `--explain` and `--tokenizer`. The exact tokenizers need a
+  build with the `tiktoken` feature, which the npm binaries do not have.
+- JSON Lines input is compressed; `0.0.1` rejected it as invalid JSON.
+- Two more encoders: `grid`, a lighter table, under the default `balanced` profile and
+  `aggressive`; and `refs`, a legend of repeated values, under `aggressive` only.
+
+Changes that can break a caller:
+
+- Renderings open with `#tkfd1 <tag>` instead of `⟦tkfd:v1:<tag>⟧`, and a passthrough
+  rendering is the input itself with no marker line. The same input can also come back
+  in another form: `grid` competes now, and a table that saves little is no longer used,
+  so a small or sparse document may be minified or passed through. Archives did not change: every `0.0.1`
+  archive still expands.
+- `compress --archive PATH` deletes a file at `PATH` that opens with the `TKFD` archive
+  magic when the input is rejected, so that a stale archive cannot pass for this run's.
+  If it cannot inspect or clear the path, it exits `2` and prints nothing, where `0.0.1`
+  passed the input through and exited `0`.
+- `compress` exits `2` when `--archive` names the input file, and a successful pass
+  refuses an `--archive` path that is not a regular file, `/dev/null` and pipes included.
+- On Unix, `compress`, `expand`, `stats` and `mcp` exit `2` when standard output is
+  redirected into their own input, and a standard stream that is open but unusable is a
+  failure instead of a silent exit `0`.
+- MCP: an argument the schema does not declare is refused instead of ignored, and a
+  missing or wrong argument is a tool error (`isError: true`, `invalid_arguments`)
+  instead of the JSON-RPC error `-32602`. `initialize` inside a batch is refused.
+- npm launcher: a binary killed by a signal the launcher cannot re-raise exits
+  `128 + N`, not `1`.
+
+Important fixes:
+
+- A diagnostic that cannot be written, because the reader of standard error has gone, no
+  longer turns the exit code into `101`.
+- A truncated archive is reported as corrupted at a byte offset, not as a failed
+  checksum. The exit code is still `3`.
+- MCP: one answer too large for the frame can no longer cost a batch its other answers,
+  a JSON-RPC response sent to the server is no longer answered, and a message of exactly
+  the 32 MiB limit is accepted.
+- npm launcher: a `SIGUSR1` no longer opens the Node debugger once the launcher's script
+  is running, and a signal it may not deliver no longer leaves the binary orphaned.
 
 ### Fixed
 
@@ -6629,7 +6686,7 @@ and no docs.rs page.
 - `tokfold compress` — emit the token-reduced rendering, optionally persisting a
   recovery archive with `--archive PATH`. An input the engine rejects is forwarded
   unchanged and the command still exits `0`. (Unchanged in `0.0.1`; see
-  [Unreleased] for the case that now exits `2`.)
+  [0.0.2] for the case that now exits `2`.)
 - `tokfold expand` — reconstruct the original from a recovery archive; fail-closed.
 - `tokfold stats` — report what a compression pass achieves without emitting the
   payload.
@@ -6739,4 +6796,5 @@ and no docs.rs page.
   reproducible harness, not before.
 
 [Unreleased]: https://github.com/IvanBBaev/tokfold
+[0.0.2]: https://github.com/IvanBBaev/tokfold
 [0.0.1]: https://github.com/IvanBBaev/tokfold

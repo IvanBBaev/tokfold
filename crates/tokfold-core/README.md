@@ -9,14 +9,14 @@ reads, plus a recovery archive that reconstructs the original on demand.
 
 ## Status
 
-**v0.0.1 — skeleton under active development.** The public API is unstable and
+**v0.0.2 — skeleton under active development.** The public API is unstable and
 will change without deprecation windows.
 
 This crate is **not on crates.io**: there is no `cargo add tokfold-core` and no
 docs.rs page, so using it as a library means building from this repository. What
-shipped at `0.0.1` is the `tokfold` command-line binary, on npm.
+ships at `0.0.2` is the `tokfold` command-line binary, on npm.
 
-At v0.0.1 every recovery archive is a passthrough blob: a `TKFD` header of 43 to 46
+At v0.0.2 every recovery archive is a passthrough blob: a `TKFD` header of 43 to 46
 bytes (47 for an original of 2^28 bytes or more, which needs a raised
 `max_input_bytes`) followed by **the original bytes verbatim**. It is not encrypted,
 not encoded and not obfuscated, so an archive is exactly as sensitive as its
@@ -27,7 +27,7 @@ plaintext and must be stored with the same care.
 Semantic identity, not byte identity. Object key order, duplicate keys, array
 order and number *lexemes* are preserved exactly; insignificant whitespace and
 string escape style are canonicalized. That is the floor rather than a
-description of this version: because the v0.0.1 passthrough archive described
+description of this version: because the v0.0.2 passthrough archive described
 under **Status** is the original bytes verbatim, `decompress` is byte-exact
 today, and a later encoder is allowed to give that up while keeping the value
 tree. The word "lossless" is avoided on purpose: the model reads the
@@ -117,8 +117,10 @@ tabular encoder renders the array of them, behind a `#tkfd1 jsonl` sentinel,
 when that saves estimated tokens; `Conservative` passes them through. Either way
 the archive holds the original bytes, so `decompress` returns the lines exactly.
 
-**No benchmark numbers are published yet** — they will ship with a versioned
-public corpus and a reproducible harness, or not at all.
+**No headline benchmark number is quoted here.** The repository holds a versioned
+synthetic corpus and a reproducible script for the compression ratio, losses included
+([`bench/ratio/`](https://github.com/IvanBBaev/tokfold/tree/main/bench/ratio)); its
+results describe those documents and not your workload.
 
 This crate is **not** a prompt-injection filter and must not be placed in a threat
 model as one.
@@ -131,7 +133,7 @@ model as one.
   megabytes of BPE tables, which is why it is opt-in; it never changes the archive
   format.
 - `hf` — reserved for a Hugging Face tokenizer backend, declared so the id space
-  (`estimator::ids::HUGGING_FACE`) is stable. **It does nothing in v0.0.1**:
+  (`estimator::ids::HUGGING_FACE`) is stable. **It does nothing in v0.0.2**:
   enabling it changes no code.
 
 ## Licence

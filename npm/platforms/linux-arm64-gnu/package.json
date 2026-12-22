@@ -1,6 +1,6 @@
 {
   "name": "tokfold-linux-arm64-gnu",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Prebuilt tokfold binary for Linux on arm64 (glibc). Installed automatically as an optional dependency of the 'tokfold' package; there is no reason to depend on this directly.",
   "homepage": "https://github.com/IvanBBaev/tokfold",
   "bugs": "https://github.com/IvanBBaev/tokfold/issues",

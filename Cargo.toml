@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/tokfold-core", "crates/tokfold-cli", "crates/tokfold-mcp"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -12,7 +12,7 @@ authors = ["Ivan Baev <ivanbbaev@gmail.com>"]
 # enforce that with `publish = false`, because cargo will not let it. Measured on
 # 1.97.0: `cargo package --workspace` substitutes a sibling member for a registry
 # dependency only while that sibling is publishable, so marking `tokfold-core`
-# unpublishable makes `tokfold-mcp` look for `tokfold-core = "0.0.1"` on the real
+# unpublishable makes `tokfold-mcp` look for `tokfold-core = "0.0.2"` on the real
 # index and fail -- and that command is a CI gate step (`ci.yml`). A restriction
 # in list form (`publish = ["..."]`) fails identically. Only `tokfold-cli`, which
 # nothing depends on, could carry the key for free, and a guard on one crate of
@@ -37,8 +37,8 @@ categories = ["compression", "text-processing"]
 repository = "https://github.com/IvanBBaev/tokfold"
 
 [workspace.dependencies]
-tokfold-core = { path = "crates/tokfold-core", version = "0.0.1" }
-tokfold-mcp = { path = "crates/tokfold-mcp", version = "0.0.1" }
+tokfold-core = { path = "crates/tokfold-core", version = "0.0.2" }
+tokfold-mcp = { path = "crates/tokfold-mcp", version = "0.0.2" }
 thiserror = "2"
 sha2 = "0.10"
 rustc-hash = "2"

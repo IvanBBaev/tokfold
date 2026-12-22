@@ -15,9 +15,9 @@
 //!
 //! This crate is **not hardened**. It sits in the secrets path — a transcript passed
 //! through it is fully visible to it — and the audit that would make that acceptable
-//! has not been done. Shipping did not wait for it: the `0.0.1` npm release carries
-//! this server as it stands, so release is not evidence of review. What the release
-//! does carry is the warning. [`EXPERIMENTAL_NOTICE`] holds it in text; the
+//! has not been done. Shipping did not wait for it: the `0.0.1` and `0.0.2` npm
+//! releases carry this server in that state, so release is not evidence of review. What
+//! they do carry is the warning. [`EXPERIMENTAL_NOTICE`] holds it in text; the
 //! `tokfold mcp` subcommand prints it to stderr on start-up, and an embedder calling
 //! [`Server`] directly is expected to surface it too.
 //!
@@ -137,7 +137,7 @@ pub use server::Server;
 /// real and measured: a reply can be several times the call it answers — the payload
 /// goes back twice, as `content` and as `structuredContent`, plus a base64 archive on
 /// the compress path. A large call tends to 2.00x on the passthrough path and to 3.33x
-/// when the rendering barely shrinks (the archive, at v0.0.1, never does), that second
+/// when the rendering barely shrinks (the archive, at v0.0.2, never does), that second
 /// figure being 2 + 4/3; escaping inflates the call and both copies in the reply
 /// together, so it can only pull the payload's share of the ratio down. Those are limits
 /// approached from above, not ceilings — the reply's fixed envelope outweighs the

@@ -6,9 +6,9 @@
 //! shared keys **once** as a header, and emits each element as a compact row of
 //! values. Keys that would otherwise repeat on every element are stated a single
 //! time, which is where most of this engine's measured saving on repetitive tool
-//! output comes from. No specific savings figure is claimed here: the corpus that
-//! would make one reproducible is not published, and per `README.md` an
-//! unreproducible number must not ship.
+//! output comes from. No specific savings figure is claimed here: it depends on the
+//! documents, and `bench/ratio/` in the repository holds a versioned synthetic corpus
+//! with the results per document.
 //!
 //! Only the *outermost* qualifying array on any path is tabularized: an
 //! array-of-objects nested inside a row cell stays compact JSON, so a row never
@@ -19,8 +19,8 @@
 //!
 //! # Relation to `never_compress`
 //!
-//! E2 does **not** consult [`never_compress`](crate::never_compress); E1 is the only
-//! encoder that reads that table. What keeps protected content faithful here is
+//! E2 does **not** consult [`never_compress`](crate::never_compress); only E1 and E3
+//! read that table. What keeps protected content faithful here is
 //! structural rather than table-driven: every value lexeme is copied byte-for-byte
 //! from its source span, and rows are emitted in source order with no line dedup, no
 //! near-duplicate clustering and no reordering — so a protected *value* (a compiler

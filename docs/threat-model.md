@@ -19,7 +19,8 @@ against the code, so a sentence here can describe code that `main` does not cont
 unaudited** (`crates/tokfold-mcp/src/lib.rs`, `EXPERIMENTAL_NOTICE`), and nothing
 here changes that status.
 
-`main` is not the release that npm installs. The published `0.0.1` platform
+This document describes `0.0.2` and the tree it was built from, not `0.0.1`; `main` can
+be ahead of what npm installs. The published `0.0.1` platform
 binaries (registry `gitHead` `81c7681`; `git diff 81c7681 87fb332 -- crates` is empty)
 predate the archive-path protections described under *Archive path handling*:
 `clear_stale_archive`, `ensure_archive_is_not_the_input`,
@@ -105,7 +106,7 @@ or a tool get back what was really there.
   the reply's `structuredContent` held `compressed`, `stats`, `rendering` and
   `archive`, the `rendering` was the `⟦tkfd:v1:raw⟧` marker plus the input and equal to
   `content[0].text`, and the base64 `archive` decoded to 50 bytes opening `TKFD` and
-  ending in `{"a":1}`). Since the sentinel became `#tkfd1 <tag>` (unreleased), a
+  ending in `{"a":1}`). Since the sentinel became `#tkfd1 <tag>` (in `0.0.2`), a
   passthrough rendering is the input itself with no marker; the archive is unchanged.
 - **Not implemented here.** The *proxy* shape — an upstream connection, a
   content-addressed archive store and a `retrieve` tool — is out of scope by design
@@ -239,9 +240,9 @@ code holds it today.
 | Panics in the first place | Workspace lints: `unsafe_code = "forbid"`; clippy `unwrap_used`, `expect_used` and `panic` are `deny`, and `indexing_slicing` is `warn` (workspace `Cargo.toml`, `[workspace.lints]`). Each crate root also carries `#![forbid(unsafe_code)]`. |
 | Regex denial of service | The `never_compress` table matches case-folded literal substrings, with no regex (`crates/tokfold-core/src/never_compress.rs`, module docs). No regex engine is in the default graph. Two arrive with the optional `tiktoken` feature of `tokfold-core` (off by default and not enabled in the release build), both through `tiktoken-rs`: `fancy-regex` and `regex` (`cargo tree --workspace --all-features -i regex`). With it, a long run of one kind of character would cost quadratic time or panic `fancy-regex`, so the exact counters cut a run after 1 024 characters (`run_limit` in `crates/tokfold-core/src/estimator.rs`; `a_long_run_is_counted_in_parts_without_a_panic`). |
 | Invalid UTF-8 or malformed JSON on the MCP stream | Both are answered with `PARSE_ERROR` and the session continues (`serve` in `stdio.rs`; the `malformed_input_is_answered_and_the_session_continues` and `invalid_utf8_is_answered_and_the_session_continues` tests). |
-| One large answer costs a batch its other answers | Once an answer does not fit, `BatchFrame` in `server.rs` keeps room for a refusal of every later member (the `a_batch_answers_every_member_by_id_once_the_refusals_fit` test). Unreleased: `0.0.1` keeps none, and the whole batch can become one id-less error. |
-| Two peers answering each other's errors without end | A message with a `result` or an `error` and no `method` is a JSON-RPC response and is dropped, whatever its id (`is_response` in `jsonrpc.rs`, applied by `handle_message` in `server.rs`; the `responses_are_never_answered` test). Unreleased: `0.0.1` answers one that carries an id with `-32600`. |
-| A misspelt or invented tool argument is silently ignored | Each tool refuses a key its schema does not declare with a tool error, `invalid_arguments`, naming at most `MAX_ECHO_BYTES` of it (`refuse_unknown` in `tools.rs`; the `an_argument_the_schema_does_not_declare_is_refused_by_name` test). Unreleased: `0.0.1` ignores the key. |
+| One large answer costs a batch its other answers | Once an answer does not fit, `BatchFrame` in `server.rs` keeps room for a refusal of every later member (the `a_batch_answers_every_member_by_id_once_the_refusals_fit` test). `0.0.1` keeps none, and the whole batch can become one id-less error. |
+| Two peers answering each other's errors without end | A message with a `result` or an `error` and no `method` is a JSON-RPC response and is dropped, whatever its id (`is_response` in `jsonrpc.rs`, applied by `handle_message` in `server.rs`; the `responses_are_never_answered` test). `0.0.1` answers one that carries an id with `-32600`. |
+| A misspelt or invented tool argument is silently ignored | Each tool refuses a key its schema does not declare with a tool error, `invalid_arguments`, naming at most `MAX_ECHO_BYTES` of it (`refuse_unknown` in `tools.rs`; the `an_argument_the_schema_does_not_declare_is_refused_by_name` test). `0.0.1` ignores the key. |
 | A client that stops reading | **Open.** Nothing in the code holds this one: the serve loop never reads while it writes, and that is recorded as a documented precondition rather than fixed (see *Known limitations*). Until 2026-10-14 this row carried the cross-reference alone, with no **Open**, so the legend above read it as a mitigation in code. |
 
 The CLI reads its whole input into memory before the engine's size ceiling applies
@@ -285,7 +286,7 @@ What the code does, and does not do, about it:
   that are narrower than they sound. The unit protected on a hit is the JSON string
   lexeme that contains the substring, not the line: E1 copies that one lexeme
   byte-for-byte and minifies everything around it, so a sibling lexeme on the same
-  source line still has its escapes canonicalized (`never_compress.rs`, "What v0.0.1
+  source line still has its escapes canonicalized (`never_compress.rs`, "What v0.0.2
   actually implements"; pinned by
   `a_protected_lexeme_keeps_its_escapes_while_its_neighbour_loses_theirs`). And the HTTP
   literals are reason phrases rather than codes, so `500 Internal Server Error` is
@@ -303,7 +304,7 @@ What the code does, and does not do, about it:
   owner-gated, none fixed):
   - E2 hoists an array's dominant key set into the table header once. A protected
     string among those keys is therefore written once rather than per row
-    (`never_compress.rs`, "What v0.0.1 actually implements").
+    (`never_compress.rs`, "What v0.0.2 actually implements").
   - E5 (grid, after `0.0.1`) goes further: it writes the union of the elements'
     keys once, a flattened sub-object's key once as a path segment, and a column
     whose value is the same in every plain row once, as `path=<cell>`. A protected
@@ -591,7 +592,7 @@ listed so that nobody mistakes any of them for an undiscovered defect.
 
 ### Engine and output
 
-- **F2 (moot since the sentinel change, unreleased).** The do-no-harm gate prices a
+- **F2 (moot since the sentinel change in `0.0.2`).** The do-no-harm gate prices a
   framed candidate against an *unframed* baseline: in `select` in
   `crates/tokfold-core/src/encoder/mod.rs` the two numbers handed to `clears_margin`
   are `estimate(&candidate)` — the rendering with its `#tkfd1 <tag>` line — and

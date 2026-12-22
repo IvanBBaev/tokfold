@@ -14,7 +14,7 @@ for the command line.
 
 ## Status
 
-**v0.0.1 — skeleton under active development.**
+**v0.0.2 — skeleton under active development.**
 
 - The public API is **unstable** and will change without deprecation windows.
 - **Not on crates.io.** There is no `cargo add tokfold`, no crates.io page and no
@@ -28,13 +28,12 @@ for the command line.
   None declares `libc`, so on musl Linux (Alpine) the glibc build is pulled down
   and the launcher then refuses it; on a platform with no package (Windows on
   `arm64`, for one) nothing is pulled down. All six are
-  published at `0.0.1` with npm provenance attestations. See `npm/README.md` for
+  published at `0.0.2` with npm provenance attestations. See `npm/README.md` for
   why the launcher is published last, and for why the Windows package is
   `tokfold-windows-x64` rather than the `win32` name Node itself uses.
-  The `0.0.1` packages predate `tokfold hook`, `tokfold bench`, `stats --json`,
-  `stats --tokenizer`, `stats --explain` and `expand --rendering`: those are on `main`
-  and unreleased — see
-  [Command line](#command-line).
+  `tokfold hook`, `tokfold bench`, `stats --json`, `stats --tokenizer`,
+  `stats --explain` and `expand --rendering` are new in `0.0.2`; an installed `0.0.1`
+  has none of them — see [Command line](#command-line).
 - The one badge above is the CI badge, and it is narrower than it looks. The
   workflow in `.github/workflows/ci.yml` really does run on every pull request and
   on every push to `main`, and pushes to other branches run nothing — open a pull
@@ -56,7 +55,7 @@ for the command line.
   **experimental and unhardened** — it sees everything passed through it. Its
   [Quickstart](crates/tokfold-mcp/README.md#quickstart) covers installing it,
   connecting Claude Code or another stdio client, and a first session.
-- **A recovery archive is not a protective wrapper.** At v0.0.1 every archive is a
+- **A recovery archive is not a protective wrapper.** At v0.0.2 every archive is a
   passthrough blob: a `TKFD` header of 43 to 46 bytes (47 for an original of
   2^28 bytes or more, which needs a raised `max_input_bytes`) followed by **the original
   bytes verbatim** — not encrypted, not encoded, not obfuscated. An archive is exactly as
@@ -92,7 +91,7 @@ Canonicalized (deliberately **not** preserved):
   preserving the very bytes we are paid to delete.
 - **String escape style.** Strings are compared *after* unescaping, so `"é"` and
   `"\u00e9"` are the same string, and the contract lets a decoder canonicalize
-  escapes. None does yet: every 0.0.1 archive is a passthrough blob, so the original
+  escapes. None does yet: every 0.0.2 archive is a passthrough blob, so the original
   escaping comes back.
   Lone-surrogate `\uXXXX` escapes are retained as raw lexemes so they survive a
   round trip even though they cannot be unescaped to valid UTF-8.
@@ -101,7 +100,7 @@ That is the whole reversibility contract. It is enough to feed the reconstructed
 bytes to anything that consumes JSON as data; it is *not* a promise that the
 formatting matches.
 
-**What v0.0.1 actually does is stronger than that, and you must not depend on it.**
+**What v0.0.2 actually does is stronger than that, and you must not depend on it.**
 Every recovery archive this version writes is a passthrough blob — a `TKFD` header of
 43 to 46 bytes (47 for an original of 2^28 bytes or more, which needs a raised
 `max_input_bytes`) followed by the original bytes verbatim — so `tokfold expand` returns
@@ -111,7 +110,7 @@ The reversibility contract is the *floor*: the part of that behaviour a future
 encoder is not allowed to take away. An encoder that stores structure instead of
 bytes would still have to return the same value tree, and would be free to return
 different whitespace.
-Code that diffs the reconstruction against the original will pass on 0.0.1 and is
+Code that diffs the reconstruction against the original will pass on 0.0.2 and is
 still wrong; compare it as a value tree.
 
 ## Why this is not called "lossless"
@@ -143,7 +142,7 @@ a model reads the rendering.
 
 A rendering can also be read back without its archive, and that is a third path,
 not a stronger first one: `tokfold expand --rendering` (`tokfold_core::decode` in
-the library, unreleased) rebuilds the JSON a rendering describes — semantically
+the library, both new in `0.0.2`) rebuilds the JSON a rendering describes — semantically
 equal to the input, minified unless the rendering was passthrough, and for JSON
 Lines the array of its records. It is a
 parser's reading of the rendering, so a rendering that decodes shows the text holds
@@ -159,7 +158,7 @@ the whole value tree, not that a model reads it correctly.
 - **No ML model.** The default token estimator is a pure arithmetic scanner, not a
   learned model — no weights to download, no inference to run, no megabytes of BPE
   data at rest in the default build. (The opt-in, non-default `tiktoken` feature
-  embeds exact GPT BPE tables; see [What is in v0.0.1](#what-is-in-v001--and-what-is-not).)
+  embeds exact GPT BPE tables; see [What is in v0.0.2](#what-is-in-v002--and-what-is-not).)
 - **Deterministic output.** The same input bytes under the same configuration produce
   byte-identical output, every time, from one build. Across 32- and 64-bit targets
   that is not established: E2 counts array shapes by an `FxHasher` value, which
@@ -277,11 +276,12 @@ every subcommand with its exit codes. This section covers the subcommands and fl
 added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept since
 then, is described under [Shape of the API](#shape-of-the-api-current-unstable).
 
-**Unreleased.** `tokfold hook`, `tokfold bench`, `stats --json`,
-`stats --tokenizer`, `stats --explain` and `expand --rendering` are on `main` and in no published
-package. The `0.0.1` binary on npm refuses each of them as a usage error and exits `2` (`unrecognized subcommand` /
-`unexpected argument`) — measured on the registry's `tokfold-darwin-arm64` build. To
-use them, build the CLI from this repository:
+**New in `0.0.2`.** `tokfold hook`, `tokfold bench`, `stats --json`,
+`stats --tokenizer`, `stats --explain` and `expand --rendering` need `0.0.2` or later.
+The `0.0.1` binary on npm refuses each of them as a usage error and exits `2` (`unrecognized subcommand` /
+`unexpected argument`) — measured on the registry's `tokfold-darwin-arm64` build.
+`tokfold --version` says which one you have. To build the CLI from this repository
+instead of installing it from npm:
 
 ```sh
 cargo build --release -p tokfold-cli   # binary at target/release/tokfold
@@ -328,8 +328,8 @@ prints the `settings.json` fragment that installs it for every MCP tool (event
 `--tokenizer` when they were given values other than their defaults, and by `--log`
 when it was given); merge it into
 `~/.claude/settings.json` or a project's `.claude/settings.json`. The command is
-looked up on `PATH`, so it must resolve to a build that has `hook`: the npm `0.0.1`
-binary exits `2` on it. `--profile` selects the encoders as it does for `compress`
+looked up on `PATH`, so it must resolve to `0.0.2` or later: the npm `0.0.1`
+binary has no `hook` and exits `2` on it. `--profile` selects the encoders as it does for `compress`
 (default `balanced`). `--matcher 'mcp__<server>__.*'` prints the fragment for one
 server instead, so each server can be given its own `--profile`. `--log PATH` makes the
 hook append one JSON line per tool call to `PATH`: the tool's name, what it did and the
@@ -469,16 +469,17 @@ tabular encoder renders the array of them, behind a `#tkfd1 jsonl` sentinel,
 when that saves estimated tokens; `Conservative` passes them through. Either way
 the archive holds the original bytes, so `decompress` returns the lines exactly.
 
-### What is in v0.0.1 — and what is not
+### What is in v0.0.2 — and what is not
 
-Present: the parser, the archive format, the token estimator, and the first encoders
-(passthrough, whitespace minification, shape-deduplicated tabular re-encoding). An
+Present: the parser, the archive format, the token estimator, and the encoders
+(passthrough, whitespace minification, shape-deduplicated tabular re-encoding, and
+the three added in this version, listed below). An
 opt-in, non-default `tiktoken` feature adds exact GPT tokenizer estimators
 (`cl100k_base`, `o200k_base`) for the do-no-harm gate; it embeds megabytes of BPE
 tables. Turning it on does change what the model reads — pricing candidates exactly
 is the whole point of it, and it both suppresses transforms the heuristic over-rated
 and enables wins it under-rated — but it never changes the archive, and not because
-it is off by default: the archive in v0.0.1 is always a passthrough recovery blob
+it is off by default: the archive in v0.0.2 is always a passthrough recovery blob
 whose header hardcodes `tokenizer_id = 0` and whose payload is the original bytes
 verbatim, whatever estimator priced the candidates, so it comes out byte-identical
 with the feature on. `tokfold-core` pins the two halves in
@@ -488,20 +489,20 @@ with the feature on. `tokfold-core` pins the two halves in
 `tokfold_decompress` and `tokfold_estimate`. That is the whole catalogue:
 `tools::NAMES` in `tokfold-mcp`, whose length and order the unit test
 `the_catalogue_lists_every_tool_in_a_fixed_order` pins. The server is unhardened and
-unaudited. It shipped in `0.0.1` in that state, labelled rather than held back —
-hardening is a milestone still owed, not one this release passed.
-Reserved but **not implemented** in v0.0.1: legend folding, Hugging Face tokenizer
+unaudited. It shipped in `0.0.1` in that state and does again in `0.0.2`, labelled
+rather than held back — hardening is a milestone still owed, not one either release passed.
+Reserved but **not implemented** in v0.0.2: Hugging Face tokenizer
 backends, language bindings, and the MCP *proxy* shape — an upstream connection and a
 content-addressed archive store, which needs its own threat model.
 
-On `main` since v0.0.1, and **unreleased** — the `0.0.1` packages on npm have none
-of it (the [CHANGELOG](CHANGELOG.md)'s `Unreleased` section has each in full):
+New in v0.0.2 — the `0.0.1` packages on npm have none of it (the
+[CHANGELOG](CHANGELOG.md)'s `0.0.2` section has each in full):
 
-- Two encoders. E5 `grid` (id 5), a lighter table syntax over the ordered union of
+- Two encoders beside E1 and E2. E5 `grid` (id 5), a lighter table syntax over the ordered union of
   the elements' keys, competes with E1 and E2 under `Balanced` and `Aggressive`.
-  E3 `refs` (id 3) is the legend folding reserved above: a value dictionary in front
+  E3 `refs` (id 3) is the legend folding that `0.0.1` reserved: a value dictionary in front
   of the E5 grid, or of minified JSON when E5 declines, offered only under `Aggressive`. `Conservative` still runs E1 alone.
-- JSON Lines input, rendered behind `#tkfd1 jsonl` (see above).
+- JSON Lines input, rendered behind `#tkfd1 jsonl` by a third encoder, E4 (id 4; see above).
 - The `#tkfd1 <tag>` sentinel, and a passthrough rendering with no sentinel line.
 - A rendering decoder, `tokfold_core::decode` and `tokfold expand --rendering`.
 - `tokfold hook` (with `--log` and `--print-config`), `tokfold bench`,
@@ -509,8 +510,7 @@ of it (the [CHANGELOG](CHANGELOG.md)'s `Unreleased` section has each in full):
   [Command line](#command-line).
 
 None of this changes the archive: it is still the passthrough recovery blob
-described above. Hugging Face backends, language bindings and the MCP proxy remain
-unimplemented. This is a skeleton; treat every part of it as subject to change.
+described above. This is a skeleton; treat every part of it as subject to change.
 
 ---
 

@@ -109,7 +109,7 @@ pub enum DecompressError {
     /// reports lies in the header: the fixed fields at offsets 4, 5, 6 and 8 — each
     /// missing when the archive ends before it, or a
     /// version `0` (a higher version is `UnsupportedVersion` instead), and an encoder id, tokenizer id or flag word
-    /// other than the one v0.0.1 writes (a flag bit this build names and never
+    /// other than the one v0.0.2 writes (a flag bit this build names and never
     /// sets — bits 0 to 2 — is reported here, at 8; a bit in the reserved range 3
     /// to 15 is `ReservedBitsSet` instead); the ULEB128 length field, reported at
     /// the faulting byte (10 to 19) when a byte is missing, overlong or would

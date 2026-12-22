@@ -25,7 +25,7 @@ directories, and 5 267 816 in a third whose path is 34 characters longer than th
 first of those (all measured 2026-10-14, macOS Darwin 27.0.0 arm64, rustc 1.97.0), so
 a debug size is a claim about the directory too. Until that date this paragraph read
 5 254 392 for "the debug build on this machine", which is none of those four.
-Neither is the published 968 480, and neither can be: the published
+Neither is the 968 480 published for 0.0.1, and neither can be: that
 binary was built from a different commit (`tokfold-darwin-arm64` 0.0.1 records
 `gitHead` `81c7681`), by a different toolchain, on a GitHub runner.
 There are no JavaScript bindings to the
@@ -209,7 +209,7 @@ fail on any platform not in the list.
 
 ## Why the versions are pinned exactly
 
-The main package depends on `"tokfold-darwin-arm64": "0.0.1"` — no caret, no
+The main package depends on `"tokfold-darwin-arm64": "0.0.2"` — no caret, no
 tilde. The launcher and the binary are two halves of one release: a semver range
 would let npm pair a new launcher with an old binary from a cache, and the failure
 would look like a tokfold bug rather than a resolution artefact. Every package in
@@ -233,19 +233,20 @@ runners are arm64 and Rosetta is not guaranteed to be present. Emulation is
 invoked explicitly rather than through `binfmt_misc`, so the step does not depend
 on whether the runner image has the handlers registered.
 
-That is the workflow as it stands, and it is not retroactive. The four platform
+That is the workflow as it stands, and it was not retroactive. The four `0.0.1` platform
 packages that went out in the first release run were built before the aarch64
 smoke test existed, when the step was gated on `if: matrix.native` — so CI has
-never executed the published `tokfold-linux-arm64-gnu` binary. It has been run once
+never executed the published `0.0.1` `tokfold-linux-arm64-gnu` binary. It has been run once
 by hand: on 2026-09-26 the registry tarball (`dist.shasum`
 `08af891b2e7a02bd822eb7b12b7c1fee5b30d4ae`, matched locally) printed `tokfold 0.0.1`
 for `--version` in a Linux aarch64 VM (glibc 2.39), and a `compress --archive` then
 `expand` round trip exited `0` both times and reproduced the input byte for byte.
-That is one manual run, not a gate. Later
-release runs rebuild and smoke-test that target, which verifies the *source* at
-that commit, but the skip means they do not republish it: the bytes a user
-downloads stay the ones from the first run. Replacing them would cost a version
-number. It is written down here rather than quietly fixed, because "verified" and
+That is one manual run, not a gate. A later
+run for the same version rebuilds and smoke-tests that target, which verifies the
+*source* at that commit, but the skip means it does not republish it: the bytes a user
+of that version downloads stay the ones from the first run. Replacing them costs a
+version number, and `0.0.2` is the first version built with the test in place: the
+binary the publish job packs is the one the build job executed. It is written down here rather than quietly fixed, because "verified" and
 "verified for these exact bytes" are different claims and only the second one is
 worth much. `darwin-x64` at `0.0.1` was likewise unexecuted in CI, though that one
 has since been run by hand under Rosetta 2 and round-trips correctly.
@@ -298,9 +299,9 @@ out of a partial release would have been to burn a version number.
 
 The publisher half of that condition is load-bearing, not paranoia. "Already there"
 and "already ours" are different questions, and only the second one is safe to skip
-on. All six names carry a `0.0.1` now, though not from one run and not on one day:
+on. All six names carry a `0.0.1`, though not from one run and not on one day:
 four went out on 2026-08-27 and the last two, including `tokfold` itself, on
-2026-08-29. That settles `0.0.1` and nothing else: every version after it is still
+2026-08-29. That settles a version once it is published and nothing else: every later one is still
 an unclaimed coordinate on a public name, and the design publishes the most
 valuable one — `tokfold` itself — last. A bare existence check would turn a
 squatter's upload into a workflow that reports success having uploaded nothing,

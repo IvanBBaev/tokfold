@@ -56,7 +56,7 @@
 //!   an error on a rendering it cannot read rather than partial JSON: what it does
 //!   return is always complete, valid JSON within the configured limits.
 //!
-//! # What an archive actually contains (v0.0.1)
+//! # What an archive actually contains (v0.0.2)
 //!
 //! Every archive this version writes is a **passthrough recovery blob**: a header of
 //! 43 to 46 bytes — 47 once the original is 2^28 bytes or larger, which needs a

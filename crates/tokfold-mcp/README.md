@@ -11,7 +11,7 @@ stdio transport, so an agent can shrink a large tool result before it enters the
 prompt and recover the original bytes afterwards.
 
 The server is reached through the `mcp` subcommand of the `tokfold` binary. That
-binary ships on npm at `0.0.1` — `npm i -g tokfold` — and `tokfold mcp` is then
+binary ships on npm at `0.0.2` — `npm i -g tokfold` — and `tokfold mcp` is then
 your MCP client's command; [Quickstart](#quickstart) walks through installing it,
 connecting a client and a first session. This crate itself is **not on crates.io**:
 there is no `cargo add tokfold-mcp`, no `cargo install tokfold` and no docs.rs page,
@@ -68,7 +68,7 @@ cd tokfold
 cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 ```
 
-A source build of this repository reports version `0.0.1` — `tokfold --version`
+A source build of this repository reports version `0.0.2` — `tokfold --version`
 and the server's `serverInfo` alike — so the version string does not tell a source
 build from the npm release.
 
@@ -147,7 +147,7 @@ they read:
 
 <!-- quickstart-replies -->
 ```text
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"tokfold","version":"0.0.1"},"instructions":"…","resultType":"complete","_meta":…}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"tokfold","version":"0.0.2"},"instructions":"…","resultType":"complete","_meta":…}}
 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tokfold_compress",…},{"name":"tokfold_decompress",…},{"name":"tokfold_estimate",…}],"ttlMs":3600000,"cacheScope":"public","resultType":"complete","_meta":…}}
 {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"encoder=grid bytes 290->211 tokens(est) 174->115"}],"structuredContent":{"compressed":true,"stats":{"bytesBefore":290,"bytesAfter":211,"estTokensBefore":174,"estTokensAfter":115,"byteRatio":0.7275862068965517,"tokenRatio":0.6609195402298851,"encoder":"grid","encoderId":5,"tokenizerId":0,"minSavingBps":0,"fidelity":"lossless"}},"isError":false,"resultType":"complete","_meta":…}}
 {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"#tkfd1 grid\n{\"issues\":\n#3[…\n}"}],"structuredContent":{"compressed":true,"stats":{…},"rendering":"#tkfd1 grid\n{\"issues\":\n#3[…\n}","archive":"VEtGRAEAAAAAAKIC…fQ=="},"isError":false,"resultType":"complete","_meta":…}}
@@ -172,9 +172,10 @@ real model tokenizer):
 ```
 
 The archive in that reply is the one the fifth request sends back, and the text the
-fifth reply returns is byte-for-byte the original input. Replies 5 and 6 of this session
-are byte-identical between this repository and the published `0.0.1` binary. Replies 3
-and 4 are not, for two unreleased changes: the rendering sentinel changed from
+fifth reply returns is byte-for-byte the original input. Every reply names the
+server's version in its `_meta`, so none is byte-identical to what `0.0.1` answers;
+replies 5 and 6 differ from it in that string alone. Replies 3
+and 4 differ further, for two changes made in `0.0.2`: the rendering sentinel changed from
 `⟦tkfd:v1:<tag>⟧` to `#tkfd1 <tag>`, and this document is now rendered by the grid
 encoder (`encoder` `grid`, `encoderId` `5`) where `0.0.1` chose the tabular one
 (`tabular`, `2`). Reply 4's rendering opens with the `#tkfd1 grid` line and carries its
@@ -183,16 +184,16 @@ header columns as bare names and its rows as bare cells, in `content` and in
 (`bytesAfter` 233 → 211, `estTokensAfter` 136 → 115, and the `byteRatio` and
 `tokenRatio` derived from them), so reply 3 shrinks from 527 to 522 bytes and reply 4
 from 1 502 to 1 436. Replies 1
-and 2 differ only in the `instructions` text, the `tokfold_compress` description and the
+and 2 differ, beyond the version, only in the `instructions` text, the `tokfold_compress` description and the
 `profile` argument's description (which both `tokfold_compress` and `tokfold_estimate`
 carry), all reworded since that release. The first reply's line is 894 bytes longer
 (761 → 1 655) and the second 110 (2 411 → 2 521); the `profile` rewording is the same
 75 bytes wide as the text it replaced, so it changes the second line's bytes without
 changing its width.
 
-The runs below are the evidence for those differences being the whole of them — not
-for a byte-identity across all six replies, which replies 1 to 4 refute. They are also
-one platform's. On
+The runs below are the evidence for those differences being the whole of them. They are
+one platform's, and all but the last predate the version bump, so the byte-identity they
+report for some replies held while both sides said `0.0.1`. On
 2026-10-03 the seven lines this session sends were replayed through the `bin/tokfold` of
 the published `tokfold-darwin-arm64` package (SHA-1
 `8e2ed283eb205aca9cf34051a7b3ede6f4f70508`) and through a release build of this
@@ -216,7 +217,11 @@ on macOS arm64: replies 5 and 6 byte-identical at 921 and 386 bytes, the six lin
 differing in the same three strings and replies 3 and 4 in exactly the sentinel and
 the four `stats` fields of the sentinel change, and nowhere else — true of that
 working tree, which predates the grid encoder, and no longer of this one for replies 3
-and 4. The
+and 4. On 2026-12-23 the seven lines were replayed through a debug build of commit
+`81c7681`, the source of the `0.0.1` binaries, and one of the `0.0.2` tree, on macOS
+arm64: 761, 2 411, 527, 1 502, 921 and 386 bytes against 1 655, 2 521, 522, 1 436, 921
+and 386, and the decoded replies differing in the strings and `stats` fields named above
+and nowhere else. The
 other four platform packages were not run, and for them this is reasoning rather than
 measurement. No reply text here is platform-conditional:
 `tokfold-core` carries no `cfg(unix)`, `cfg(windows)` or `cfg(target_os)` in its source
@@ -276,7 +281,7 @@ newest handshake-era version it serves.
   `DecompressError` has five variants and the mapping names all five, so that arm
   exists only because the enum is `#[non_exhaustive]` and a variant added in a later
   tokfold-core has to land somewhere. The archive is **not** encrypted or
-  obfuscated — at `0.0.1` it holds the original bytes verbatim behind a header — so
+  obfuscated — at `0.0.2` it holds the original bytes verbatim behind a header — so
   store it as carefully as the text itself.
 
 ### 5. Limits
@@ -350,7 +355,7 @@ newest handshake-era version it serves.
 - **A hand-written client hangs.** It is writing a burst of requests before
   reading any reply; read stdout concurrently (see
   [What the transport expects of a client](#what-the-transport-expects-of-a-client)).
-- **Which binary is running?** The version string reads `0.0.1` for the release
+- **Which binary is running?** The version string reads `0.0.2` for the release
   and for a source build alike, so it cannot tell them apart. `which tokfold` shows
   which one your `PATH` resolves; configuring the client with an absolute path
   removes the question.
@@ -380,7 +385,7 @@ binds, because the reply carries the payload more than once: it comes back both 
 Against the whole **call**, a large payload tends to 2.00x when the input is passed
 through (no archive) and to 3.33x when it compresses but the rendering barely shrinks —
 two copies of a rendering nearly the input's size, plus a base64 archive a third larger
-than the bytes it carries (at v0.0.1 the archive never shrinks: it is the input behind a
+than the bytes it carries (at v0.0.2 the archive never shrinks: it is the input behind a
 header). Those are limits approached from above, not ceilings: the reply's fixed
 envelope is several times the call's, so a small call measures more — counting each
 line's newline, `{"k":"z"}` answers a 121-byte call with 570 bytes, 4.71x, and the same
@@ -441,8 +446,8 @@ large answer there can cost the whole batch.)
 
 **Not hardened.** The server sits in the secrets path — a transcript passed through it
 is fully visible to it — and the audit that would make that acceptable has not been
-done. Shipping did not wait for it: the `0.0.1` npm release carries this server as it
-stands, labelled experimental, and `tokfold mcp` prints that warning to stderr on
+done. Shipping did not wait for it: the `0.0.1` and `0.0.2` npm releases carry this server
+in that state, labelled experimental, and `tokfold mcp` prints that warning to stderr on
 start-up. So being released is not evidence of being reviewed. Nothing here is
 production-ready or audited, and nothing here is covered by the reversibility
 guarantees of

@@ -6,12 +6,11 @@ command-line tool.
 This package ships no binary of its own. `bin/tokfold` is a `#!/usr/bin/env
 node` launcher: the package declares `optionalDependencies` on five per-platform
 packages, npm installs the one whose `os`/`cpu` match, and `lib/resolve.js` finds
-the prebuilt executable inside it at run time -- which is what that module's own
-header has always said. `npm pack --dry-run` here lists four entries
-(`README.md`, `bin/tokfold`, `lib/resolve.js`, `package.json`) and no binary
-among them. It is the command-line front end to
-an embeddable Rust engine that compresses agent context (tool output, JSON, logs)
-into a denser rendering a model reads, plus a recovery archive that reconstructs
+the prebuilt executable inside it at run time. The package holds `README.md`,
+`bin/tokfold`, `lib/resolve.js`, `package.json` and the two licence texts, and no
+binary among them. It is the command-line front end to
+an embeddable Rust engine that compresses agent context (JSON and JSON Lines: tool
+output, API responses, structured logs) into a denser rendering a model reads, plus a recovery archive that reconstructs
 the original on demand.
 
 ```
@@ -19,17 +18,79 @@ npm install -g tokfold
 tokfold compress --input big.json --archive big.tkfd
 tokfold expand   --input big.tkfd
 tokfold stats    --input big.json
+tokfold hook     --print-config          # settings for a Claude Code hook
+tokfold bench    ~/.claude/projects      # what that hook would save you
 ```
+
+`tokfold --help` and each command's `--help` are the reference. `hook`, `bench`, JSON
+Lines input, `expand --rendering` and the `stats` flags below are new in `0.0.2`.
 
 ## Status — read this before using it
 
-**v0.0.1. A skeleton under active development.** The interface is unstable and
-will change without deprecation windows. There are no published benchmarks, and
-the README in the repository explains at length why there are none yet.
+**v0.0.2. A skeleton under active development.** The interface is unstable and
+will change without deprecation windows. No headline compression figure is claimed:
+the repository holds a synthetic ratio benchmark, losses included, whose results
+describe its own documents and not your workload. `tokfold bench` measures yours.
 
 The `tokfold mcp` subcommand starts an **experimental, unhardened, unaudited** MCP
 stdio server. It sees everything passed through it. Do not put production secrets
 through it.
+
+## What it compresses
+
+One JSON document, or JSON Lines: two or more JSON values, one per line, with blank and
+CRLF lines allowed. Anything else, plain text and most logs included, is not
+compressed: `compress` forwards it unchanged and exits `0`. Lists of similar objects
+gain the most. JSON that no encoder makes cheaper, by tokfold's own token estimate, also
+comes back as it was. That estimate is not Claude's tokenizer or anyone else's, so a
+rendering can cost more real tokens than its input.
+
+A compressed rendering opens with a line `#tkfd1 <tag>`; `0.0.1` wrote `⟦tkfd:v1:<tag>⟧`.
+`--profile` chooses the encoders: `conservative` only minifies, `balanced` (the default)
+adds two table forms, and `aggressive` adds a legend of repeated values. JSON Lines
+is compressed under the last two.
+
+`tokfold expand` needs the archive. `tokfold expand --rendering` reads a rendering
+instead and prints the JSON it describes: semantically equal to the input, minified
+unless the rendering was the input itself, and one array of the records for JSON Lines.
+
+`tokfold stats` reports a pass without printing the payload. `--json` prints it as one
+line, and `--explain` lists every encoder that was tried and why it won or lost.
+`--tokenizer cl100k|o200k` counts with an exact GPT tokenizer and needs a build with the
+`tiktoken` feature. The binaries npm installs do not have it and refuse those two values
+with exit `2`.
+
+## Claude Code: `hook` and `bench`
+
+`tokfold hook` is a Claude Code `PostToolUse` hook. It reads one hook event on standard
+input and, when an MCP tool's result compresses to something shorter in bytes, prints a
+reply that makes Claude Code show the model the rendering instead of the result. In
+every other case it prints nothing and the result stays as it was. A built-in tool's
+result (Bash, Read) arrives in another shape and is always left alone. To install it, run
+
+```
+tokfold hook --print-config
+```
+
+and merge the printed object into `~/.claude/settings.json` or a project's
+`.claude/settings.json`. `tokfold` must be on the `PATH` Claude Code uses, at `0.0.2` or
+later. `--profile` works as for `compress`. `--matcher 'mcp__<server>__.*'` prints the
+settings for one server instead of every MCP tool.
+
+- **It keeps no archive.** The model sees the rendering, and tokfold does not store the
+  original.
+- **It exits `0` whatever the event holds**, so it reports no failure of its own beside
+  a good result. A command line it refuses, such as a misspelt flag, exits `2`.
+- **`--log PATH`** appends one JSON line per run: the tool's name, an outcome code and
+  byte and token counts, never the result.
+
+`tokfold bench <PATH>` measures what the hook would save before you install it. `PATH` is
+a directory of Claude Code transcripts, searched for `*.jsonl`, or one transcript. It
+reports results, estimated tokens before and after and replacements per tool, per MCP
+server and per profile, and the saving as a share of the bill the transcripts record.
+That share mixes units, estimated tokens against the tokens Claude reported, and the
+report says so. `--json` prints it as one line. It reads only, uses no network, and
+prints counts and tool and server names, never a result or a message.
 
 ## What "reversible" means here
 
@@ -39,7 +100,7 @@ array order and number lexemes are preserved byte-for-byte; insignificant
 whitespace and string escape style are canonicalised, because reproducing the
 exact whitespace would mean preserving the very bytes we are paid to delete.
 
-That is the floor, not this version's behaviour. `0.0.1` stores the original bytes
+That is the floor, not this version's behaviour. `0.0.2` stores the original bytes
 verbatim inside the archive, so `tokfold expand` gives them back byte-for-byte
 today. A later encoder may store structure instead and return different whitespace
 without breaking the contract, so do not diff the reconstruction against the
@@ -57,7 +118,7 @@ model as one. It does not inspect, sanitize, score or neutralize adversarial
 content; it preserves content faithfully, hostile content included, because
 faithful preservation is the entire point.
 
-**A recovery archive is not a protective wrapper.** At v0.0.1 every archive is a
+**A recovery archive is not a protective wrapper.** At v0.0.2 every archive is a
 passthrough blob: a header of 43 to 46 bytes followed by the original bytes verbatim
 — not encrypted, not encoded, not obfuscated. An archive is exactly as sensitive as
 its plaintext.
@@ -110,9 +171,10 @@ at. On Linux and macOS standard output redirected into the archive path
 (`tokfold compress --archive a.tkfd >> a.tkfd`) is refused with exit `2` as well,
 and so is a `/dev/stdin`, `/dev/stdout` or `/dev/fd/N` spelling of a redirected
 descriptor that the archive write can open (on macOS, one the descriptor's own mode
-allows). On Linux and macOS every command likewise refuses a standard output
-redirected into its own input (`tokfold compress -i log.json >> log.json`, `tokfold
-mcp < requests >> requests`, or the same with `1<>`). A `>` redirect empties its file before tokfold starts, so these refusals
+allows). On Linux and macOS `compress`, `expand`, `stats` and `mcp` likewise refuse a
+standard output redirected into their own input (`tokfold compress -i log.json >>
+log.json`, `tokfold mcp < requests >> requests`, or the same with `1<>`). A `>`
+redirect empties its file before tokfold starts, so these refusals
 save a `>>` target and the rest of the run, not what `>` has already removed.
 Standard error redirected into the archive path is not compared.
 
@@ -122,8 +184,9 @@ The engine refuses an input larger than 16 MiB (16 777 216 bytes, inclusive), an
 the binary has no flag to raise it. JSON nested deeper than 512 levels is refused
 the same way. `compress` then forwards the input unchanged
 and exits `0`, writing no archive and explaining itself on standard error; `stats`
-exits `2`. So a payload that seems not to compress at all is worth measuring
-against this ceiling first — the refusal is reported, but only on stderr.
+exits `2`, and `hook` leaves the result alone. So a payload that seems not to compress
+at all is worth measuring against this ceiling first — `compress` and `stats` report
+the refusal, but only on stderr.
 
 ## Exit codes
 

@@ -3,14 +3,14 @@
 /// How faithfully a document survives a compress/decompress cycle.
 ///
 /// Reported **once per pass**: [`Stats`](crate::Stats) carries a single `fidelity`
-/// for the whole artifact. There are no segments in the v0.0.1 compression path, so
+/// for the whole artifact. There are no segments in the v0.0.2 compression path, so
 /// there is nothing finer to report — the segmented layout that would let a lossy
 /// codec coexist with the lossless encoders inside one document is reserved in the
 /// *container format*, as [`Flags::truncation_tolerated`](crate::format::Flags::truncation_tolerated)
 /// and [`Flags::segment_lossy`](crate::format::Flags::segment_lossy), and neither
 /// bit is set by anything this version writes.
 ///
-/// Version 0.0.1 emits only [`Fidelity::Lossless`]; the [`Fidelity::Lossy`] variant
+/// Version 0.0.2 emits only [`Fidelity::Lossless`]; the [`Fidelity::Lossy`] variant
 /// exists so that neither this API nor the crate name has to change when a lossy
 /// codec lands. Its *granularity* would have to change: one value per document
 /// cannot express a document some of whose parts round-trip exactly and some of
@@ -33,7 +33,7 @@ pub enum Fidelity {
     Lossless,
 
     /// At least one part of the document was encoded by a codec that discards
-    /// information. Unreachable in v0.0.1: no shipped encoder is lossy.
+    /// information. Unreachable in v0.0.2: no shipped encoder is lossy.
     #[non_exhaustive]
     Lossy {
         /// Identifies which lossy codec produced the reconstruction.

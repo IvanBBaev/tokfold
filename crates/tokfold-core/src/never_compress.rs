@@ -9,7 +9,7 @@
 //! — the HTTP literals, for one, are reason phrases rather than codes, so a status
 //! line reading `HTTP/1.1 500 Oops` has no hit and neither has a bare `500`.
 //! The unit an encoder leaves alone on a hit is the string lexeme that contains it,
-//! not the line; see [What v0.0.1 actually implements](#what-v001-actually-implements)
+//! not the line; see [What v0.0.2 actually implements](#what-v002-actually-implements)
 //! for which encoder does that and how.
 //!
 //! # Why literal-only, no regex
@@ -38,9 +38,9 @@
 //! legend, not deduped against a merely-similar line, not moved. This module decides
 //! only *membership*. It does not enforce anything, and the enforcement is not
 //! uniform across encoders, so the rule is stated here as intent and the implemented
-//! behaviour is spelled out under *What v0.0.1 actually implements*.
+//! behaviour is spelled out under *What v0.0.2 actually implements*.
 //!
-//! ## What v0.0.1 actually implements
+//! ## What v0.0.2 actually implements
 //!
 //! * **E1 (minify) and E3 (refs) are the encoders that consult this table.** E1 calls
 //!   [`is_protected`] on each JSON *string lexeme* — quotes and escapes included, so
@@ -78,7 +78,7 @@
 //!
 //! * **Dedup only on byte-identical lines.** Repeated lines may be collapsed only
 //!   when they are byte-for-byte identical. There is no near-duplicate clustering
-//!   in v0.0.1, so a protected error line can never be merged into a line that is
+//!   in v0.0.2, so a protected error line can never be merged into a line that is
 //!   only similar to it.
 //! * **No content-adaptive windows.** Whether a line is kept must never depend on
 //!   the *content* of its neighbours. Membership is decided per line in isolation;
@@ -92,7 +92,7 @@
 //! the copies are byte-for-byte identical. Both are recorded here on purpose; neither
 //! is dropped.
 //!
-//! Nothing in v0.0.1 forces the question at the level it is written — no encoder
+//! Nothing in v0.0.2 forces the question at the level it is written — no encoder
 //! collapses repeated *lines*. But E2's key hoisting is the same shape of transform
 //! applied to a repeated protected *key*, E5's constant columns apply it to a
 //! repeated protected *value*, and both ship, so the ambiguity is not academic.
@@ -108,7 +108,7 @@
 //!   moved or merged relative to content that is not byte-identical to it".
 //!
 //! Until it is decided, treat the position rule as the stated *intent* and the
-//! "What v0.0.1 actually implements" section as the description of behaviour.
+//! "What v0.0.2 actually implements" section as the description of behaviour.
 //!
 //! # Non-claim
 //!

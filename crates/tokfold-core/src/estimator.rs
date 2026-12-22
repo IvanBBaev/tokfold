@@ -16,7 +16,7 @@
 //!
 //! The chosen estimator's [`TokenEstimator::tokenizer_id`] is reported out-of-band in
 //! [`Stats::tokenizer_id`](crate::Stats::tokenizer_id); it is **not** written to the
-//! archive. In v0.0.1 the recovery archive is a passthrough blob whose header
+//! archive. In v0.0.2 the recovery archive is a passthrough blob whose header
 //! `tokenizer_id` field (`format` field 4) is a literal `0` written regardless of which
 //! estimator ran, and the decoder fails closed on any other value. This version
 //! therefore does not use that field to name a cost model at all: **no** id from
@@ -49,7 +49,7 @@ pub trait TokenEstimator: Send + Sync {
     /// model selected the encoding.
     ///
     /// It is **not** written to the archive: the header's `tokenizer_id` (`format`
-    /// field 4) is always `0` in v0.0.1. Ids are frozen in [`ids`]; a given estimator
+    /// field 4) is always `0` in v0.0.2. Ids are frozen in [`ids`]; a given estimator
     /// must always return the same one.
     fn tokenizer_id(&self) -> u16;
 
@@ -98,14 +98,14 @@ pub trait TokenEstimator: Send + Sync {
 /// [`Stats::tokenizer_id`](crate::Stats::tokenizer_id).
 ///
 /// They are the reserved value space of the header's `tokenizer_id` field: once
-/// shipped, a value's meaning never changes. v0.0.1 does not yet use that field to
+/// shipped, a value's meaning never changes. v0.0.2 does not yet use that field to
 /// name a cost model — the compressor writes a literal `0` whatever the estimator is,
 /// and `decompress` rejects every other value — so none of these ids can be read back
 /// out of an archive, `HEURISTIC` included: its `0` and the header's `0` are unrelated
 /// values that happen to coincide. They are meanings the field may carry in a later
 /// version. Ids `0` and `1` are always available;
 /// `2` and `3` name an implementation that ships only under feature `tiktoken`; `4` is
-/// a reserved name with no implementation in v0.0.1.
+/// a reserved name with no implementation in v0.0.2.
 pub mod ids {
     /// [`super::HeuristicEstimator`] — the default cost model.
     pub const HEURISTIC: u16 = 0;
@@ -121,7 +121,7 @@ pub mod ids {
     /// feature `tiktoken`; the id itself is always defined.
     pub const O200K_BASE: u16 = 3;
 
-    /// Reserved: a Hugging Face tokenizer (feature `hf`). Not implemented in v0.0.1.
+    /// Reserved: a Hugging Face tokenizer (feature `hf`). Not implemented in v0.0.2.
     ///
     /// Any future implementation MUST embed its vocabulary at compile time, never load
     /// `tokenizer.json` from disk or network, to preserve the crate's sans-io guarantee.
@@ -415,7 +415,7 @@ impl TokenEstimator for ByteLenEstimator {
 /// can leave. They are opt-in: each constructor loads megabytes of embedded BPE data,
 /// which is why the heuristic, not these, is the default (see the crate feature note).
 /// Adding one changes only which rendering is selected and the reported
-/// [`TokenEstimator::tokenizer_id`]; the recovery archive is unaffected, since v0.0.1
+/// [`TokenEstimator::tokenizer_id`]; the recovery archive is unaffected, since v0.0.2
 /// writes a literal `0` into the header's `tokenizer_id` field regardless of the
 /// selector. That `0` names no cost model — an archive produced with `Cl100kEstimator`
 /// is header-identical to one produced with the heuristic.

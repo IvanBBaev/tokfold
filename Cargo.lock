@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "tokfold-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "tokfold-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "proptest",
  "rustc-hash 2.1.3",
@@ -680,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "tokfold-mcp"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "proptest",
  "thiserror",

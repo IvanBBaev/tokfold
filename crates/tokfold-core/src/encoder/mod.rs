@@ -86,7 +86,7 @@ pub(crate) enum Encoder {
 }
 
 impl Encoder {
-    /// The frozen id for this encoder; a released id never changes. In v0.0.1 the
+    /// The frozen id for this encoder; a released id never changes. In v0.0.2 the
     /// compressor writes only `encoder_id = 0` (passthrough) to the archive header;
     /// ids 1 to 5 identify the rendering out-of-band via `Stats.encoder` and the
     /// sentinel tag, never on the wire.

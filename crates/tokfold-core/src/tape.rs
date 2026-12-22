@@ -31,9 +31,8 @@
 //! by the number of open containers, and every container costs at least one input
 //! byte, so a depth that does not fit `u32` needs an input that does not fit `u32`
 //! either — which [`parse`] rejects up front. Every depth this parser reports is
-//! therefore exact, at any `max_depth`. It was a `u16` before this change, where
-//! anything past `u16::MAX` saturated; the `0.0.1` already published on npm still has
-//! the `u16` and will until a release goes out. No encoder, estimator or rendering
+//! therefore exact, at any `max_depth`. It was a `u16` in `0.0.1`, where anything past
+//! `u16::MAX` saturated. No encoder, estimator or rendering
 //! path reads the field, so the widening changed no output — but it is still a public
 //! API change, because `tape` is a public module and [`Node`] a public struct with
 //! public fields.

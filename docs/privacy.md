@@ -52,9 +52,11 @@ Until 2026-10-14 the bullet below called `834c01f2…` "a release build of the *
 tree**" and *Token counting* measured "on this tree"; at `181ec00` that tree builds
 `637795cf…`, and `834c01f2…` is what `166873f` builds.
 
-The published npm `0.0.1` CLI predates some of what *Files* describes: it has no
-stale-archive deletion and no same-file guards (see
-[`threat-model.md`](threat-model.md), the paragraph on `main` and the release).
+This document describes `0.0.2`. The npm `0.0.1` CLI predates some of it: it has no
+`hook` and no `bench`, no stale-archive deletion and no same-file guards (see
+[`threat-model.md`](threat-model.md), the paragraph on `0.0.1`). Where a measurement
+below names a published binary, that is the `0.0.1` one; the `0.0.2` binaries were built
+after these measurements and were not measured.
 
 ## Summary
 
@@ -155,8 +157,8 @@ stale-archive deletion and no same-file guards (see
   `ca2cfc4a…`, both at 1 263 392. The count was "four" over the same enumeration of
   five until 2026-10-14.
   `637795cf…` imports none of these symbols: `socket`, `connect`, `getaddrinfo`, `sendto`,
-  `bind`, `listen`, `fork`, `execv`, `posix_spawn`. The same holds for the binary npm
-  ships for that platform (`tokfold-darwin-arm64` `0.0.1`, `bin/tokfold` SHA-1
+  `bind`, `listen`, `fork`, `execv`, `posix_spawn`. The same holds for the `0.0.1` binary npm
+  serves for that platform (`tokfold-darwin-arm64`, `bin/tokfold` SHA-1
   `8e2ed283…`). The measurement is `nm -u <binary>` filtered for those nine names as
   whole symbols rather than as substrings:
   `grep -E '^_?(socket|connect|getaddrinfo|sendto|bind|listen|fork)(\$.*)?$|^_(execv|posix_spawn)'`,
@@ -177,7 +179,7 @@ stale-archive deletion and no same-file guards (see
   dynamically linked Mach-O imports, so a reader who re-runs the obvious spelling and
   sees that one hit has not found a regression (measured 2026-10-14, macOS Darwin
   27.0.0 arm64). The unfiltered lists are 83 undefined symbols for the `181ec00`
-  build — and 83 for `166873f`'s, measured the same day — and 76 for the published one,
+  build — and 83 for `166873f`'s, measured the same day — and 76 for the published `0.0.1` one,
   so the filter had something to
   reject. Of those two, only the published one is stripped — not because a local build
   cannot be, but because nothing in the repository strips one by default: the workspace
@@ -200,7 +202,7 @@ stale-archive deletion and no same-file guards (see
   none of the undefined side.
   Compared like with like — 82 against the published binary's 76 — the gap is six names,
   and all six are filesystem calls: `lseek`, `lstat`, `pread`, `realpath$DARWIN_EXTSN`,
-  `stat` and `unlink`. The published binary is an older program, not a narrower
+  `stat` and `unlink`. The published `0.0.1` binary is an older program, not a narrower
   measurement. The APIs behind those calls are this document's own subject matter under
   *Files* — the same-file guards, the archive clearing and the positional magic read —
   and the 0.0.1 CLI contained none of them: in `crates/tokfold-cli/src`,
@@ -211,7 +213,7 @@ stale-archive deletion and no same-file guards (see
   business and is not pinned here. What does not move is the conclusion: the nine-name
   filter matches nothing in any of the four binaries — unstripped, stripped at the link,
   stripped after it, and published.
-  So for the published binary this says what it *imports* and not what it
+  So for the published `0.0.1` binary this says what it *imports* and not what it
   contains, while the `181ec00` build still carries 2 570 defined
   symbols, 443 of them mangled Rust names containing `tokfold`, that this measurement
   does not look at (`166873f`'s carries 2 562 and 440 — the two numbers this sentence
@@ -261,8 +263,8 @@ stale-archive deletion and no same-file guards (see
   graph is the measurement *Network* uses for sockets. `637795cf…` imports none of
   `time`, `times`, `clock`, `clock_gettime`, `clock_gettime_nsec_np`, `gettimeofday`,
   `mach_absolute_time`, `mach_continuous_time`, `getrusage`, `utimes`, `futimes` or
-  `utimensat` as whole symbols, and neither does the binary npm ships for this platform
-  (`tokfold-darwin-arm64` `0.0.1`, `bin/tokfold` SHA-1 `8e2ed283…`, taken from a
+  `utimensat` as whole symbols, and neither does the `0.0.1` binary npm serves for this platform
+  (`tokfold-darwin-arm64`, `bin/tokfold` SHA-1 `8e2ed283…`, taken from a
   tarball checked against the registry's `dist.shasum` `2ffdfaf3…`). The measurement is
   `nm -u <binary>` filtered with
   `grep -E '^_?(times?|clock(_gettime(_nsec_np)?)?|gettimeofday|mach_(absolute|continuous)_time|getrusage|f?utimes|utimensat)(\$.*)?$'`,

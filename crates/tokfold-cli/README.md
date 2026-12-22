@@ -7,10 +7,10 @@ the single `tokfold` binary; the engine lives in
 
 ## Status
 
-**v0.0.1 — skeleton under active development.** The command line is unstable and
+**v0.0.2 — skeleton under active development.** The command line is unstable and
 will change without deprecation windows.
 
-**On npm.** The binary is published as the `tokfold` package at `0.0.1`:
+**On npm.** The binary is published as the `tokfold` package at `0.0.2`:
 
 ```sh
 npm i -g tokfold
@@ -20,7 +20,7 @@ The launcher package carries no binary of its own; it declares one package per
 platform (`tokfold-darwin-arm64`, `tokfold-darwin-x64`, `tokfold-linux-x64-gnu`,
 `tokfold-linux-arm64-gnu`, `tokfold-windows-x64`) as optional dependencies, so an
 install pulls down only the binary matching the machine. All six are published at
-`0.0.1` with npm provenance attestations.
+`0.0.2` with npm provenance attestations.
 
 **Not on crates.io.** That publication is still on hold, so `cargo install
 tokfold-cli` does not work, and there is no crates.io page and no docs.rs page yet.
@@ -120,7 +120,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   JSON-RPC message per line, until the client closes the stream. A warning goes to
   stderr first: the server is unhardened, unaudited, and not covered by the
   reversibility guarantees. Do not use it with production secrets. It went out in
-  the `0.0.1` npm release in exactly that state — labelled experimental at every
+  the `0.0.1` and `0.0.2` npm releases in exactly that state — labelled experimental at every
   layer a user can meet rather than withheld — so treat "experimental" as a current
   description, not a plan.
 - `tokfold hook` — a Claude Code `PostToolUse` hook; see *Using it as a Claude Code
@@ -219,7 +219,7 @@ it exits `2` before reading anything when its standard output is a regular file 
 would be writing into the same file its standard input reads from (`tokfold mcp <
 requests >> requests`); elsewhere standard output has no identity to compare
 against and that redirect is not refused, which *The `--archive` path belongs to
-tokfold* states for every command. Earlier in development this subcommand was an
+tokfold* states for all four guarded commands. Earlier in development this subcommand was an
 unimplemented stub that always exited `69`.
 
 `hook` is outside every rule above except the signal deaths and the usage error. Run
@@ -429,7 +429,7 @@ bytes, and stated the same way in the `expand` bullet above. Otherwise `archive
 corrupted at byte 8` is a flag bit this build knows
 and never sets, not a damaged payload; byte 4 is a version `0`, and a *higher* version
 reports `format version N > supported 1` instead; byte 5 or 6 is a metadata field
-that disagrees with what `0.0.1` emits; byte 10 is the length field disagreeing with
+that disagrees with what `0.0.2` emits; byte 10 is the length field disagreeing with
 the bytes that follow it, which is what a copy cut short in the payload looks like;
 byte 11 to 20 is a copy cut short inside the checksum, reported where the checksum
 should begin (cut the archive of `{"k":"hello"}` to 20 bytes and it says byte 11; to
@@ -461,7 +461,7 @@ content; it preserves content faithfully, hostile content included, because
 faithful preservation is the entire point.
 
 **A recovery archive is not a protective wrapper.** Every archive `--archive`
-writes at v0.0.1 is a passthrough blob: the header above followed by the original
+writes at v0.0.2 is a passthrough blob: the header above followed by the original
 bytes verbatim — not encrypted, not encoded, not obfuscated. An archive is exactly
 as sensitive as the input it came from, so choose its path with the same care you
 would choose one for the input itself. It is not smaller than the input either: it
@@ -702,8 +702,8 @@ behind it, a spelling that operation cannot open is not compared: `--archive
 /dev/stdin` over a read-only standard input passes a rejected input through, and
 `--input /dev/stdin` over a write-only one fails as an unreadable input.
 
-Every command also refuses, on Unix and with exit `2`, a standard output redirected
-into its own input — `tokfold compress -i log.json >> log.json`, `tokfold expand <
+`compress`, `expand`, `stats` and `mcp` also refuse, on Unix and with exit `2`, a
+standard output redirected into their own input — `tokfold compress -i log.json >> log.json`, `tokfold expand <
 a.tkfd >> a.tkfd`, `tokfold stats < notes.txt >> notes.txt`, and `tokfold mcp <
 requests >> requests`, which
 would otherwise read its own replies back as requests and answer them without end.

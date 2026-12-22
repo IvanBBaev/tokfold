@@ -48,7 +48,7 @@ default = []
 # `tiktoken` links exact GPT tokenizers (cl100k_base = id 2, o200k_base = id 3) for
 # the do-no-harm gate — see `estimator::Cl100kEstimator`. Exact tokenizers pull
 # megabytes of embedded BPE data, so this is opt-in and must never be enabled by
-# default. `hf` is reserved and not implemented in v0.0.1.
+# default. `hf` is reserved and not implemented in v0.0.2.
 tiktoken = ["dep:tiktoken-rs"]
 hf = []
 

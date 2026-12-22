@@ -102,7 +102,7 @@ const CONTINUATION_BIT: u8 = 0x80;
 pub struct Flags {
     /// Bit 0: a byte-exact sidecar accompanies the archive.
     ///
-    /// Reserved in v0.0.1: nothing sets it. No encoder emits a sidecar, and the
+    /// Reserved in v0.0.2: nothing sets it. No encoder emits a sidecar, and the
     /// `tokfold` binary has no flag that asks for one — the bit exists so the
     /// opt-in byte-exact mode can claim wire space now instead of at a later
     /// version bump.
@@ -112,13 +112,13 @@ pub struct Flags {
     /// [`Compressor::decompress`](crate::Compressor::decompress), rejects any
     /// non-default flags with [`DecompressError::Corrupt`] and returns no bytes, so
     /// an archive from a future build that sets this bit is hard-rejected by every
-    /// released v0.0.1 reader. The reserved bit buys wire space, not compatibility:
+    /// reader released so far (v0.0.1 and v0.0.2). The reserved bit buys wire space, not compatibility:
     /// shipping the sidecar mode still requires a coordinated format change.
     pub has_sidecar: bool,
     /// Bit 1: reserved for a future segmented layout in which a size-limited
     /// consumer could drop trailing payload segments.
     ///
-    /// Reserved in v0.0.1: nothing sets it, and it licenses nothing. Truncating an
+    /// Reserved in v0.0.2: nothing sets it, and it licenses nothing. Truncating an
     /// archive this version writes is never safe — the checksum covers the whole
     /// original, so a short payload fails the length cross-check before
     /// [`verify_checksum`] is even reached, and the module invariant above (a decoder
@@ -130,7 +130,7 @@ pub struct Flags {
     /// Bit 2: reserved for a future lossy codec, to mark an archive at least one of
     /// whose segments cannot be reconstructed byte-exactly.
     ///
-    /// Reserved in v0.0.1: nothing sets it. No shipped encoder is lossy — every
+    /// Reserved in v0.0.2: nothing sets it. No shipped encoder is lossy — every
     /// archive reconstructs its original exactly and every pass reports
     /// [`Fidelity::Lossless`](crate::Fidelity::Lossless), so the
     /// `Fidelity::Lossy` this bit would announce is unreachable. Like
@@ -184,7 +184,7 @@ pub struct Header {
     /// Which sealed encoder produced the payload (`0` = Passthrough).
     pub encoder_id: u8,
     /// The slot the wire format reserves for the tokenizer under which the
-    /// encoder-selection candidate rule was evaluated. v0.0.1 always writes `0` here and
+    /// encoder-selection candidate rule was evaluated. v0.0.2 always writes `0` here and
     /// reports the configured cost model out-of-band on [`crate::Stats`]; `decompress`
     /// rejects any other value as `Corrupt`.
     pub tokenizer_id: u16,
@@ -508,13 +508,13 @@ mod tests {
         out
     }
 
-    /// The v0.0.1 fail-closed reader for a Passthrough archive: it accepts only the
+    /// The v0.0.2 fail-closed reader for a Passthrough archive: it accepts only the
     /// exact canonical header this build writes, then verifies the reconstructed
     /// original. Used by the single-bit-flip test.
     fn decode_full(archive: &[u8]) -> Result<Vec<u8>, DecompressError> {
         let (header, offset) = Header::decode(archive)?;
         // Passthrough is the only encoder framing this module can reconstruct, and
-        // v0.0.1 writes no flags and the default tokenizer id. Anything else could
+        // v0.0.2 writes no flags and the default tokenizer id. Anything else could
         // not have been produced by this build, so fail closed.
         if header.encoder_id != 0 {
             return Err(DecompressError::Corrupt {

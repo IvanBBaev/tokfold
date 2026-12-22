@@ -42,14 +42,15 @@ MAC), which this format does not have and does not claim.
 
 | Version | Distributed on | Supported |
 |---|---|---|
-| `0.0.1` | npm (`tokfold` and its five platform packages) | Yes — the only published version |
+| `0.0.2` | npm (`tokfold` and its five platform packages) | Yes — the latest published version |
+| `0.0.1` | npm (the same six packages) | No — superseded by `0.0.2`; upgrade |
 | `main` | not distributed | Assessed — fixes land there first, and ship to users in the next published version |
 | anything else | — | No |
 
-`0.0.1` is published on **npm only**. Nothing has been published to crates.io or
-PyPI, and no git tag has been created for it. No build embeds a commit either:
-`tokfold --version` prints `tokfold 0.0.1` from every build of every commit, so the
-binary cannot tell you which bytes you have. Say which commit you built from
+Both versions are published on **npm only**. Nothing has been published to crates.io or
+PyPI. No build embeds a commit: `tokfold --version` prints the version in `Cargo.toml`,
+so a build of any commit between two version bumps prints the same line as the release
+(`tokfold 0.0.2`), and the binary cannot tell you which bytes you have. Say which commit you built from
 (`git rev-parse HEAD`); for an installed package, identify the bytes by hashing the
 file rather than by asking the binary.
 
@@ -131,9 +132,9 @@ embedding, not only by a host that drives its own transport: `stdio::serve_stdio
 stdio loop the crate exports ready-made, and an embedder calling it gets no notice
 either. The label travels with the CLI, not with the code. That loop does write to
 standard output — every JSON-RPC reply — so it is the warning the crate prints nothing
-of, not output. It shipped in `0.0.1` in that state, labelled, rather than being held
+of, not output. It ships in `0.0.1` and `0.0.2` in that state, labelled, rather than being held
 back until hardening landed; hardening is a milestone this project still owes, not a
-gate the release passed. Reports against it are welcome and will be recorded, and the
+gate either release passed. Reports against it are welcome and will be recorded, and the
 **impact classes** still apply to it, but "unhardened" is the crate's declared state
 rather than a vulnerability: a report that only restates the missing hardening will be
 closed as known.
@@ -144,7 +145,7 @@ closed as known.
   assessment within **7 days**.
 - We follow a **90-day coordinated-disclosure** window: the issue is disclosed
   publicly once a fix has landed on `main` or 90 days have elapsed, whichever comes
-  first, via a **GitHub Security Advisory** on this repository. Because `0.0.1` is
+  first, via a **GitHub Security Advisory** on this repository. Because tokfold is
   published on npm, an advisory can be keyed to the npm package name and reach
   `npm audit`. A **RUSTSEC** entry cannot: that database's crate advisories are keyed
   to a crates.io package name, and nothing has been published to crates.io. If a fix
@@ -156,7 +157,7 @@ closed as known.
 Reporters who follow this policy are credited in the **GitHub Security Advisory** and
 in the `CHANGELOG.md` entry for the fix, unless you ask to remain anonymous. Entries
 land under `[Unreleased]` first and move into a released section when a version
-carries them, so a fix made after `0.0.1` is credited under `[Unreleased]` until the
-version that carries it ships. Those two are the whole record: this project publishes
+carries them, so a fix made after the latest release is credited under `[Unreleased]`
+until the version that carries it ships. Those two are the whole record: this project publishes
 no separate release notes, and an npm package page carries none of its own. There is
 **no bug-bounty program** and no monetary reward — thanks and credit only.
