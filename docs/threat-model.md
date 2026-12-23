@@ -118,7 +118,7 @@ or a tool get back what was really there.
 - **Shape.** One process per tool call, started by Claude Code as a `PostToolUse`
   hook (`crates/tokfold-cli/src/hook.rs`). It reads the whole hook event from
   standard input (`read_to_end`, with no size bound of its own), parses it with the
-  MCP crate's JSON parser, and, when `tool_response` is a string the engine
+  MCP crate's JSON parser, and, when `tool_response` is a string or one text block the engine
   compresses to a cheaper non-passthrough rendering — shorter in bytes under the
   default `--tokenizer heuristic`, strictly fewer tokens under `cl100k` or `o200k` —
   writes one JSON line naming that rendering as `updatedToolOutput`. Otherwise it

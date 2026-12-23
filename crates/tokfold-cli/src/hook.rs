@@ -17,18 +17,23 @@
 //! Claude Code runs a `PostToolUse` hook after the tool, and its hooks reference (read
 //! 2026-12-22) says the event cannot block — "the tool already ran" — and that the
 //! standard error of a hook that exits `2` is shown to the model. What a failing hook
-//! costs is that: its own failure reported beside a result that was fine. Neither
-//! behaviour of Claude Code was measured here. Nothing in this module exits non-zero;
+//! costs is that: its own failure reported beside a result that was fine. Both were
+//! seen in a real session of Claude Code 2.1.355 on 2026-12-23. Nothing in this module exits non-zero;
 //! a hook run can still exit `2`, outside it, when clap refuses the command line,
 //! before the event is read. A replacement is printed only when all of these hold:
 //!
 //! * standard input is UTF-8 and parses as one JSON object;
 //! * `hook_event_name`, when present, is `PostToolUse` — any other event would be
 //!   handed a `hookSpecificOutput` it does not define;
-//! * `tool_response` is a **non-empty string**. That is how an MCP tool's result
-//!   arrives (measured under Claude Code: the JSON text of the result, as a string).
-//!   A built-in tool's result arrives as an object with a tool-specific shape — Bash's
-//!   is `{stdout, stderr, interrupted, isImage}` — and Claude Code ignores a
+//! * `tool_response` holds **one non-empty text**: it is a string, or an array whose
+//!   only element is a `{"type":"text","text":…}` block. Those are the two forms an MCP
+//!   tool's result arrives in (measured in real sessions of Claude Code 2.1.355,
+//!   2026-12-23): the content blocks as the server sent them, or, when the server
+//!   returned `structuredContent`, that value's JSON text as a string. The replacement
+//!   keeps the form: a string for a string, the same one block with its `text` changed
+//!   for an array. An array of several blocks, or of one that is not text, is left
+//!   alone. A built-in tool's result arrives as an object with a tool-specific shape —
+//!   Bash's is `{stdout, stderr, interrupted, isImage}` — and Claude Code ignores a
 //!   replacement that does not match that shape, so an object is left alone;
 //! * the engine accepts the string and an encoder other than passthrough wins. A
 //!   passthrough rendering is the string itself, so printing it would change nothing
@@ -141,7 +146,8 @@ pub enum Price {
 /// won, the rendering was not cheaper by the `--tokenizer` measure), `passthrough` (no
 /// encoder won), `rejected` (the engine refused the string), `no_tokenizer` (an exact
 /// tokenizer was needed and could not be loaded), `not_a_string` (`tool_response` is
-/// missing, empty or not a string — every built-in tool), `other_event`, `unreadable`
+/// missing, empty, or neither a string nor one text block — every built-in tool, and an
+/// MCP result of several blocks), `other_event`, `unreadable`
 /// (standard input is not UTF-8 JSON, or could not be read) and `panicked`. The numbers
 /// are present only where the run measured them: the bytes and the engine's estimates
 /// once the engine accepted the string, the exact counts only where an exact tokenizer
@@ -207,6 +213,34 @@ impl Record {
     }
 }
 
+/// The one text a `tool_response` holds: the string itself, or the `text` of an array's
+/// only element when that is a text block. `None` for every other shape.
+fn result_text(response: &Value) -> Option<&str> {
+    match response {
+        Value::Str(text) => Some(text),
+        Value::Array(blocks) => match blocks.as_slice() {
+            [block] if block.get("type").and_then(Value::as_str) == Some("text") => {
+                block.get("text").and_then(Value::as_str)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `response` with the text [`result_text`] found in it replaced by `rendering`: the
+/// same shape Claude Code sent, any other field of the block kept.
+fn with_text(response: &Value, rendering: String) -> Value {
+    let Some([Value::Object(fields)]) = response.as_array() else {
+        return Value::Str(rendering);
+    };
+    let mut block = Object::new();
+    for (key, value) in fields.iter().filter(|(key, _)| key != "text") {
+        block = block.set(key, value.clone());
+    }
+    Value::Array(vec![block.set("text", Value::Str(rendering)).build()])
+}
+
 /// Apply the hook policy to the bytes Claude Code wrote on standard input.
 ///
 /// Returns the line to print — the hook output object followed by a newline — or
@@ -230,10 +264,10 @@ pub fn decide(stdin: &[u8], profile: Profile, price: Price) -> (Option<String>, 
     {
         return (None, Record::only(tool, "other_event"));
     }
-    let Some(original) = event
+    let Some((response, original)) = event
         .get("tool_response")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .and_then(|response| Some((response, result_text(response)?)))
+        .filter(|(_, text)| !text.is_empty())
     else {
         return (None, Record::only(tool, "not_a_string"));
     };
@@ -283,7 +317,7 @@ pub fn decide(stdin: &[u8], profile: Profile, price: Price) -> (Option<String>, 
             "hookSpecificOutput",
             Object::new()
                 .set("hookEventName", Value::string(EVENT))
-                .set("updatedToolOutput", Value::Str(artifact.rendering))
+                .set("updatedToolOutput", with_text(response, artifact.rendering))
                 .build(),
         )
         .build();
@@ -415,6 +449,78 @@ mod tests {
             .rendering;
         assert!(expected.starts_with("#tkfd1 grid\n"), "{expected}");
         assert_eq!(updated_output(&line), expected);
+    }
+
+    /// The shape Claude Code 2.1.355 sends for an MCP result without
+    /// `structuredContent`: the reply is the same one block, its other fields kept.
+    #[test]
+    fn a_single_text_block_is_replaced_in_the_shape_it_arrived_in() {
+        let block = |text: &str| {
+            Object::new()
+                .set("type", Value::string("text"))
+                .set("text", Value::string(text))
+        };
+        let expected = Compressor::new(Config::default())
+            .compress(TABLE.as_bytes())
+            .unwrap()
+            .rendering;
+        let meta = Object::new().set("k", Value::Int(1)).build();
+        for (sent, wanted) in [
+            (block(TABLE).build(), block(&expected).build()),
+            (
+                Object::new()
+                    .set("type", Value::string("text"))
+                    .set("_meta", meta.clone())
+                    .set("text", Value::string(TABLE))
+                    .build(),
+                Object::new()
+                    .set("type", Value::string("text"))
+                    .set("_meta", meta)
+                    .set("text", Value::string(&expected))
+                    .build(),
+            ),
+        ] {
+            let stdin = event(Value::Array(vec![sent]));
+            let (line, record) = decide(stdin.as_bytes(), Profile::Balanced, Price::Bytes);
+            assert_eq!(record.outcome, "replaced");
+            assert_eq!(record.bytes_before, Some(TABLE.len()));
+            let reply = json::parse(line.unwrap().trim_end()).unwrap();
+            let updated = reply
+                .get("hookSpecificOutput")
+                .and_then(|h| h.get("updatedToolOutput"));
+            assert_eq!(updated, Some(&Value::Array(vec![wanted])));
+        }
+    }
+
+    /// Several blocks, a block that is not text, and a text block without text are left
+    /// alone; one text block is judged on its text like a string.
+    #[test]
+    fn other_block_arrays_are_left_alone() {
+        let block = |kind: &str, text: &str| {
+            Object::new()
+                .set("type", Value::string(kind))
+                .set("text", Value::string(text))
+                .build()
+        };
+        let bare = Object::new().set("type", Value::string("text")).build();
+        for (blocks, outcome) in [
+            (vec![], "not_a_string"),
+            (vec![block("text", "")], "not_a_string"),
+            (vec![bare], "not_a_string"),
+            (vec![block("image", TABLE)], "not_a_string"),
+            (vec![Value::string(TABLE)], "not_a_string"),
+            (
+                vec![block("text", TABLE), block("text", TABLE)],
+                "not_a_string",
+            ),
+            (vec![block("text", "plain text, not JSON")], "rejected"),
+            (vec![block("text", "{\"a\":1}")], "passthrough"),
+        ] {
+            let stdin = event(Value::Array(blocks));
+            let (line, record) = decide(stdin.as_bytes(), Profile::Balanced, Price::Bytes);
+            assert_eq!(line, None, "{stdin}");
+            assert_eq!(record.outcome, outcome, "{stdin}");
+        }
     }
 
     #[test]

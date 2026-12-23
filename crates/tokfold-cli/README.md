@@ -228,8 +228,8 @@ standard input, a standard output it cannot write, an event it cannot parse — 
 the hook's own failure is never what Claude Code reports beside a tool result that was
 fine. The call itself is not at stake: Claude Code's hooks reference (read 2026-12-22)
 says a `PostToolUse` hook cannot block, because the tool has already run, and that the
-standard error of a hook that exits `2` is shown to the model. Neither was measured
-here. That exit `2` is what a command line this build refuses gives — an unknown flag,
+standard error of a hook that exits `2` is shown to the model. Both were seen in
+a real session of Claude Code 2.1.355 on 2026-12-23. That exit `2` is what a command line this build refuses gives — an unknown flag,
 a misspelt `--profile`, an empty `--log`, `--matcher` without `--print-config` — with
 a usage message on standard error and nothing on standard output, before the event is
 read. `hook --print-config` is a setup step, not a hook run, and exits `2` when it
@@ -239,9 +239,9 @@ when a `--log` path cannot be made absolute or is not UTF-8.
 ## Using it as a Claude Code hook
 
 `tokfold hook` reads one Claude Code hook event on standard input. When the event is
-`PostToolUse`, its `tool_response` is a non-empty string, the engine accepts that
-string, an encoder other than passthrough wins, and the rendering is cheaper than the
-string, it prints one line —
+`PostToolUse`, its `tool_response` is a non-empty string or an array of exactly one
+non-empty text block, the engine accepts that text, an encoder other than passthrough
+wins, and the rendering is cheaper than the text, it prints one line —
 
 ```json
 {"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":"<rendering>"}}
@@ -250,8 +250,16 @@ string, it prints one line —
 — and Claude Code shows the model the rendering in place of the tool's result. In
 every other case it prints nothing, and the model sees the original result.
 
-An MCP tool's result reaches a hook as a string holding the tool's JSON text. A
-built-in tool's result arrives as an object with a tool-specific shape (Bash's is
+For a result that came as a text block, `updatedToolOutput` is that block with its text
+replaced: `[{"type":"text","text":"<rendering>"}]`.
+
+An MCP tool's result reaches a hook in one of two forms, measured in real sessions of
+Claude Code 2.1.355 on 2026-12-23: the array of content blocks the server sent, or, when
+the server returned `structuredContent`, a string holding that value's JSON text. A
+result of several blocks, or of one that is not text, is left alone. A tool error does
+not reach the hook at all: it is a `PostToolUseFailure` event. Nor does a result over
+Claude Code's own size limit, which arrives as the string of its notice that the output
+was saved to a file. A built-in tool's result arrives as an object with a tool-specific shape (Bash's is
 `{stdout, stderr, interrupted, isImage}`), and Claude Code ignores a replacement that
 does not match it, so the hook leaves objects alone: in practice it acts on MCP tools
 only. Install it for every MCP tool with
@@ -287,8 +295,9 @@ The `outcome` is `replaced` (the reply was written without an error), `write_fai
 error: its reader had gone, or standard output was not open for writing), `not_cheaper`
 (an encoder won, but its rendering was not
 cheaper by the `--tokenizer` measure), `passthrough` (no encoder won), `rejected` (the
-engine refused the string), `no_tokenizer`, `not_a_string` (every built-in tool's
-object result), `other_event`, `unreadable` or `panicked`. `replaced` is about the
+engine refused the string), `no_tokenizer`, `not_a_string` (neither a string nor
+one text block: every built-in tool's object result, and an MCP result of several
+blocks), `other_event`, `unreadable` or `panicked`. `replaced` is about the
 write and nothing after it: what Claude Code then showed the model is not something
 the hook can see. `write_failed` was measured on Unix, where the reply is written
 through a duplicate of descriptor 1; elsewhere it goes through the standard library's

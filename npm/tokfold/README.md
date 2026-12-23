@@ -63,7 +63,7 @@ with exit `2`.
 ## Claude Code: `hook` and `bench`
 
 `tokfold hook` is a Claude Code `PostToolUse` hook. It reads one hook event on standard
-input and, when an MCP tool's result compresses to something shorter in bytes, prints a
+input and, when an MCP tool's result is one text that compresses to something shorter in bytes, prints a
 reply that makes Claude Code show the model the rendering instead of the result. In
 every other case it prints nothing and the result stays as it was. A built-in tool's
 result (Bash, Read) arrives in another shape and is always left alone. To install it, run
@@ -84,7 +84,8 @@ settings for one server instead of every MCP tool.
 - **`--log PATH`** appends one JSON line per run: the tool's name, an outcome code and
   byte and token counts, never the result.
 
-`tokfold bench <PATH>` measures what the hook would save before you install it. `PATH` is
+`tokfold bench <PATH>` measures what the hook would save before you install it. Sessions
+recorded with the hook hold the renderings, so their savings do not show. `PATH` is
 a directory of Claude Code transcripts, searched for `*.jsonl`, or one transcript. It
 reports results, estimated tokens before and after and replacements per tool, per MCP
 server and per profile, and the saving as a share of the bill the transcripts record.

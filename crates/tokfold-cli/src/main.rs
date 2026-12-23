@@ -157,11 +157,13 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
 
 /// The contract for `hook`, which shares none of the payload subcommands' stream text.
 const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard input. When the \
-     event is PostToolUse, its tool_response is a non-empty string, and an encoder other \
-     than passthrough wins with a rendering cheaper than that string -- shorter in bytes, \
+     event is PostToolUse, its tool_response is a non-empty string or an array of exactly \
+     one non-empty text block, and an encoder other \
+     than passthrough wins with a rendering cheaper than that text -- shorter in bytes, \
      or with --tokenizer cl100k|o200k strictly fewer tokens in that tokenizer -- prints \
      {\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"updatedToolOutput\":\"<rendering>\"}} \
-     on standard output. Otherwise it prints nothing and Claude Code keeps the original \
+     on standard output, with the rendering inside the same one-block array when the result \
+     came as one. Otherwise it prints nothing and Claude Code keeps the original \
      result. A built-in tool's result arrives as an object and is always left alone.\n\n\
      Exit code: always 0 as a hook once its arguments parse, so the hook never reports \
      a failure of its own beside the result; a malformed \
@@ -2543,11 +2545,28 @@ mod archive_identity_tests {
     ///
     /// `CARGO_TARGET_TMPDIR` is only set for integration tests and benches, so a
     /// binary crate's own unit tests have to build their scratch space by hand.
-    fn scratch_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("tokfold-cli-unit-{name}"));
+    fn scratch_dir(name: &str) -> ScratchDir {
+        // By process, so that two runs of this suite at once do not remove each other's files.
+        let dir =
+            std::env::temp_dir().join(format!("tokfold-cli-unit-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create the scratch directory");
-        dir
+        ScratchDir(dir)
+    }
+
+    /// Removes the directory when the test ends.
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn join(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     /// Where the platform hands out no identity there is nothing to compare, and

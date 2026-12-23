@@ -289,11 +289,13 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 
 ### `tokfold hook` — a Claude Code `PostToolUse` hook
 
-It reads one hook event on standard input. An MCP tool's result reaches a hook as a
-string; when the engine accepts that string, an encoder other than passthrough wins,
-and the rendering is cheaper than the string, the hook prints a
-`hookSpecificOutput` object whose `updatedToolOutput` is the rendering, and Claude
-Code shows the model the rendering instead of the result. In every other case it
+It reads one hook event on standard input. An MCP tool's result reaches a hook as an
+array of content blocks, or as a string when the server returned `structuredContent`
+(measured with Claude Code 2.1.355 on 2026-12-23). When the result is a string or
+exactly one text block, the engine accepts that text, an encoder other than
+passthrough wins, and the rendering is cheaper than the text, the hook prints a
+`hookSpecificOutput` object whose `updatedToolOutput` is the rendering, in the form the
+result had, and Claude Code shows the model the rendering instead of the result. In every other case it
 prints nothing and the model sees the original. A passthrough rendering is the input
 itself, so there is nothing to forward. A built-in tool's
 result arrives as an object and is left alone, so in practice the hook acts on MCP
@@ -306,7 +308,8 @@ hand-edited `settings.json`, which exits `2` with a usage message before the eve
 read. The tool call itself is not at stake either way: Claude Code's hooks reference
 (read 2026-12-22) says a `PostToolUse` hook cannot block, because the tool has already
 run, and that the standard error of a hook that exits `2` is shown to the model.
-Neither was measured here. It writes no
+Both were seen in a real session of
+Claude Code 2.1.355 on 2026-12-23. It writes no
 recovery archive: what it replaces is what the model is shown.
 
 "Cheaper" is what `--tokenizer` says. Under `heuristic`, the default, the rendering
@@ -339,7 +342,8 @@ costs the call nothing.
 ### `tokfold bench <PATH>` — what the hook would save, on your transcripts
 
 `PATH` is a directory of Claude Code transcripts searched recursively for `*.jsonl`
-(such as `~/.claude/projects`), or one transcript. For each tool name, `bench`
+(such as `~/.claude/projects`), or one transcript. Use sessions recorded
+without the hook: with it, a transcript holds the renderings and the saving does not show. For each tool name, `bench`
 reports the main-chain tool results, their tokens before and after compression with
 `--profile`, the ratio and how many results the hook's default byte rule would
 replace, with sums

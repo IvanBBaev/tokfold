@@ -46,7 +46,10 @@
 //! * **Main chain only.** A record with a truthy `isSidechain` is skipped and counted.
 //!   Subagent transcripts are mostly sidechain records, so their requests and results
 //!   are out of the bill and out of the table alike.
-//! * **A tool result** is a `tool_result` block in a record's `message.content`. Its
+//! * **A tool result** is a `tool_result` block in the `message.content` of a record
+//!   whose `type` is `user`. Other records can hold a copy of the same block — Claude
+//!   Code 2.1.355 writes the messages it sent as `api-request-blob` records (seen
+//!   2026-12-23) — and a copy is not a second result. Its
 //!   text is the block's `content` when that is a string, or the concatenation of the
 //!   `text` of its `"type": "text"` parts when it is a list; other parts (images) are
 //!   ignored, and an empty text is not a result. Its tool is the `name` of the
@@ -60,9 +63,14 @@
 //!   below `1` is a saving the hook would deliver, and a ratio above `1` is possible
 //!   only under an exact tokenizer that disagrees with the heuristic the gate prices
 //!   with.
+//!   Two differences from the hook remain. The hook leaves alone a result of more than
+//!   one content block, while this report judges the text of all its blocks joined. And
+//!   a transcript recorded with the hook installed holds the renderings, not the
+//!   results they replaced, so a replaced result is counted there as one the engine
+//!   refuses: measure on sessions recorded without the hook.
 //! * **The hook's reach** is its default matcher, `mcp__.*`: Claude Code hands an MCP
-//!   tool's result to the hook as a string, which it can replace, and a built-in
-//!   tool's as an object, which it leaves alone. The `all tools` row is therefore what
+//!   tool's result to the hook as a string or as content blocks, which it can replace,
+//!   and a built-in tool's as an object, which it leaves alone. The `all tools` row is therefore what
 //!   the engine *could* save if every result reached it; the `mcp__` row is what the
 //!   installed hook reaches.
 //! * **Requests** are assistant records carrying `message.usage`, identified by
@@ -805,6 +813,9 @@ impl<'a> Tally<'a> {
         let Some(content) = message.get("content").and_then(Value::as_array) else {
             return;
         };
+        // Only a `user` record is a turn that carries results: an `api-request-blob`
+        // record holds a copy of a message already in the transcript.
+        let from_user = record.get("type").and_then(Value::as_str) == Some("user");
         for block in content {
             match block.get("type").and_then(Value::as_str) {
                 Some("tool_use") => {
@@ -814,7 +825,7 @@ impl<'a> Tally<'a> {
                         self.names.insert(id.to_owned(), Rc::from(name));
                     }
                 }
-                Some("tool_result") => self.result(block),
+                Some("tool_result") if from_user => self.result(block),
                 _ => {}
             }
         }
@@ -1756,6 +1767,30 @@ mod tests {
         assert_eq!(tally.compactions, 1, "consecutive boundaries count once");
         assert_eq!(tally.usage.len(), 4);
         assert_eq!(tally.bill().write_1h, 160);
+    }
+
+    /// Claude Code 2.1.355 also writes the messages of a request as `api-request-blob`
+    /// records. The copy of a result in one is not a second result.
+    #[test]
+    fn a_copy_of_a_result_in_another_record_is_not_counted() {
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        let original = result("t1", "plain text, not JSON");
+        let copy = original.replacen(r#""type":"user""#, r#""type":"api-request-blob""#, 1);
+        assert_ne!(copy, original);
+        feed(
+            &mut tally,
+            &[
+                assistant("r1", Some(("t1", "mcp__demo__query"))),
+                original,
+                copy,
+                assistant("r2", None),
+            ],
+        );
+        let row = &tally.tools["mcp__demo__query"];
+        assert_eq!(row.results, 1);
+        assert_eq!(row.before.total, est("plain text, not JSON"));
+        assert_eq!(tally.usage.len(), 2);
     }
 
     #[test]

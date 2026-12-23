@@ -76,6 +76,16 @@ Important fixes:
 
 ### Fixed
 
+- **`tokfold hook` acts on ordinary MCP results.** Claude Code 2.1.355 hands a hook an
+  MCP result as an array of content blocks, and as a string only when the server returned
+  `structuredContent`. The hook accepted only the string, so it left every other MCP
+  result alone. It now also replaces the text of a result that is exactly one text block,
+  and replies in the same form. Results of several blocks are left alone. Introduced
+  after `0.0.1`, never released: `0.0.1` has no `hook`.
+- **`tokfold bench` no longer counts a result twice.** Claude Code 2.1.355 can also write
+  sent messages to the transcript as `api-request-blob` records, and `bench` counted the
+  copies of results in them. It now counts only results in `user` records. Introduced
+  after `0.0.1`, never released: `0.0.1` has no `bench`.
 - **A table no longer replaces JSON on a saving too small to trust.** The heuristic
   counts every punctuation character as a token, while `cl100k` and `o200k` merge `","`
   or `"},{"` into one, so it overstated what a table saves. In `bench/ratio`, sparse
@@ -1146,8 +1156,9 @@ Important fixes:
   `realTokenRatio` and `realTokenizerId`; without it the line is the MCP object
   exactly. A rejected input still exits `2` with nothing on stdout.
 - **`tokfold hook`, a Claude Code `PostToolUse` hook.** It reads one hook event on
-  standard input and, when `tool_response` is a non-empty string (how an MCP tool's
-  result arrives), the engine accepts it, an encoder other than passthrough wins, and
+  standard input and, when `tool_response` is a non-empty string or an array of exactly
+  one non-empty text block (the two forms an MCP tool's result arrives in, measured with
+  Claude Code 2.1.355), the engine accepts it, an encoder other than passthrough wins, and
   the rendering is shorter in bytes (by default; see `--tokenizer` above), prints
   `{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":…}}` so
   the model is shown the rendering instead of the result. Otherwise it prints nothing.
