@@ -108,7 +108,9 @@ do-no-harm gate prices that line in: an encoder wins only when the estimate of i
 whole rendering, sentinel included, is at least 3 tokens lower than the input's (an
 estimator of your own sets that with `framing_margin`; the default is none). A table, grid or value
 dictionary must also be estimated at least 3 tokens plus 2% below the minified text,
-because the default estimate can overstate what they save. (`0.0.1` renderings
+because the default estimate can overstate what they save. (These bars are unreleased: the
+`0.0.2` binary takes any lower estimate, and asks 16 tokens plus 5% of a table, grid or
+value dictionary.) (`0.0.1` renderings
 open with a `⟦tkfd:v1:<tag>⟧` line instead, a passthrough one included; archives
 did not change, and every `0.0.1` archive still decompresses.)
 

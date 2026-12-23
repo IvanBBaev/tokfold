@@ -19,8 +19,10 @@ against the code, so a sentence here can describe code that `main` does not cont
 unaudited** (`crates/tokfold-mcp/src/lib.rs`, `EXPERIMENTAL_NOTICE`), and nothing
 here changes that status.
 
-This document describes `0.0.2`, the version in this repository, not `0.0.1`, which is
-what npm installs (checked 2026-12-24). The published `0.0.1` platform
+This document describes `0.0.2` and the tree it was built from, not `0.0.1`; `main` can
+be ahead of what npm installs. Unreleased so far is the hook's handling of a result of
+several content blocks (*Claude Code hook* below): `0.0.2` acts only on a string or
+on exactly one text block. The published `0.0.1` platform
 binaries (registry `gitHead` `81c7681`; `git diff 81c7681 87fb332 -- crates` is empty)
 predate the archive-path protections described under *Archive path handling*:
 `clear_stale_archive`, `ensure_archive_is_not_the_input`,

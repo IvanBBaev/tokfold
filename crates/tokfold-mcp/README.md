@@ -160,7 +160,8 @@ they read:
 The rendering of the fourth reply, unescaped, is what an agent puts in its context
 instead of the 290-byte original — 211 bytes, and 73 tokens against 88 by the
 built-in estimator (`tokenizerId` `0`, an arithmetic approximation rather than a
-real model tokenizer):
+real model tokenizer). The estimator is newer than `0.0.2`, whose replies give 115 tokens
+against 174 for the same rendering:
 
 <!-- quickstart-rendering -->
 ```text

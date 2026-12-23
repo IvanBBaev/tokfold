@@ -12,6 +12,43 @@ only timezone in which the release timestamps can be checked against anything.
 
 ## [Unreleased]
 
+### Added
+
+- `TokenEstimator` gains a provided method, `framing_margin`: how many tokens below the
+  input a rendering must be estimated to be kept, whichever encoder wrote it. It is 0
+  unless an estimator sets it, so existing estimators compile and behave as before. The
+  built-in estimate sets 3.
+
+### Changed
+
+- **The built-in token estimate follows real tokenizers more closely.** It charges a run of
+  punctuation as a whole, counts digits separately, and counts a space before a number.
+  Estimated token counts are lower for most JSON. The gain is mostly for JSON with spaces
+  after `:` and `,`, such as Python's `json.dumps` writes, which `conservative` now also
+  minifies. Other JSON gains little or nothing.
+- **A rendering must be estimated at least 3 tokens below the input**, minified JSON and
+  JSON Lines included. On an object of a few dozen bytes the sentinel line can cost more
+  than the removed spaces save, and such objects otherwise came back a few real tokens
+  longer now and then. That is now rarer, not impossible. `stats --explain` shows the
+  refusal as `under the margin`.
+- A table, grid or value dictionary must be estimated at least 3 tokens plus 2% below the
+  minified text (was 16 tokens plus 5%).
+- When two renderings have the same estimate, the one with fewer bytes wins, then the
+  lower encoder id. `0.0.2` goes straight to the lower id.
+- The same input can therefore come back in another form than from `0.0.2`. Archives do not
+  change, and existing archives and renderings still decode.
+- **`tokfold hook` handles MCP results of several content blocks.** Each text block is judged
+  on its own text and replaced in place when its rendering is cheaper; images, other blocks
+  and other fields are kept as they were. `0.0.2` left every such result alone. The blocks
+  of one event share the engine's 16 MiB input limit.
+- `tokfold hook --log` lines have two new last keys, `texts` and `outcomeTexts`. For a result
+  of several texts the numbers are sums over the texts that got the logged outcome, and
+  `encoder` can be `mixed`. `not_a_string` no longer covers a result of several blocks that
+  has a non-empty text.
+- `tokfold bench` judges each text block of a result on its own, as the hook does, instead of
+  joining them, so its numbers for such results change. An encoder entry can be `mixed`,
+  with a `null` `encoderId` in `--json`. A repeated result is still skipped as a whole.
+
 ## [0.0.2] - 2026-12-23
 
 Prepared, and **not yet on npm**: `npm i -g tokfold` installs `0.0.1` (checked 2026-12-24).
