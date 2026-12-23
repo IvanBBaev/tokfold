@@ -109,7 +109,11 @@
 //!   from the cache by the other `N − 1`. One of its tokens costs `W + r × (N − 1)`,
 //!   where `r` is the cache-read multiplier and `W` the write multiplier the bill
 //!   itself shows — uncached input, 5-minute and 1-hour writes, weighted by their
-//!   volume. A result no request followed costs nothing. (The analysis wrote
+//!   volume. A result no request followed costs nothing. A resumed session's file starts
+//!   with its parent's records, so a result it inherited is not written again: when a
+//!   request of one file wrote it, the new requests of the other read it. That holds
+//!   whichever file is read first. Two results are one when their `tool_use_id` and the
+//!   request before them are the same, since an id alone does not show it. (The analysis wrote
 //!   `W + r × N`, counting the writing request as a read too; the difference is one
 //!   cache read per token.)
 //! * **Shares** divide those costs by the bill. They mix units, and say so: tool
@@ -441,22 +445,25 @@ fn priced(terms: &[(u64, f64)]) -> f64 {
 struct Tokens {
     /// Every token.
     total: u64,
-    /// The tokens of results some later request carried, so written once.
+    /// The tokens of results some later request wrote to the cache.
     written: u64,
-    /// Token reads from the cache: each written result's tokens times `N − 1`.
+    /// Token reads from the cache: a result's tokens times its later requests
+    /// that did not write it.
     reread: u64,
     /// Tokens times `N`, for the token-weighted mean of later requests.
     turns: u64,
 }
 
 impl Tokens {
-    fn add(&mut self, tokens: u64, later: u64) {
+    fn add(&mut self, tokens: u64, later: Later) {
+        let writes = u64::from(later.writes);
+        let reads = later.requests.saturating_sub(writes);
         self.total = self.total.saturating_add(tokens);
-        self.turns = self.turns.saturating_add(tokens.saturating_mul(later));
-        if later > 0 {
-            self.written = self.written.saturating_add(tokens);
-            self.reread = self.reread.saturating_add(tokens.saturating_mul(later - 1));
-        }
+        self.turns = self
+            .turns
+            .saturating_add(tokens.saturating_mul(later.requests));
+        self.written = self.written.saturating_add(tokens.saturating_mul(writes));
+        self.reread = self.reread.saturating_add(tokens.saturating_mul(reads));
     }
 
     fn merge(&mut self, other: &Self) {
@@ -739,7 +746,7 @@ struct ProfileSum {
 }
 
 impl ProfileSum {
-    fn add(&mut self, outcome: Outcome, before: u64, later: u64) {
+    fn add(&mut self, outcome: Outcome, before: u64, later: Later) {
         let tokens = match outcome {
             Outcome::Replaced { rendering, .. } => {
                 self.replaced = self.replaced.saturating_add(1);
@@ -768,8 +775,8 @@ struct Row {
 }
 
 impl Row {
-    /// Add one settled result, which `later` requests followed.
-    fn add(&mut self, pending: &Pending, later: u64, named: ProfileArg) {
+    /// Add one settled result.
+    fn add(&mut self, pending: &Pending, later: Later, named: ProfileArg) {
         self.results += 1;
         self.before.add(pending.before, later);
         self.classes
@@ -817,6 +824,18 @@ struct Pending {
     at: u64,
     /// Whether the installed hook would have been given this result.
     hooked: bool,
+    /// Its `tool_use_id` and the request before it, which a copy in another file repeats.
+    /// A later copy in this file, after a compaction, has another request before it.
+    origin: Option<(String, String)>,
+}
+
+/// The requests that carried a result, as its cost counts them.
+#[derive(Debug, Clone, Copy)]
+struct Later {
+    requests: u64,
+    /// Whether the first of them wrote the result to the cache. It did not when an
+    /// earlier file's request had.
+    writes: bool,
 }
 
 /// Everything measured so far, plus the state of the file being read.
@@ -838,11 +857,15 @@ struct Tally<'a> {
     /// Failed results of hook-matched tools, which the hook is not given.
     failed_mcp: u64,
     compactions: u64,
+    /// The results a request has written to the cache, as [`Pending::origin`] names them.
+    written: HashSet<(String, String)>,
     // Per-file state, reset by `end_file`.
     names: HashMap<String, Rc<str>>,
     requests_seen: HashSet<String>,
     /// The `tool_use_id`s measured since the last boundary.
     results_seen: HashSet<String>,
+    /// The last request read.
+    last_request: Option<String>,
     /// Requests of this file that no earlier file held.
     requests: u64,
     pending: Vec<Pending>,
@@ -873,9 +896,11 @@ impl<'a> Tally<'a> {
             repeated: 0,
             failed_mcp: 0,
             compactions: 0,
+            written: HashSet::new(),
             names: HashMap::new(),
             requests_seen: HashSet::new(),
             results_seen: HashSet::new(),
+            last_request: None,
             requests: 0,
             pending: Vec::new(),
             at_boundary: false,
@@ -960,6 +985,7 @@ impl<'a> Tally<'a> {
         if self.requests_seen.insert(id.to_owned()) {
             self.at_boundary = false;
         }
+        self.last_request = Some(id.to_owned());
         let known = self.usage.insert(id.to_owned(), Usage::from_value(usage));
         if known.is_none() {
             self.requests += 1;
@@ -1034,6 +1060,7 @@ impl<'a> Tally<'a> {
         let Some((before, outcomes)) = measured else {
             return;
         };
+        let origin = id.map(str::to_owned).zip(self.last_request.clone());
         let matched = hook_matches(&tool);
         let failed = block.get("is_error") == Some(&Value::Bool(true));
         if matched && failed {
@@ -1045,6 +1072,7 @@ impl<'a> Tally<'a> {
             outcomes,
             at: self.requests,
             hooked: matched && !failed,
+            origin,
         });
         self.at_boundary = false;
     }
@@ -1062,8 +1090,13 @@ impl<'a> Tally<'a> {
     /// Close every pending result at the current request count.
     fn settle(&mut self) {
         let named = self.named;
-        for pending in self.pending.drain(..) {
-            let later = self.requests - pending.at;
+        for mut pending in self.pending.drain(..) {
+            let requests = self.requests - pending.at;
+            let origin = pending.origin.take();
+            let later = Later {
+                requests,
+                writes: requests > 0 && origin.is_none_or(|origin| self.written.insert(origin)),
+            };
             add_to(&mut self.tools, &pending, later, named);
             if pending.hooked {
                 add_to(&mut self.hooked, &pending, later, named);
@@ -1077,6 +1110,7 @@ impl<'a> Tally<'a> {
         self.names.clear();
         self.requests_seen.clear();
         self.results_seen.clear();
+        self.last_request = None;
         self.requests = 0;
         self.at_boundary = false;
     }
@@ -1110,7 +1144,7 @@ impl<'a> Tally<'a> {
 }
 
 /// Add one settled result to its tool's row in `rows`.
-fn add_to(rows: &mut BTreeMap<String, Row>, pending: &Pending, later: u64, named: ProfileArg) {
+fn add_to(rows: &mut BTreeMap<String, Row>, pending: &Pending, later: Later, named: ProfileArg) {
     let tool: &str = &pending.tool;
     if let Some(row) = rows.get_mut(tool) {
         row.add(pending, later, named);
@@ -2097,14 +2131,91 @@ mod tests {
         assert_eq!(two.total, 2 * one.total);
         assert_eq!((two.written, two.reread), (one.written, one.reread));
 
-        // A copy that went on: the one new request writes the result again.
+        // A copy that went on: its one new request reads what the parent wrote.
         let mut resumed = lines.to_vec();
         resumed.push(assistant("r4", None));
         feed(&mut tally, &resumed);
         let three = tally.tools["Read"].before;
-        assert_eq!(three.written, 2 * one.written);
-        assert_eq!(three.reread, one.reread);
+        assert_eq!(three.written, one.written);
+        assert_eq!(three.reread, 2 * one.reread);
         assert_eq!(tally.usage.len(), 4);
+    }
+
+    /// A session resumed twice, once after a compaction, costs what one file with the same
+    /// history costs, in whatever order its files are read.
+    #[test]
+    fn a_resumed_session_costs_the_same_in_any_file_order() {
+        let compressors = compressors();
+        let boundary = r#"{"subtype":"compact_boundary"}"#.to_owned();
+        let history = [
+            assistant("r1", Some(("t1", "mcp__demo__query"))),
+            result("t1", TABLE),
+            assistant("r2", None),
+            assistant("r3", Some(("t2", "mcp__demo__query"))),
+            result("t2", "plain text, not JSON"),
+            assistant("r4", None),
+            boundary,
+            result("t1", TABLE),
+            assistant("r5", None),
+            assistant("r6", None),
+        ];
+        let files = [&history[..3], &history[..6], &history[..9], &history[..]];
+        let cost = |order: &[usize]| {
+            let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+            for &file in order {
+                feed(&mut tally, files[file]);
+            }
+            let row = &tally.hooked["mcp__demo__query"];
+            let after = row.profiles.get(ProfileArg::Balanced).after;
+            [row.before, after].map(|t| (t.written, t.reread, t.turns))
+        };
+        let once = cost(&[3]);
+        assert_eq!(once[0].0, 2 * est(TABLE) + est("plain text, not JSON"));
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]] {
+            assert_eq!(cost(&order), once, "{order:?}");
+        }
+    }
+
+    /// Two sessions resumed from one parent and compacted apart: each compaction writes the
+    /// result again, and only the part before the fork is shared.
+    #[test]
+    fn two_forks_that_compact_apart_each_write_what_they_carried() {
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        for fork in ["a", "b"] {
+            feed(
+                &mut tally,
+                &[
+                    assistant("r1", Some(("t1", "Read"))),
+                    result("t1", TABLE),
+                    assistant(&format!("{fork}2"), None),
+                    r#"{"subtype":"compact_boundary"}"#.to_owned(),
+                    result("t1", TABLE),
+                    assistant(&format!("{fork}3"), None),
+                ],
+            );
+        }
+        let row = tally.tools["Read"].before;
+        assert_eq!((row.written, row.reread), (3 * est(TABLE), est(TABLE)));
+    }
+
+    /// Two sessions with no request in common can use one id for different results.
+    #[test]
+    fn an_id_two_unrelated_sessions_use_is_written_in_both() {
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        for (first, second) in [("a1", "a2"), ("b1", "b2")] {
+            feed(
+                &mut tally,
+                &[
+                    assistant(first, Some(("call_1", "Read"))),
+                    result("call_1", TABLE),
+                    assistant(second, None),
+                ],
+            );
+        }
+        let row = tally.tools["Read"].before;
+        assert_eq!((row.written, row.reread), (2 * est(TABLE), 0));
     }
 
     #[test]

@@ -153,9 +153,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   hook's share; the report counts them (`failedMcpResults` in `--json`). It then
   prices the results against the bill the transcripts record: each request's usage is
   taken once over the whole run (`requestId`, else `message.id`), so an exact copy of a
-  transcript adds results and no cost (a resumed session that went on is charged a new
-  write for the results it inherited when its parent's file is read first, and files are
-  read in path order), cache writes, reads, input and output
+  transcript adds results and no cost, and a resumed session that went on is charged only
+  cache reads for the results its parent's requests already wrote), cache writes, reads,
+  input and output
   are weighted 1.25 / 2 / 0.10 / 1 / 5 in base-input units, and a result written once
   and re-read on each later request until the next compaction costs `W + 0.10 × (N −
   1)` per token, where `W` is the bill's blended write multiplier and `N` the number

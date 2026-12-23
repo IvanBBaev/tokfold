@@ -49,6 +49,15 @@ only timezone in which the release timestamps can be checked against anything.
   joining them, so its numbers for such results change. An encoder entry can be `mixed`,
   with a `null` `encoderId` in `--json`. A repeated result is still skipped as a whole.
 
+### Fixed
+
+- **`tokfold bench` charged a resumed session a second write for what it inherited.** Its
+  file starts with its parent's records, and when the parent's file was read first, every
+  inherited result was charged a new cache write. The saving was overstated, and the same
+  transcripts gave another figure in another file order. Inherited results that a request
+  of the parent already wrote are now charged cache reads only, in either order. `0.0.2`
+  charges the second write.
+
 ## [0.0.2] - 2026-12-23
 
 Prepared, and **not yet on npm**: `npm i -g tokfold` installs `0.0.1` (checked 2026-12-24).
