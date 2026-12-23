@@ -299,8 +299,8 @@ impl HeuristicEstimator {
     /// It is the aggregate over-claim measured for the cost model of `0.0.2` and earlier.
     /// The current model over-claims less, and the value is kept because callers may
     /// already pass it. On the JSON documents of `bench/ratio` that the default profile
-    /// compresses, the current model claims a 35.2% saving where `o200k` counts 33.7%, an
-    /// over-claim of 1.5 points. The error is **two-sided**: per document it runs from
+    /// compresses, the current model claims a 35.2% saving where `o200k` counts 33.8%, an
+    /// over-claim of 1.4 points. The error is **two-sided**: per document it runs from
     /// 6.6 points too low to 8.0 points too high, so no margin is safe in every case.
     ///
     /// What the margin costs on canonical 4-space-indented JSON, measured with this
