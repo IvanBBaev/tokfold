@@ -241,11 +241,11 @@ impl ConfigBuilder {
     ///
     /// Raise this when a mis-selection is expensive and the cost model is inexact:
     /// with the default [`HeuristicEstimator`] a claimed saving in the low single
-    /// digits sits inside the model's measured error, so it may not be a real saving
-    /// at all. [`HeuristicEstimator::MEASURED_OVER_CLAIM_BPS`] is that measurement.
+    /// digits sits inside the model's error, so it may not be a real saving
+    /// at all. [`HeuristicEstimator::MEASURED_OVER_CLAIM_BPS`] is a cautious value for it.
     /// The trade is real in both directions — the error is two-sided, so a large
     /// margin also discards genuine wins the model under-rates, and anything much
-    /// above ~1100 bps retires E1 on typical pretty-printed JSON.
+    /// above ~2300 bps retires E1 on large pretty-printed flat objects.
     ///
     /// Values above 10 000 are clamped to 10 000, a margin of 100%: it asks for a
     /// rendering the estimator rates at zero tokens. No framed rendering reaches that
@@ -454,7 +454,7 @@ pub enum CandidateVerdict {
     /// a `min_saving_bps` of 0.
     UnderMargin,
     /// Cleared the gate, and another candidate was preferred: a lower estimate, or an
-    /// equal one from the lower encoder id.
+    /// equal one with fewer bytes or, failing that, the lower encoder id.
     Lost,
     /// Cleared the gate and was preferred over every other candidate that did: the
     /// rendering this pass returned.
@@ -967,14 +967,13 @@ mod tests {
     /// `o200k_base` tables (frozen vocabularies, as stable as the `"hello world"`
     /// anchor test):
     ///
-    /// * **False positive** — a short list of one-key objects. The heuristic over-counts
+    /// * **False positive** — a short list of one-key objects. The heuristic over-counts it
     ///   and picks the E5 grid; both exact tokenizers see that hoisting one short,
     ///   already-cheap key is not a token win and pass through. The exact gate
     ///   *suppresses* a transform the heuristic wrongly rated as helpful.
-    /// * **False negative** — a small pretty-printed config object. The heuristic
-    ///   under-counts the per-line indentation and passes through; both exact
-    ///   tokenizers charge that whitespace and pick E1 minify. The exact gate
-    ///   *enables* a real win the heuristic missed.
+    /// * **False negative** — two rows with a constant column. The heuristic estimates
+    ///   the grid at exactly the input and passes through; both exact tokenizers count it
+    ///   one token cheaper. The exact gate *enables* a real win the heuristic missed.
     ///
     /// Whichever encoder wins, every estimator still honors do-no-harm
     /// (`token_ratio <= 1.0`) and every archive still reconstructs byte-for-byte
@@ -998,7 +997,7 @@ mod tests {
 
         // False positive: heuristic picks E5 (id 5); both exact tokenizers pass
         // through (id 0). Selection diverges by estimator.
-        let pos_input = "[{\"n\":8},{\"n\":9},{\"n\":20},{\"n\":33},{\"n\":8}]";
+        let pos_input = "[{\"n\":9},{\"n\":0},{\"n\":9},{\"n\":3},{\"n\":8},{\"n\":5},{\"n\":6}]";
         let pos_heur = heuristic.compress(pos_input.as_bytes()).unwrap();
         let pos_cl = cl100k.compress(pos_input.as_bytes()).unwrap();
         let pos_o2 = o200k.compress(pos_input.as_bytes()).unwrap();
@@ -1022,27 +1021,16 @@ mod tests {
             "the exact gate must change the winning encoder"
         );
 
-        // False negative: heuristic passes through (id 0); both exact tokenizers
-        // pick E1 minify (id 1). Selection diverges the other way.
-        let neg_input = "{\n    \"enabled\": true,\n    \"retries\": 3,\n    \"timeout\": 30\n}";
+        // False negative: heuristic passes through (id 0); both exact tokenizers pick
+        // the grid (id 5). Selection diverges the other way.
+        let neg_input = r#"[{"b":9,"x_y":"x"},{"b":0,"x_y":"x"}]"#;
+        let encoder = |c: &Compressor| c.compress(neg_input.as_bytes()).unwrap().stats.encoder;
+        assert_eq!(encoder(&heuristic), EncoderId::PASSTHROUGH);
+        assert_eq!(encoder(&cl100k), EncoderId::E5_GRID);
+        assert_eq!(encoder(&o200k), EncoderId::E5_GRID);
         let neg_heur = heuristic.compress(neg_input.as_bytes()).unwrap();
         let neg_cl = cl100k.compress(neg_input.as_bytes()).unwrap();
         let neg_o2 = o200k.compress(neg_input.as_bytes()).unwrap();
-        assert_eq!(
-            neg_heur.stats.encoder,
-            EncoderId(0),
-            "heuristic should pass through the pretty config object"
-        );
-        assert_eq!(
-            neg_cl.stats.encoder,
-            EncoderId(1),
-            "cl100k should pick E1 minify"
-        );
-        assert_eq!(
-            neg_o2.stats.encoder,
-            EncoderId(1),
-            "o200k should pick E1 minify"
-        );
         assert_ne!(
             neg_heur.stats.encoder, neg_cl.stats.encoder,
             "the exact gate must change the winning encoder"
@@ -1346,7 +1334,7 @@ mod tests {
 
     /// The order of the candidate slice is pinned above; this proves the pin is a
     /// determinism guard and not a behavioural claim. `prefers` breaks an estimate
-    /// tie on the lower encoder id, so reversing the slice must select the same
+    /// tie on fewer bytes and then the lower id, so reversing the slice must select the same
     /// encoder and emit the same bytes.
     #[test]
     fn selection_does_not_depend_on_candidate_order() {
@@ -2131,12 +2119,12 @@ mod tests {
         }
     }
 
-    /// Four objects pretty-printed one per line: E1 ties the input estimate, E2 and E5
-    /// both clear the gate, and E5 is the cheaper of the two.
+    /// Four objects pretty-printed one per line: E1, E2 and E5 all clear the gate. E2 and
+    /// E5 are estimated alike, and E5 is the shorter of the two.
     const PRETTY_ROWS: &str = "[\n  {\"id\": 1, \"name\": \"a\"},\n  {\"id\": 2, \"name\": \"b\"},\n  {\"id\": 3, \"name\": \"c\"},\n  {\"id\": 4, \"name\": \"d\"}\n]";
 
-    /// Three JSON Lines records that E4 renders as a table.
-    const THREE_RECORDS: &str = "{\"a\":1,\"b\":2}\n{\"a\":3,\"b\":4}\n{\"a\":5,\"b\":6}\n";
+    /// Four JSON Lines records that E4 renders as a table.
+    const FOUR_RECORDS: &str = "{\"x_y\":8}\n{\"x_y\":3}\n{\"x_y\":3}\n{\"x_y\":9}\n";
 
     fn stats_under(profile: Profile, min_saving_bps: Option<u32>, input: &str) -> Stats {
         let mut builder = Config::builder().profile(profile);
@@ -2171,36 +2159,35 @@ mod tests {
         assert_eq!(
             rows(&minimal),
             [
-                (1, NotAWin, Some(11), Some(18)),
+                (1, NotAWin, Some(10), Some(18)),
                 (2, Declined, None, None),
                 (5, Declined, None, None),
             ]
         );
 
-        // E1 at exactly the input's 73 is not a win: the gate is strict. E2 and E5
-        // both clear it, and the lower estimate wins.
+        // All three clear the gate. E2 and E5 tie on the estimate, and the shorter wins.
         let won = stats_under(Profile::Balanced, None, PRETTY_ROWS);
-        assert_eq!(won.est_tokens_before, 73);
+        assert_eq!(won.est_tokens_before, 54);
         assert_eq!(won.encoder, EncoderId::E5_GRID);
         assert_eq!(
             rows(&won),
             [
-                (1, NotAWin, Some(73), Some(92)),
-                (2, Lost, Some(49), Some(64)),
-                (5, Won, Some(38), Some(53)),
+                (1, Lost, Some(41), Some(92)),
+                (2, Lost, Some(32), Some(64)),
+                (5, Won, Some(32), Some(53)),
             ]
         );
-        assert_eq!((won.est_tokens_after, won.bytes_after), (38, 53));
+        assert_eq!((won.est_tokens_after, won.bytes_after), (32, 53));
 
-        // A 100% margin refuses both strict wins for the second reason.
+        // A 100% margin refuses all three strict wins for the second reason.
         let margin = stats_under(Profile::Balanced, Some(10_000), PRETTY_ROWS);
         assert_eq!(margin.encoder, EncoderId::PASSTHROUGH);
         assert_eq!(
             rows(&margin),
             [
-                (1, NotAWin, Some(73), Some(92)),
-                (2, UnderMargin, Some(49), Some(64)),
-                (5, UnderMargin, Some(38), Some(53)),
+                (1, UnderMargin, Some(41), Some(92)),
+                (2, UnderMargin, Some(32), Some(64)),
+                (5, UnderMargin, Some(32), Some(53)),
             ]
         );
 
@@ -2210,27 +2197,27 @@ mod tests {
         assert_eq!(
             rows(&aggressive),
             [
-                (1, NotAWin, Some(73), Some(92)),
-                (2, Lost, Some(49), Some(64)),
+                (1, Lost, Some(41), Some(92)),
+                (2, Lost, Some(32), Some(64)),
                 (3, Declined, None, None),
-                (5, Won, Some(38), Some(53)),
+                (5, Won, Some(32), Some(53)),
             ]
         );
 
         // JSON Lines: E4 alone, and nothing at all under Conservative.
         assert_eq!(
-            rows(&stats_under(Profile::Balanced, None, THREE_RECORDS)),
-            [(4, Won, Some(35), Some(47))]
+            rows(&stats_under(Profile::Balanced, None, FOUR_RECORDS)),
+            [(4, Won, Some(24), Some(44))]
         );
         assert_eq!(
-            rows(&stats_under(Profile::Conservative, None, THREE_RECORDS)),
+            rows(&stats_under(Profile::Conservative, None, FOUR_RECORDS)),
             []
         );
     }
 
-    /// The two-row list of `bench/ratio`. Its grid is estimated at 28 tokens against 37,
-    /// and costs 21 `o200k` tokens against 19.
-    const TWO_ROWS: &str = r#"[{"id":1,"name":"cache"},{"id":2,"name":"queue"}]"#;
+    /// Six one-key rows. The grid is estimated at 28 tokens against 30, and costs 28 `o200k`
+    /// tokens against 26.
+    const SIX_ROWS: &str = r#"[{"n":1},{"n":2},{"n":4},{"n":7},{"n":4},{"n":8}]"#;
 
     /// Both table renderings of a small list are strict wins by the estimate, and both
     /// are under the heuristic's re-encoding margin at a minimum saving of 0.
@@ -2238,17 +2225,17 @@ mod tests {
     fn a_small_table_is_refused_under_the_reencoding_margin() {
         use CandidateVerdict::{NotAWin, UnderMargin};
         for bps in [None, Some(0)] {
-            let stats = stats_under(Profile::Balanced, bps, TWO_ROWS);
+            let stats = stats_under(Profile::Balanced, bps, SIX_ROWS);
             assert_eq!(stats.encoder, EncoderId::PASSTHROUGH);
-            assert_eq!(stats.est_tokens_before, 37);
+            assert_eq!(stats.est_tokens_before, 30);
             assert_eq!(stats.min_saving_bps, 0);
             assert!(stats.gate_rejected_candidate);
             assert_eq!(
                 rows(&stats),
                 [
-                    (1, NotAWin, Some(41), Some(60)),
-                    (2, UnderMargin, Some(35), Some(54)),
-                    (5, UnderMargin, Some(28), Some(47)),
+                    (1, NotAWin, Some(35), Some(60)),
+                    (2, UnderMargin, Some(28), Some(50)),
+                    (5, UnderMargin, Some(28), Some(37)),
                 ]
             );
         }
@@ -2260,10 +2247,10 @@ mod tests {
     fn the_candidates_agree_with_the_rest_of_the_stats() {
         let mut inputs = corpus();
         inputs.push(PRETTY_ROWS.to_owned());
-        inputs.push(THREE_RECORDS.to_owned());
-        inputs.push(TWO_ROWS.to_owned());
+        inputs.push(FOUR_RECORDS.to_owned());
+        inputs.push(SIX_ROWS.to_owned());
         for input in &inputs {
-            let records = input == THREE_RECORDS;
+            let records = input == FOUR_RECORDS;
             for profile in [
                 Profile::Conservative,
                 Profile::Balanced,
@@ -2331,12 +2318,8 @@ mod tests {
                             }
                             CandidateVerdict::Lost => {
                                 let winner = won.first().expect("a loser implies a winner");
-                                let best = winner.est_tokens.unwrap();
-                                assert!(
-                                    best < est || (best == est && winner.encoder.0 < c.encoder.0),
-                                    "{}",
-                                    at()
-                                );
+                                let rank = |c: &Candidate| (c.est_tokens, c.bytes, c.encoder.0);
+                                assert!(rank(winner) < rank(c), "{}", at());
                             }
                             _ => {}
                         }

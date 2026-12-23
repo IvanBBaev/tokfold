@@ -212,11 +212,11 @@
       "document": "tool-query-min",
       "profile": "aggressive",
       "outcome": "smaller",
-      "encoder": "refs",
+      "encoder": "grid",
       "bytesBefore": 9273,
-      "bytesAfter": 4834,
+      "bytesAfter": 5159,
       "tokensBefore": 2737,
-      "tokensAfter": 2030
+      "tokensAfter": 1980
     },
     {
       "document": "tool-inventory-pretty",

@@ -151,14 +151,14 @@ they read:
 ```text
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"tokfold","version":"0.0.2"},"instructions":"…","resultType":"complete","_meta":…}}
 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tokfold_compress",…},{"name":"tokfold_decompress",…},{"name":"tokfold_estimate",…}],"ttlMs":3600000,"cacheScope":"public","resultType":"complete","_meta":…}}
-{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"encoder=grid bytes 290->211 tokens(est) 174->115"}],"structuredContent":{"compressed":true,"stats":{"bytesBefore":290,"bytesAfter":211,"estTokensBefore":174,"estTokensAfter":115,"byteRatio":0.7275862068965517,"tokenRatio":0.6609195402298851,"encoder":"grid","encoderId":5,"tokenizerId":0,"minSavingBps":0,"fidelity":"lossless"}},"isError":false,"resultType":"complete","_meta":…}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"encoder=grid bytes 290->211 tokens(est) 88->73"}],"structuredContent":{"compressed":true,"stats":{"bytesBefore":290,"bytesAfter":211,"estTokensBefore":88,"estTokensAfter":73,"byteRatio":0.7275862068965517,"tokenRatio":0.8295454545454546,"encoder":"grid","encoderId":5,"tokenizerId":0,"minSavingBps":0,"fidelity":"lossless"}},"isError":false,"resultType":"complete","_meta":…}}
 {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"#tkfd1 grid\n{\"issues\":\n#3[…\n}"}],"structuredContent":{"compressed":true,"stats":{…},"rendering":"#tkfd1 grid\n{\"issues\":\n#3[…\n}","archive":"VEtGRAEAAAAAAKIC…fQ=="},"isError":false,"resultType":"complete","_meta":…}}
 {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{\"issues\":[{\"id\":101,…}]}"}],"structuredContent":{"text":"{\"issues\":[{\"id\":101,…}]}"},"isError":false,"resultType":"complete","_meta":…}}
 {"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"plain log line, not JSON"}],"structuredContent":{"compressed":false,"reason":"invalid JSON at byte 0: expected a JSON value","reasonCode":"invalid_json","rendering":"plain log line, not JSON"},"isError":false,"resultType":"complete","_meta":…}}
 ```
 
 The rendering of the fourth reply, unescaped, is what an agent puts in its context
-instead of the 290-byte original — 211 bytes, and 115 tokens against 174 by the
+instead of the 290-byte original — 211 bytes, and 73 tokens against 88 by the
 built-in estimator (`tokenizerId` `0`, an arithmetic approximation rather than a
 real model tokenizer):
 
@@ -177,15 +177,16 @@ The archive in that reply is the one the fifth request sends back, and the text 
 fifth reply returns is byte-for-byte the original input. Every reply names the
 server's version in its `_meta`, so none is byte-identical to what `0.0.1` answers;
 replies 5 and 6 differ from it in that string alone. Replies 3
-and 4 differ further, for two changes made in `0.0.2`: the rendering sentinel changed from
-`⟦tkfd:v1:<tag>⟧` to `#tkfd1 <tag>`, and this document is now rendered by the grid
-encoder (`encoder` `grid`, `encoderId` `5`) where `0.0.1` chose the tabular one
-(`tabular`, `2`). Reply 4's rendering opens with the `#tkfd1 grid` line and carries its
+and 4 differ further, for two changes made in `0.0.2` and one made after it: the rendering
+sentinel changed from `⟦tkfd:v1:<tag>⟧` to `#tkfd1 <tag>`, this document is now rendered
+by the grid encoder (`encoder` `grid`, `encoderId` `5`) where `0.0.1` chose the tabular one
+(`tabular`, `2`), and the built-in estimator now charges punctuation, digits and spaces
+closer to what a tokenizer does. Reply 4's rendering opens with the `#tkfd1 grid` line and carries its
 header columns as bare names and its rows as bare cells, in `content` and in
 `structuredContent.rendering` alike, and both replies report the smaller rendering
-(`bytesAfter` 233 → 211, `estTokensAfter` 136 → 115, and the `byteRatio` and
-`tokenRatio` derived from them), so reply 3 shrinks from 527 to 522 bytes and reply 4
-from 1 502 to 1 436. Replies 1
+(`bytesAfter` 233 → 211) and the new estimates (`estTokensBefore` 174 → 88,
+`estTokensAfter` 136 → 73), with the `byteRatio` and `tokenRatio` derived from them, so
+reply 3 shrinks from 527 to 518 bytes and reply 4 from 1 502 to 1 434. Replies 1
 and 2 differ, beyond the version, only in the `instructions` text, the `tokfold_compress` description and the
 `profile` argument's description (which both `tokfold_compress` and `tokfold_estimate`
 carry), all reworded since that release. The first reply's line is 1 089 bytes longer
@@ -225,7 +226,8 @@ arm64: 761, 2 411, 527, 1 502, 921 and 386 bytes against 1 655, 2 521, 522, 1 43
 and 386, and the decoded replies differing in the strings and `stats` fields named above
 and nowhere else. That run predates the sentences in the `instructions` text about
 `tokfold_decompress` refusing an archive, which take the first line from 1 655 to 1 850
-bytes; `tests/quickstart.rs` pins the width of every line. The
+bytes, and the new estimator, which takes the third from 522 to 518 and the fourth from
+1 436 to 1 434; `tests/quickstart.rs` pins the width of every line. The
 other four platform packages were not run, and for them this is reasoning rather than
 measurement. No reply text here is platform-conditional:
 `tokfold-core` carries no `cfg(unix)`, `cfg(windows)` or `cfg(target_os)` in its source

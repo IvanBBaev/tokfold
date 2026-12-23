@@ -21,7 +21,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use tokfold_core::{
-    CandidateVerdict, CompressError, Compressor, Config, HeuristicEstimator, Profile,
+    Candidate, CandidateVerdict, CompressError, Compressor, Config, HeuristicEstimator, Profile,
     TokenEstimator,
 };
 use tokfold_fuzz::{oracle_eq, oracle_valid};
@@ -178,13 +178,11 @@ fuzz_target!(|data: &[u8]| {
                 } else if candidate.verdict == CandidateVerdict::Won {
                     CandidateVerdict::Won
                 } else {
-                    let best = winner
-                        .and_then(|w| w.est_tokens)
-                        .expect("a candidate cleared the gate and nothing won")
-                        as u128;
-                    let best_id = winner.map_or(0, |w| w.encoder.0);
+                    let winner = winner.expect("a candidate cleared the gate and nothing won");
+                    // Fewer estimated tokens, then fewer bytes, then the lower id.
+                    let rank = |c: &Candidate| (c.est_tokens, c.bytes, c.encoder.0);
                     assert!(
-                        best < est || (best == est && best_id < candidate.encoder.0),
+                        rank(winner) < rank(candidate),
                         "a losing candidate was preferable to the winner"
                     );
                     CandidateVerdict::Lost

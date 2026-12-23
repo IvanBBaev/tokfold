@@ -625,9 +625,9 @@ mod tests {
         assert!(respond(bare.as_bytes(), Profile::Balanced, Price::Bytes).is_some());
     }
 
-    /// Three JSON Lines records whose rendering is *longer* in bytes (47 against 42)
+    /// Four JSON Lines records whose rendering is *longer* in bytes (44 against 40)
     /// although the engine's heuristic still picks it.
-    const LONGER_IN_BYTES: &str = "{\"a\":1,\"b\":2}\n{\"a\":3,\"b\":4}\n{\"a\":5,\"b\":6}\n";
+    const LONGER_IN_BYTES: &str = "{\"x_y\":8}\n{\"x_y\":3}\n{\"x_y\":3}\n{\"x_y\":9}\n";
 
     /// A stand-in tokenizer: every rendering (it opens with the sentinel) costs
     /// `rendering`, every other text costs `original`.
@@ -685,8 +685,8 @@ mod tests {
 
     /// The token rule replaces the byte rule rather than adding to it: a rendering
     /// longer in bytes but cheaper in tokens is forwarded, and the byte rule refuses it.
-    /// `Fake` stands in for the tokenizer because neither exact one is known to price
-    /// a byte-longer rendering cheaper (`cl100k` and `o200k` both count this one 27 -> 29).
+    /// `Fake` stands in for the tokenizer because both exact ones price this rendering
+    /// dearer (24 -> 25).
     #[test]
     fn a_token_price_does_not_also_compare_bytes() {
         let stdin = event(Value::string(LONGER_IN_BYTES));
@@ -778,11 +778,11 @@ mod tests {
     }
 
     /// The byte price is strict too: a rendering exactly as long as the result is not
-    /// cheaper, even when it saves estimated tokens. Five trailing spaces make these
-    /// records 47 bytes, the length of their rendering (40 estimated tokens to 35).
+    /// cheaper, even when it saves estimated tokens. Four trailing spaces make these
+    /// records 44 bytes, the length of their rendering (29 estimated tokens to 24).
     #[test]
     fn a_byte_price_replaces_only_on_strictly_fewer_bytes() {
-        let tie = &format!("{LONGER_IN_BYTES}     ");
+        let tie = &format!("{LONGER_IN_BYTES}    ");
         let rendering = Compressor::new(Config::default())
             .compress(tie.as_bytes())
             .unwrap()
@@ -796,8 +796,8 @@ mod tests {
         );
         assert_eq!(reply, None);
         assert_eq!(record.outcome, "not_cheaper");
-        assert_eq!(record.est_tokens_before, Some(40));
-        assert_eq!(record.est_tokens_after, Some(35));
+        assert_eq!(record.est_tokens_before, Some(29));
+        assert_eq!(record.est_tokens_after, Some(24));
         // One byte more in the result and the same rendering is a win.
         let longer = format!("{tie} ");
         assert!(
@@ -837,22 +837,22 @@ mod tests {
 
         assert_eq!(
             record(Value::string(TABLE), Price::Bytes),
-            measured("replaced", grid, (153, 81), (105, 48))
+            measured("replaced", grid, (153, 81), (56, 40))
         );
         assert_eq!(
             record(Value::string(LONGER_IN_BYTES), Price::Bytes),
-            measured("not_cheaper", jsonl, (42, 47), (39, 35))
+            measured("not_cheaper", jsonl, (40, 44), (28, 24))
         );
         assert_eq!(
             record(Value::string("{\"a\":1}"), Price::Bytes),
-            measured("passthrough", None, (7, 7), (7, 7))
+            measured("passthrough", None, (7, 7), (5, 5))
         );
         let mut rejected = Record::only(tool.clone(), "rejected");
         rejected.bytes_before = Some(8);
         assert_eq!(record(Value::string("not json"), Price::Bytes), rejected);
 
         let (cheaper, _) = priced(9, 10);
-        let mut exact = measured("replaced", grid, (153, 81), (105, 48));
+        let mut exact = measured("replaced", grid, (153, 81), (56, 40));
         exact.real_tokens_before = Some(10);
         exact.real_tokens_after = Some(9);
         assert_eq!(record(Value::string(TABLE), cheaper), exact);
@@ -860,7 +860,7 @@ mod tests {
         exact.outcome = "not_cheaper";
         exact.real_tokens_after = Some(10);
         assert_eq!(record(Value::string(TABLE), tie), exact);
-        let unloaded = measured("no_tokenizer", grid, (153, 81), (105, 48));
+        let unloaded = measured("no_tokenizer", grid, (153, 81), (56, 40));
         assert_eq!(
             record(Value::string(TABLE), Price::Tokens(Box::new(|| None))),
             unloaded
@@ -891,8 +891,8 @@ mod tests {
         assert_eq!(
             record(Value::string(TABLE), Price::Bytes).to_line(),
             "{\"tool\":\"mcp__demo__query\",\"outcome\":\"replaced\",\"encoder\":\"grid\",\
-             \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":105,\
-             \"estTokensAfter\":48,\"realTokensBefore\":null,\"realTokensAfter\":null}\n"
+             \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":56,\
+             \"estTokensAfter\":40,\"realTokensBefore\":null,\"realTokensAfter\":null}\n"
         );
         assert_eq!(
             Record::only(None, "unreadable").to_line(),

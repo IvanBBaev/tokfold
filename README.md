@@ -419,17 +419,17 @@ every result alone, prints nothing and exits `0`.
 offered, in the order they were tried, with its verdict: `declined` (it does not apply
 to this input), `not a win` (the do-no-harm gate refused it: it was estimated at least as
 many tokens as the input), `under the margin` (a table, grid or value dictionary that was
-not estimated at least 16 tokens plus 5% below the minified text), `lost` (it cleared the
-gate and another was preferred: a lower estimate, or an equal one from a lower encoder id)
+not estimated at least 3 tokens plus 2% below the minified text), `lost` (it cleared the
+gate and another was preferred: a lower estimate, or an equal one with fewer bytes)
 or `won`.
 Each rendered candidate also gets its estimate and byte length. On a small
 pretty-printed array under `balanced`:
 
 ```text
 min saving:         0 bps
-candidate:          e1-minify (id 1): not a win, est 73 tokens, 92 bytes
-candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes
-candidate:          e5-grid (id 5): won, est 38 tokens, 53 bytes
+candidate:          e1-minify (id 1): lost, est 41 tokens, 92 bytes
+candidate:          e2-tabular (id 2): lost, est 32 tokens, 64 bytes
+candidate:          e5-grid (id 5): won, est 32 tokens, 53 bytes
 ```
 
 With `--json` the same list is a `candidates` array, the line's last key. The estimates
@@ -464,8 +464,8 @@ rendering is the input itself, byte for byte, with no sentinel line, so that `1.
 exact. Every other rendering opens with a one-line `#tkfd1 <tag>` sentinel (`min`,
 `tbl`, `refs`, `jsonl` or `grid`), and the do-no-harm gate prices that line in: an encoder wins only
 when the estimate of its whole rendering, sentinel included, is lower than the
-input's. A table, grid or value dictionary must also be estimated at least 16 tokens
-plus 5% below the minified text, because the default estimate overstates what they save.
+input's. A table, grid or value dictionary must also be estimated at least 3 tokens
+plus 2% below the minified text, because the default estimate can overstate what they save.
 A `refs` rendering, which only the `Aggressive` profile offers, follows its sentinel with
 a line explaining the legend, the legend of repeated string values as one JSON array
 (`$=[…]`), and the body that refers to its entries as `"$0"`, `"$1"`, … — a grid, or

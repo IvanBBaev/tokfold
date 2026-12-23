@@ -13,13 +13,13 @@
 //!
 //! Selection is a comparison, not a guess. For every enabled encoder `select`
 //! renders a candidate and keeps it only when the estimator rates it *strictly*
-//! below the original; the lowest estimate wins, ties broken by the lower encoder
-//! id for determinism. A re-encoder (E2, E3 or E5) must also beat the minified text by
-//! the estimator's [`reencoding_margin`](TokenEstimator::reencoding_margin). If nothing
-//! wins the result is `Encoder::Passthrough` at ratio 1.0 — "couldn't compress" is a
+//! below the original; the lowest estimate wins, ties broken by fewer bytes and then by
+//! the lower encoder id, for determinism. A re-encoder (E2, E3 or E5) must also beat the
+//! minified text by the estimator's
+//! [`reencoding_margin`](TokenEstimator::reencoding_margin). If nothing wins the result is `Encoder::Passthrough` at ratio 1.0 — "couldn't compress" is a
 //! statistic, never an error.
 //!
-//! This byte-blind rule is mandatory, not cosmetic: minification is **not**
+//! A gate blind to bytes is mandatory, not cosmetic: minification is **not**
 //! uniformly a token win, because bytes and tokens are priced by a lookup table
 //! rather than by a rule. cl100k/o200k spend a single token on many indentation
 //! widths — 4, 8, 16 and 128 spaces all cost 1 — so stripping a run sheds bytes
@@ -238,8 +238,8 @@ pub(crate) struct Selection {
 ///
 /// `enabled` lists the encoders to try; [`Encoder::Passthrough`] is always the
 /// fallback and is skipped if present. Determinism is load-bearing: the same
-/// inputs always yield the same selection, so the tie-break to the lower encoder id
-/// is part of the contract, not an implementation detail.
+/// inputs always yield the same selection, so the tie-break (fewer bytes, then the lower encoder
+/// id) is part of the contract, not an implementation detail.
 ///
 /// `min_saving_bps` raises the bar from "any strict token win" to "a win of at least
 /// this fraction of the input estimate", so a caller can refuse decisions that sit
@@ -403,8 +403,13 @@ struct Kept {
 }
 
 impl Kept {
-    const fn beats(&self, other: &Self) -> bool {
-        prefers(self.est, self.encoder.id(), other.est, other.encoder.id())
+    /// Estimate, bytes and encoder id: what [`prefers`] compares.
+    fn rank(&self) -> (usize, usize, u8) {
+        (self.est, self.rendering.len(), self.encoder.id())
+    }
+
+    fn beats(&self, other: &Self) -> bool {
+        prefers(self.rank(), other.rank())
     }
 }
 
@@ -447,12 +452,18 @@ const fn clears_margin(est_after: usize, est_before: usize, bps: u32) -> bool {
 /// Basis-point scale: 10 000 bps = 100%.
 const BPS_SCALE: u128 = 10_000;
 
-/// Whether a candidate should replace the current best: strictly fewer estimated
-/// tokens, or an equal estimate broken by the lower encoder id. The id tie-break
-/// keeps selection deterministic across runs, which is what preserves the
-/// provider's prompt cache.
-const fn prefers(new_est: usize, new_id: u8, best_est: usize, best_id: u8) -> bool {
-    new_est < best_est || (new_est == best_est && new_id < best_id)
+/// Whether a candidate should replace the current best. Each is its estimate, its length
+/// in bytes and its encoder id: fewer estimated tokens win, then fewer bytes, then the
+/// lower id. The id decides what is left, which keeps selection deterministic across
+/// runs and so preserves the provider's prompt cache.
+const fn prefers(new: (usize, usize, u8), best: (usize, usize, u8)) -> bool {
+    if new.0 != best.0 {
+        return new.0 < best.0;
+    }
+    if new.1 != best.1 {
+        return new.1 < best.1;
+    }
+    new.2 < best.2
 }
 
 #[cfg(test)]
@@ -618,8 +629,8 @@ mod tests {
         }
     }
 
-    /// Margins swept by the gate tests: zero (the v0.0.1 rule), the measured heuristic
-    /// over-claim, values either side of it, and the 100% extreme.
+    /// Margins swept by the gate tests: zero (the v0.0.1 rule), the heuristic's
+    /// suggested margin, values either side of it, and the 100% extreme.
     const MARGIN_LADDER: [u32; 7] = [0, 100, 300, 600, 1200, 5000, 10_000];
 
     #[test]
@@ -805,7 +816,7 @@ mod tests {
         // A tiny pretty-printed object saves only a few indentation tokens — less
         // than the sentinel costs — so do-no-harm keeps it as Passthrough rather than
         // shipping a framed rendering that is a net token loss.
-        let input = "{\n    \"alpha\": 1,\n    \"beta\": 2\n}";
+        let input = "{\n    \"alpha\": 1\n}";
         let t = tape_of(input);
         let sel = select(
             &t,
@@ -955,7 +966,7 @@ mod tests {
     #[test]
     fn a_reencoder_is_held_to_the_margin_against_the_minified_text() {
         let row =
-            |i: usize| format!("    {{\n      \"id\": {i},\n      \"name\": \"n{i}\"\n    }}");
+            |i: usize| format!("    {{\n      \"name\": \"n{i}\",\n      \"id\": {i}\n    }}");
         let rows: Vec<String> = (0..12).map(row).collect();
         let input = format!("{{\n  \"rows\": [\n{}\n  ]\n}}", rows.join(",\n"));
         let t = tape_of(&input);
@@ -1047,7 +1058,7 @@ mod tests {
         );
         assert_eq!(sel.encoder, Encoder::E1Minify);
 
-        let lines = "{\"a\":1,\"b\":2}\n{\"a\":3,\"b\":4}\n{\"a\":5,\"b\":6}\n";
+        let lines = "{\"x_y\":8}\n{\"x_y\":3}\n{\"x_y\":3}\n{\"x_y\":9}\n";
         let records = crate::ndjson::records(lines, 512).unwrap();
         let sel = super::select_records(
             &records.tape,
@@ -1061,13 +1072,15 @@ mod tests {
     }
 
     #[test]
-    fn tie_breaks_to_the_lower_encoder_id() {
-        // Equal estimates resolve to the lower id; a strictly smaller estimate wins
-        // regardless of id; an equal (estimate, id) never displaces the incumbent.
-        assert!(prefers(5, 1, 5, 2));
-        assert!(!prefers(5, 2, 5, 1));
-        assert!(prefers(4, 2, 5, 1));
-        assert!(!prefers(6, 1, 5, 2));
-        assert!(!prefers(5, 1, 5, 1));
+    fn a_tie_goes_to_the_shorter_rendering_then_to_the_lower_encoder_id() {
+        // A strictly smaller estimate wins whatever the rest; equal estimates resolve to
+        // fewer bytes, then to the lower id; an equal rank never displaces the incumbent.
+        assert!(prefers((5, 8, 5), (5, 9, 2)));
+        assert!(!prefers((5, 9, 2), (5, 8, 5)));
+        assert!(prefers((5, 9, 1), (5, 9, 2)));
+        assert!(!prefers((5, 9, 2), (5, 9, 1)));
+        assert!(prefers((4, 9, 2), (5, 1, 1)));
+        assert!(!prefers((6, 1, 1), (5, 9, 2)));
+        assert!(!prefers((5, 9, 1), (5, 9, 1)));
     }
 }

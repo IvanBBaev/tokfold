@@ -2187,9 +2187,9 @@ struct StatsArgs {
     /// Also list every encoder the profile offered and what became of it: declined
     /// (it does not apply to this input), not a win (refused by the do-no-harm gate:
     /// estimated at least as many tokens as the input), under the margin (refused too: a
-    /// table, grid or value dictionary not estimated at least 16 tokens plus 5% below the
+    /// table, grid or value dictionary not estimated at least 3 tokens plus 2% below the
     /// minified text), lost (cleared the gate; another
-    /// was preferred, with a lower estimate or an equal one and a lower id) or won, with
+    /// was preferred, with a lower estimate or an equal one and fewer bytes) or won, with
     /// its estimate and byte length.
     ///
     /// The estimates are the heuristic ones the encoder was chosen by, whatever

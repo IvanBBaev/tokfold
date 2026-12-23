@@ -24,7 +24,7 @@ const COMPRESSIBLE_JSON: &[u8] = br#"[{"id":0,"name":"item0","active":true},{"id
 /// Two 32-hex ids that trade columns from row to row: each repeats six times but no
 /// column is constant, so E5 has nothing to hoist and only the value dictionary (E3,
 /// `aggressive` only) can fold them. Measured on this input: `balanced` renders
-/// `e5-grid` at an estimated 173 tokens, `aggressive` renders `e3-refs` at 155
+/// `e5-grid` at an estimated 236 tokens, `aggressive` renders `e3-refs` at 136
 /// (both pinned in `only_aggressive_folds_repeated_values`).
 const REFS_JSON: &[u8] = br#"[{"id":1,"caller":"8a5055c9c61122780043563ef53438e3","group":"5137153cc611227c000bbd1bd8cd2005"},{"id":2,"caller":"5137153cc611227c000bbd1bd8cd2005","group":"8a5055c9c61122780043563ef53438e3"},{"id":3,"caller":"8a5055c9c61122780043563ef53438e3","group":"5137153cc611227c000bbd1bd8cd2005"},{"id":4,"caller":"5137153cc611227c000bbd1bd8cd2005","group":"8a5055c9c61122780043563ef53438e3"},{"id":5,"caller":"8a5055c9c61122780043563ef53438e3","group":"5137153cc611227c000bbd1bd8cd2005"},{"id":6,"caller":"5137153cc611227c000bbd1bd8cd2005","group":"8a5055c9c61122780043563ef53438e3"}]"#;
 
@@ -982,7 +982,7 @@ fn only_aggressive_folds_repeated_values() {
         "balanced must not reach the value dictionary: {balanced}"
     );
     assert!(
-        balanced.contains("est tokens after:   173\n"),
+        balanced.contains("est tokens after:   236\n"),
         "the grid estimate on REFS_JSON moved: {balanced}"
     );
     let aggressive = stats_report("aggressive", REFS_JSON);
@@ -991,7 +991,7 @@ fn only_aggressive_folds_repeated_values() {
         "aggressive must fold the repeated ids: {aggressive}"
     );
     assert!(
-        aggressive.contains("est tokens after:   155\n"),
+        aggressive.contains("est tokens after:   136\n"),
         "the refs estimate on REFS_JSON moved: {aggressive}"
     );
 
@@ -1222,8 +1222,8 @@ fn stats_appends_exact_counts_without_changing_the_report() {
 }
 
 /// The exact rows report; they do not vote. On this array the heuristic prices the
-/// grid rendering as a win (41 -> 21 estimated tokens) while `cl100k` counts it as a
-/// loss (22 -> 25), and the encoder stays the one the heuristic chose -- the gate's
+/// grid rendering as a win (35 -> 31 estimated tokens) while `cl100k` counts it as a
+/// loss (30 -> 31), and the encoder stays the one the heuristic chose -- the gate's
 /// estimator is unchanged, which is what makes a ratio above `1.0000` possible.
 #[cfg(feature = "tiktoken")]
 #[test]
@@ -1242,16 +1242,16 @@ fn stats_reports_an_exact_loss_the_heuristic_priced_as_a_win() {
             .find(|(l, _)| l == label)
             .map_or_else(|| panic!("no {label} row: {report}"), |(_, v)| v.as_str())
     };
-    assert_eq!(value("token ratio"), "0.5122");
+    assert_eq!(value("token ratio"), "0.8857");
     assert_eq!(value("encoder"), "e5-grid (id 5)");
-    assert_eq!(value("real tokens before"), "22");
-    assert_eq!(value("real tokens after"), "25");
-    assert_eq!(value("real token ratio"), "1.1364");
+    assert_eq!(value("real tokens before"), "30");
+    assert_eq!(value("real tokens after"), "31");
+    assert_eq!(value("real token ratio"), "1.0333");
 }
 
 /// `stats --json --tokenizer cl100k` is the MCP object followed by the four exact
 /// counts, under the keys the help names, and the same numbers the text rows print for
-/// the same pass (the exact-loss array above: 22 -> 25). Without an exact tokenizer the
+/// the same pass (the exact-loss array above: 30 -> 31). Without an exact tokenizer the
 /// line is the MCP object alone, pinned by the test below.
 #[cfg(feature = "tiktoken")]
 #[test]
@@ -1277,8 +1277,8 @@ fn stats_json_appends_the_exact_counts_after_the_mcp_object() {
     assert_eq!(
         line,
         format!(
-            "{object},\"realTokensBefore\":22,\"realTokensAfter\":25,\
-             \"realTokenRatio\":1.1363636363636365,\"realTokenizerId\":2}}\n"
+            "{object},\"realTokensBefore\":30,\"realTokensAfter\":31,\
+             \"realTokenRatio\":1.0333333333333334,\"realTokenizerId\":2}}\n"
         )
     );
 }
@@ -1305,15 +1305,15 @@ fn stats_json_prints_the_mcp_stats_object_as_one_line() {
 
     assert_eq!(
         run("balanced"),
-        "{\"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":105,\
-         \"estTokensAfter\":48,\"byteRatio\":0.5294117647058824,\
-         \"tokenRatio\":0.45714285714285713,\"encoder\":\"grid\",\"encoderId\":5,\
+        "{\"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":56,\
+         \"estTokensAfter\":40,\"byteRatio\":0.5294117647058824,\
+         \"tokenRatio\":0.7142857142857143,\"encoder\":\"grid\",\"encoderId\":5,\
          \"tokenizerId\":0,\"minSavingBps\":0,\"fidelity\":\"lossless\"}\n"
     );
     assert_eq!(
         run("conservative"),
-        "{\"bytesBefore\":153,\"bytesAfter\":153,\"estTokensBefore\":105,\
-         \"estTokensAfter\":105,\"byteRatio\":1.0,\"tokenRatio\":1.0,\
+        "{\"bytesBefore\":153,\"bytesAfter\":153,\"estTokensBefore\":56,\
+         \"estTokensAfter\":56,\"byteRatio\":1.0,\"tokenRatio\":1.0,\
          \"encoder\":\"passthrough\",\"encoderId\":0,\"tokenizerId\":0,\
          \"minSavingBps\":0,\"fidelity\":\"lossless\"}\n"
     );
@@ -1323,8 +1323,8 @@ fn stats_json_prints_the_mcp_stats_object_as_one_line() {
     for row in [
         "bytes before:       153",
         "bytes after:        81",
-        "est tokens before:  105",
-        "est tokens after:   48",
+        "est tokens before:  56",
+        "est tokens after:   40",
         "encoder:            e5-grid (id 5)",
     ] {
         assert!(
@@ -5236,15 +5236,16 @@ fn hook_honours_the_profile_flag() {
 }
 
 /// A table array the byte rule and the token rule disagree on: its grid rendering is
-/// shorter (36 bytes against 43) and costs more real tokens (25 against 22, in both
+/// shorter (40 bytes against 57) and costs more real tokens (31 against 30, in both
 /// `cl100k` and `o200k`).
-const SHORTER_BUT_DEARER: &str = r#"[{"n":8},{"n":9},{"n":20},{"n":33},{"n":8}]"#;
+const SHORTER_BUT_DEARER: &str = r#"[{"n":9},{"n":0},{"n":9},{"n":3},{"n":8},{"n":5},{"n":6}]"#;
 
-/// A table array the two exact tokenizers disagree on: its grid rendering (42 bytes
-/// against 49) costs 26 real tokens in both, the input 26 in `cl100k` and 29 in
+/// A table array the two exact tokenizers disagree on: its grid rendering (61 bytes
+/// against 74) costs 34 real tokens in both, the input 34 in `cl100k` and 42 in
 /// `o200k`, so the counts tie under one and the rendering wins under the other.
 #[cfg(feature = "tiktoken")]
-const TIES_IN_CL100K: &str = r#"[{"n":67,"a":-8},{"n":99,"a":-4},{"n":63,"a":-3}]"#;
+const TIES_IN_CL100K: &str =
+    r#"[{"b":-3},{"b":-25,"a":-29},{"b":-32,"a":-54},{"b":-85,"a":-25},{"b":-84}]"#;
 
 /// The default `--tokenizer heuristic` keeps the byte rule: a shorter rendering is
 /// forwarded, whatever it costs in tokens.
@@ -5630,7 +5631,7 @@ fn bench_json_reports_the_model_on_a_synthetic_transcript() {
     assert!(mcp_after < mcp_before, "the fixture must be a real saving");
     assert_eq!(
         (mcp_before, mcp_after, bash),
-        (105, 48, 7),
+        (56, 40, 6),
         "pinned derivation"
     );
 
@@ -5745,7 +5746,7 @@ fn bench_json_breaks_the_ratio_down_by_class_server_and_profile() {
     let int = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64);
     let get = |value: &'_ Value, key: &str| value.get(key).cloned().expect(key);
     let est = |text: &str| i64::try_from(HeuristicEstimator.estimate(text)).expect("fits");
-    let (mcp_before, mcp_after) = (105, 48); // derived in the test above
+    let (mcp_before, mcp_after) = (56, 40); // derived in the test above
     let bash = est("secret-listing.txt");
 
     let count = |class: &Value| (int(class, "results"), int(class, "tokensBefore"));
@@ -5942,15 +5943,15 @@ fn bench_text_states_its_configuration_and_prints_no_content() {
     // `conservative` has only the minifier, and the fixture has no whitespace to strip.
     assert!(
         stdout.contains(
-            "all tools                      2            112            112   1.0000         0\n"
+            "all tools                      2             62             62   1.0000         0\n"
         ),
         "{stdout}"
     );
     // The class table follows the named profile: `conservative` accepts the MCP result
     // and no encoder wins on it; the `Bash` text is not JSON.
     for row in [
-        "not JSON or JSON Lines            1              7    6.25%              -         0              0    0.00%              -\n",
-        "accepted, no encoder won          1            105   93.75%              -         1            105  100.00%              -\n",
+        "not JSON or JSON Lines            1              6    9.68%              -         0              0    0.00%              -\n",
+        "accepted, no encoder won          1             56   90.32%              -         1             56  100.00%              -\n",
         "replaced                          0              0    0.00%              0         0              0    0.00%              0\n",
     ] {
         assert!(stdout.contains(row), "{row:?} missing: {stdout}");
@@ -5960,14 +5961,14 @@ fn bench_text_states_its_configuration_and_prints_no_content() {
         "no per-encoder row without a result: {stdout}"
     );
     assert!(
-        stdout.contains("\nsrv         1         1            105            105   1.0000         0        0       1            0\n"),
+        stdout.contains("\nsrv         1         1             56             56   1.0000         0        0       1            0\n"),
         "{stdout}"
     );
     // The profile table measures all three whichever one is named.
     for row in [
-        "conservative         0            112   1.0000     0.00%         0            105   1.0000     0.00%\n",
-        "balanced             1             55   0.4911    32.82%         1             48   0.4571    32.82%\n",
-        "aggressive           1             55   0.4911    32.82%         1             48   0.4571    32.82%\n",
+        "conservative         0             62   1.0000     0.00%         0             56   1.0000     0.00%\n",
+        "balanced             1             46   0.7419     9.21%         1             40   0.7143     9.21%\n",
+        "aggressive           1             46   0.7419     9.21%         1             40   0.7143     9.21%\n",
     ] {
         assert!(stdout.contains(row), "{row:?} missing: {stdout}");
     }
@@ -6177,8 +6178,8 @@ fn bench_counts_with_an_exact_tokenizer() {
     }
 }
 
-/// Four objects pretty-printed one per line. Under `balanced` E1 ties the input's
-/// estimate of 73 and is not a win, E2 clears the gate and loses to E5, which wins.
+/// Four objects pretty-printed one per line. Under `balanced` all three
+/// clear the gate; E2 and E5 are estimated alike, and E5 wins because it is shorter.
 const PRETTY_ROWS: &[u8] = b"[\n  {\"id\": 1, \"name\": \"a\"},\n  {\"id\": 2, \"name\": \"b\"},\n  {\"id\": 3, \"name\": \"c\"},\n  {\"id\": 4, \"name\": \"d\"}\n]";
 
 /// Run `stats` with `args` over `input` and return stdout, asserting success.
@@ -6201,22 +6202,22 @@ fn stats_explain_appends_the_candidates_to_the_unchanged_report() {
         (
             "conservative",
             "min saving:         0 bps\n\
-             candidate:          e1-minify (id 1): not a win, est 73 tokens, 92 bytes\n",
+             candidate:          e1-minify (id 1): won, est 41 tokens, 92 bytes\n",
         ),
         (
             "balanced",
             "min saving:         0 bps\n\
-             candidate:          e1-minify (id 1): not a win, est 73 tokens, 92 bytes\n\
-             candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes\n\
-             candidate:          e5-grid (id 5): won, est 38 tokens, 53 bytes\n",
+             candidate:          e1-minify (id 1): lost, est 41 tokens, 92 bytes\n\
+             candidate:          e2-tabular (id 2): lost, est 32 tokens, 64 bytes\n\
+             candidate:          e5-grid (id 5): won, est 32 tokens, 53 bytes\n",
         ),
         (
             "aggressive",
             "min saving:         0 bps\n\
-             candidate:          e1-minify (id 1): not a win, est 73 tokens, 92 bytes\n\
-             candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes\n\
+             candidate:          e1-minify (id 1): lost, est 41 tokens, 92 bytes\n\
+             candidate:          e2-tabular (id 2): lost, est 32 tokens, 64 bytes\n\
              candidate:          e3-refs (id 3): declined\n\
-             candidate:          e5-grid (id 5): won, est 38 tokens, 53 bytes\n",
+             candidate:          e5-grid (id 5): won, est 32 tokens, 53 bytes\n",
         ),
     ];
     for (profile, appended) in cases {
@@ -6232,7 +6233,7 @@ fn stats_explain_appends_the_candidates_to_the_unchanged_report() {
     let plain = stats_report("balanced", PRETTY_ROWS);
     for row in [
         "bytes after:        53",
-        "est tokens after:   38",
+        "est tokens after:   32",
         "encoder:            e5-grid (id 5)",
     ] {
         assert!(
@@ -6246,13 +6247,13 @@ fn stats_explain_appends_the_candidates_to_the_unchanged_report() {
 /// kept. The text and the JSON name that refusal.
 #[test]
 fn stats_explain_names_a_table_under_the_margin() {
-    let rows = br#"[{"id":1,"name":"cache"},{"id":2,"name":"queue"}]"#;
+    let rows = br#"[{"n":1},{"n":2},{"n":4},{"n":7},{"n":4},{"n":8}]"#;
     let text = stats_with(&["stats", "--explain"], rows);
     assert!(
         text.ends_with(
-            "candidate:          e1-minify (id 1): not a win, est 41 tokens, 60 bytes\n\
-             candidate:          e2-tabular (id 2): under the margin, est 35 tokens, 54 bytes\n\
-             candidate:          e5-grid (id 5): under the margin, est 28 tokens, 47 bytes\n"
+            "candidate:          e1-minify (id 1): not a win, est 35 tokens, 60 bytes\n\
+             candidate:          e2-tabular (id 2): under the margin, est 28 tokens, 50 bytes\n\
+             candidate:          e5-grid (id 5): under the margin, est 28 tokens, 37 bytes\n"
         ),
         "{text}"
     );
@@ -6300,10 +6301,10 @@ fn stats_json_explain_appends_the_candidates_last() {
         explained,
         format!(
             "{object},\"candidates\":[\
-             {{\"encoder\":\"minify\",\"encoderId\":1,\"verdict\":\"not_a_win\",\"estTokens\":73,\"bytes\":92}},\
-             {{\"encoder\":\"tabular\",\"encoderId\":2,\"verdict\":\"lost\",\"estTokens\":49,\"bytes\":64}},\
+             {{\"encoder\":\"minify\",\"encoderId\":1,\"verdict\":\"lost\",\"estTokens\":41,\"bytes\":92}},\
+             {{\"encoder\":\"tabular\",\"encoderId\":2,\"verdict\":\"lost\",\"estTokens\":32,\"bytes\":64}},\
              {{\"encoder\":\"refs\",\"encoderId\":3,\"verdict\":\"declined\",\"estTokens\":null,\"bytes\":null}},\
-             {{\"encoder\":\"grid\",\"encoderId\":5,\"verdict\":\"won\",\"estTokens\":38,\"bytes\":53}}]}}\n"
+             {{\"encoder\":\"grid\",\"encoderId\":5,\"verdict\":\"won\",\"estTokens\":32,\"bytes\":53}}]}}\n"
         )
     );
 }
@@ -6343,9 +6344,9 @@ fn stats_json_explain_puts_the_candidates_after_the_exact_counts() {
         both,
         format!(
             "{object},\"candidates\":[\
-             {{\"encoder\":\"minify\",\"encoderId\":1,\"verdict\":\"not_a_win\",\"estTokens\":73,\"bytes\":92}},\
-             {{\"encoder\":\"tabular\",\"encoderId\":2,\"verdict\":\"lost\",\"estTokens\":49,\"bytes\":64}},\
-             {{\"encoder\":\"grid\",\"encoderId\":5,\"verdict\":\"won\",\"estTokens\":38,\"bytes\":53}}]}}\n"
+             {{\"encoder\":\"minify\",\"encoderId\":1,\"verdict\":\"lost\",\"estTokens\":41,\"bytes\":92}},\
+             {{\"encoder\":\"tabular\",\"encoderId\":2,\"verdict\":\"lost\",\"estTokens\":32,\"bytes\":64}},\
+             {{\"encoder\":\"grid\",\"encoderId\":5,\"verdict\":\"won\",\"estTokens\":32,\"bytes\":53}}]}}\n"
         )
     );
 }
@@ -6505,7 +6506,7 @@ fn hook_log_appends_one_line_per_run_and_leaves_the_reply_alone() {
     assert_eq!(
         fs::read_to_string(&log).expect("read the log"),
         "{\"tool\":\"mcp__demo__query\",\"outcome\":\"replaced\",\"encoder\":\"grid\",\
-         \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":105,\"estTokensAfter\":48,\
+         \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":56,\"estTokensAfter\":40,\
          \"realTokensBefore\":null,\"realTokensAfter\":null}\n\
          {\"tool\":\"mcp__demo__query\",\"outcome\":\"not_a_string\",\"encoder\":null,\
          \"bytesBefore\":null,\"bytesAfter\":null,\"estTokensBefore\":null,\
@@ -6579,8 +6580,8 @@ fn hook_log_says_when_the_reply_could_not_be_written() {
     let line = |outcome: &str| {
         format!(
             "{{\"tool\":\"mcp__demo__query\",\"outcome\":\"{outcome}\",\"encoder\":\"grid\",\
-             \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":105,\
-             \"estTokensAfter\":48,\"realTokensBefore\":null,\"realTokensAfter\":null}}\n"
+             \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":56,\
+             \"estTokensAfter\":40,\"realTokensBefore\":null,\"realTokensAfter\":null}}\n"
         )
     };
 

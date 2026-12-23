@@ -994,7 +994,7 @@ fn the_encoder_name_and_its_wire_id_never_disagree() {
             Some("aggressive"),
         ),
         (
-            "{\"a\":1,\"b\":\"x\"}\n{\"a\":2,\"b\":\"y\"}\n{\"a\":3,\"b\":\"z\"}\n",
+            "{\"a\":1,\"b\":\"x\"}\n{\"a\":2,\"b\":\"y\"}\n{\"a\":3,\"b\":\"z\"}\n{\"a\":4,\"b\":\"x\"}\n{\"a\":5,\"b\":\"y\"}\n{\"a\":6,\"b\":\"z\"}\n",
             None,
         ),
         (
@@ -1002,7 +1002,7 @@ fn the_encoder_name_and_its_wire_id_never_disagree() {
             None,
         ),
         (
-            r#"{ "a" : { "b" : [ 1 , 2 , 3 ] } , "c" : "some text that is long enough to matter" }"#,
+            r#"{"a":{"b":[1,2,3]},"c":"some text that is long enough to matter"}"#,
             None,
         ),
     ];

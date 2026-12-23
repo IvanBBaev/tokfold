@@ -1770,8 +1770,8 @@ mod tests {
     const TABLE: &str = r#"[{"id":0,"name":"item0","active":true},{"id":1,"name":"item1","active":true},{"id":2,"name":"item2","active":true},{"id":3,"name":"item3","active":true}]"#;
 
     /// Records the JSON Lines encoder wins on in tokens with a rendering longer in bytes
-    /// (42 bytes in, 47 out under `balanced`).
-    const SMALL_TABLE: &str = "{\"a\":1,\"b\":2}\n{\"a\":3,\"b\":4}\n{\"a\":5,\"b\":6}\n";
+    /// (40 bytes in, 44 out under `balanced`).
+    const SMALL_TABLE: &str = "{\"x_y\":8}\n{\"x_y\":3}\n{\"x_y\":3}\n{\"x_y\":9}\n";
 
     /// An object of one repeated long value: only `aggressive` (E3) wins on it.
     fn repeated() -> String {
@@ -2038,11 +2038,11 @@ mod tests {
     }
 
     /// The hook replaces a result only with a rendering *shorter* in bytes, so one
-    /// exactly as long is not a replacement. `SMALL_TABLE` padded by five spaces is as
+    /// exactly as long is not a replacement. `SMALL_TABLE` padded by four spaces is as
     /// long as its rendering, which whitespace in the input does not change.
     #[test]
     fn a_rendering_as_long_as_the_result_is_not_a_replacement() {
-        let text = &format!("{SMALL_TABLE}     ");
+        let text = &format!("{SMALL_TABLE}    ");
         let compressor = Compressor::new(crate::config_for(ProfileArg::Balanced));
         let artifact = compressor.compress(text.as_bytes()).unwrap();
         assert_eq!(artifact.stats.encoder, EncoderId::E4_JSONL);

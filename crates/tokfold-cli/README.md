@@ -108,13 +108,13 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   `--explain` lists every encoder the profile offered, in the order it was tried,
   and what became of it. The text report gains a `min saving:` row (the gate's margin,
   always `0 bps` from this command) and one row per encoder, such as
-  `candidate:          e2-tabular (id 2): lost, est 49 tokens, 64 bytes`. The verdict is
+  `candidate:          e2-tabular (id 2): lost, est 32 tokens, 64 bytes`. The verdict is
   `declined` (the encoder does not apply to this input; no numbers follow), `not a win`
   (refused by the do-no-harm gate: estimated at least as many tokens as the input),
   `under the margin` (refused too: a table, grid or value dictionary not estimated at
-  least 16 tokens plus 5% below the minified text),
+  least 3 tokens plus 2% below the minified text),
   `lost` (cleared the gate; another encoder was preferred, with a lower estimate or an
-  equal one and a lower id) or `won`. A JSON Lines input
+  equal one and fewer bytes) or `won`. A JSON Lines input
   under `conservative` is offered nothing and gets one `candidates:         none
   offered` row. With `--json` the line gains a last key, `candidates`, an array of
   `{"encoder", "encoderId", "verdict", "estTokens", "bytes"}` with the MCP encoder
@@ -304,7 +304,7 @@ and outside `--print-config` it is a usage error (exit `2`).
 `--log PATH` makes every run append one line of JSON to `PATH`, after the reply:
 
 ```json
-{"tool":"mcp__demo__query","outcome":"replaced","encoder":"grid","bytesBefore":153,"bytesAfter":81,"estTokensBefore":105,"estTokensAfter":48,"realTokensBefore":null,"realTokensAfter":null}
+{"tool":"mcp__demo__query","outcome":"replaced","encoder":"grid","bytesBefore":153,"bytesAfter":81,"estTokensBefore":56,"estTokensAfter":40,"realTokensBefore":null,"realTokensAfter":null}
 ```
 
 The `outcome` is `replaced` (the reply was written without an error), `write_failed`
@@ -374,8 +374,8 @@ is shown over the original, all results / MCP only:
 | `o200k` | 122 (99) | 0.9709 / 0.9371 | 0 | 0.9739 / 0.9447 | 2 (2 MCP) |
 | `cl100k` | 120 (97) | 0.9709 / 0.9372 | 0 | 0.9739 / 0.9447 | 0 |
 
-These figures also predate the margin a table must now clear (see `--explain` above), so
-a current build replaces fewer results.
+These figures also predate the current estimate and the margin a table must now clear
+(see `--explain` above), so a current build replaces a different set of results.
 
 So comparing bytes forwards about a quarter of its replacements at a loss, and an
 exact tokenizer removes those losses in its own vocabulary — but the saving moves by

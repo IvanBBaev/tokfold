@@ -28,18 +28,20 @@
 //! * a fresh rendering of every input whose winning encoder is unchanged differs
 //!   from the legacy one only in its frame: the body behind `#tkfd1 <tag>` is the
 //!   legacy body byte for byte, and a `raw` (passthrough) rendering is now the
-//!   input itself;
+//!   input itself (`NOW_MINIFIED` lists the inputs that moved to E1);
 //! * the shipped [`tokfold_core::decode`] reads every legacy rendering back to what
 //!   the reference decoder rebuilds from it, every fresh rendering to a document
 //!   semantically equal to its input, and every pinned `X.grid` to what the
 //!   reference grid decoder rebuilds.
 //!
 //! The two table inputs are the exception to the last point: the E5 `grid` encoder
-//! (id 5) postdates `a21a26a` and now wins them, so their legacy `tbl` renderings
-//! are pinned only as decodable history. For those inputs `X.grid` holds the fresh
-//! rendering, written by `tokfold compress` when E5 was added, and the suite pins
-//! that a fresh compression still writes it byte for byte and that a reference grid
-//! decoder rebuilds the input from it.
+//! (id 5) postdates `a21a26a` and won them when it was added, so their legacy `tbl`
+//! renderings are pinned only as decodable history. For those inputs `X.grid` holds the
+//! rendering `tokfold compress` wrote then, and the suite pins that E5 still writes it
+//! byte for byte and that a reference grid decoder rebuilds the input from it. Under the
+//! default configuration `table.json` still gets its grid. `unicode-table.json` is now
+//! minified, which costs fewer tokens (387 `o200k` against 398): the grid copies its
+//! `\u` escapes and minification resolves them.
 
 #[path = "oracle.rs"]
 mod oracle;
@@ -50,7 +52,7 @@ mod grid;
 
 use std::path::PathBuf;
 
-use tokfold_core::{Compressor, Config};
+use tokfold_core::{ByteLenEstimator, Compressor, Config, EncoderId};
 
 /// Every fixture input, with the tag its legacy rendering carries.
 const FIXTURES: &[(&str, &str)] = &[
@@ -62,9 +64,13 @@ const FIXTURES: &[(&str, &str)] = &[
     ("records.jsonl", "jsonl"),
 ];
 
-/// The inputs a fresh compression now sends to the E5 grid, whose fresh rendering
-/// is pinned in `X.grid` rather than derived from the legacy body.
+/// The inputs E5 won when it was added, whose grid is pinned in `X.grid` rather than
+/// derived from the legacy body.
 const GRID_FIXTURES: &[&str] = &["table.json", "unicode-table.json"];
+
+/// The inputs whose winning encoder became E1 when the heuristic was recalibrated after
+/// `0.0.2`, with their fresh rendering.
+const NOW_MINIFIED: &[&str] = &["whitespace-escapes.json", "unicode-table.json"];
 
 /// The legacy frame: `⟦tkfd:v1:` + tag + `⟧` + newline.
 const LEGACY_OPEN: &str = "\u{27E6}tkfd:v1:";
@@ -246,7 +252,7 @@ fn a_fresh_rendering_is_the_legacy_body_under_the_new_frame() {
         let legacy = golden_str(&format!("{name}.rendering"));
         let (_, body) = legacy_frame(&legacy);
         let fresh = compressor.compress(input.as_bytes()).unwrap().rendering;
-        if GRID_FIXTURES.contains(name) {
+        if GRID_FIXTURES.contains(name) || NOW_MINIFIED.contains(name) {
             continue;
         }
         if *tag == "raw" {
@@ -262,8 +268,30 @@ fn a_fresh_rendering_is_the_legacy_body_under_the_new_frame() {
 }
 
 #[test]
-fn a_fresh_rendering_of_a_table_input_is_the_golden_grid() {
+fn the_recalibrated_inputs_are_minified() {
     let compressor = Compressor::new(Config::default());
+    for name in NOW_MINIFIED {
+        let input = golden_str(name);
+        let fresh = compressor.compress(input.as_bytes()).unwrap();
+        assert_eq!(fresh.stats.encoder, EncoderId::E1_MINIFY, "{name}");
+        assert_eq!(
+            compressor.decompress(&fresh.archive).unwrap(),
+            input.as_bytes()
+        );
+        let body = fresh.rendering.strip_prefix("#tkfd1 min\n").unwrap();
+        assert!(json_semantically_eq(body, &input), "{name}: {body}");
+    }
+    let escapes = compressor
+        .compress(&golden("whitespace-escapes.json"))
+        .unwrap();
+    assert_eq!(escapes.rendering, "#tkfd1 min\n{\"k\":\"A/b\",\"n\":1}");
+}
+
+/// Priced in bytes, so that the grid wins both inputs whatever the heuristic says.
+#[test]
+fn a_fresh_grid_of_a_table_input_is_the_golden_grid() {
+    let by_bytes = Config::builder().estimator(std::sync::Arc::new(ByteLenEstimator));
+    let compressor = Compressor::new(by_bytes.build());
     for name in GRID_FIXTURES {
         assert!(
             FIXTURES.iter().any(|(n, tag)| n == name && *tag == "tbl"),
@@ -273,6 +301,10 @@ fn a_fresh_rendering_of_a_table_input_is_the_golden_grid() {
         let pinned = golden_str(&format!("{name}.grid"));
         let fresh = compressor.compress(input.as_bytes()).unwrap().rendering;
         assert_eq!(fresh, pinned, "{name}: the grid rendering changed");
+        if !NOW_MINIFIED.contains(name) {
+            let default = Compressor::new(Config::default()).compress(input.as_bytes());
+            assert_eq!(default.unwrap().rendering, pinned, "{name}: by default");
+        }
         let decoded = grid::decode_grid_rendering(&pinned);
         assert!(
             json_semantically_eq(&decoded, &input),
@@ -283,7 +315,6 @@ fn a_fresh_rendering_of_a_table_input_is_the_golden_grid() {
 
 /// The encoder `tokfold_core::decode` names for a legacy rendering's tag.
 fn legacy_encoder(tag: &str) -> tokfold_core::EncoderId {
-    use tokfold_core::EncoderId;
     match tag {
         "raw" => EncoderId::PASSTHROUGH,
         "min" => EncoderId::E1_MINIFY,

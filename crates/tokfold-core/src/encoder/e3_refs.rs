@@ -94,7 +94,8 @@
 //!
 //! Whether the rendering is cheaper than the input, or than E5's own, is decided
 //! afterwards by [`select`](super::select), as for every encoder. On an equal
-//! estimate the lower id wins, and E3's id (3) is lower than E5's (5).
+//! estimate the shorter rendering wins, and on an equal length the lower id: E3's (3) is
+//! lower than E5's (5).
 //!
 //! # Determinism
 //!
@@ -114,7 +115,7 @@ use crate::tape::{self, NodeKind, Span, Tape};
 /// The line that explains the legend, written right after the sentinel line.
 ///
 /// It is the fixed price of the encoder's readability: in front of the legend it
-/// costs 39 estimated tokens and 29 real `cl100k` or `o200k` tokens, on top of the
+/// costs 31 estimated tokens and 29 real `cl100k` or `o200k` tokens, on top of the
 /// sentinel line (pinned by `the_refs_explanation_costs_what_its_docs_say` in
 /// `estimator`). [`select`](super::select) charges it, as every byte of a candidate.
 #[allow(clippy::redundant_pub_crate)]
@@ -497,7 +498,8 @@ mod tests {
             .collect();
         let input = format!("[{}]", rows.join(","));
         let out = assert_roundtrip(&input, &HeuristicEstimator);
-        assert_eq!(legend_of(&out), format!(r#"$=["{SYS_A}","{SYS_B}"]"#));
+        // Each occurs 4 times, so the one with the higher estimate comes first.
+        assert_eq!(legend_of(&out), format!(r#"$=["{SYS_B}","{SYS_A}"]"#));
         assert!(out.contains(key), "{out}");
     }
 

@@ -81,8 +81,8 @@ pub trait TokenEstimator: Send + Sync {
     /// The re-encoders of a single document are the table (E2), the value dictionary
     /// (E3) and the grid (E5). `minified` is this estimator's count of the document
     /// without a re-encoder: the lower of its counts of the input and of the minified
-    /// rendering. An estimator that overprices JSON punctuation overstates what they
-    /// save, and can state that here. An exact one should keep the default.
+    /// rendering. An inexact estimator can misprice what they remove or what they add,
+    /// and can state that here. An exact one should keep the default.
     ///
     /// Minification and the JSON Lines encoder are not held to it. It applies in
     /// addition to [`over_claim_bps`](TokenEstimator::over_claim_bps) and
@@ -132,118 +132,133 @@ pub mod ids {
 //
 // These constants are part of the encoding contract, not tuning knobs. Encoder
 // selection consults the heuristic, so changing any of them can change which
-// encoder wins and therefore the produced bytes for a given input. Recalibrating
-// them is a format change: it must travel with an `encoder_id` semantics bump, never
-// as a silent in-place edit.
+// encoder wins and therefore the rendering of a given input. E3 also prices its entries
+// with the estimator, so which values its legend holds, and in what order, can change
+// while E3 still wins. Recalibrating them is a
+// format change: it ships in a release whose changelog says so, with the pinned
+// estimates, golden renderings and `bench/ratio/expected.json` updated, never as a
+// silent in-place edit. The archive does not depend on them, and neither does decoding
+// a rendering, whose sentinel names its encoder. No encoder id changes unless what an
+// encoder writes does.
 
-/// Alphanumeric density in tenths of a character per token: 37 tenths = 3.7
-/// ASCII alphanumeric characters per token, the approximate mean `cl100k` packs
-/// into one BPE token for identifiers and prose.
-const ALPHANUMERIC_CHARS_PER_TOKEN_TENTHS: usize = 37;
+/// ASCII letters per token. Common words of up to about this length are one token.
+const LETTERS_PER_TOKEN: usize = 6;
 
-/// Fixed-point scale paired with [`ALPHANUMERIC_CHARS_PER_TOKEN_TENTHS`] so the
-/// ratio is evaluated in integer arithmetic (no float rounding, fully
-/// deterministic).
-const TENTHS_SCALE: usize = 10;
+/// ASCII digits per token. `cl100k` and `o200k` cut a number into groups of three.
+const DIGITS_PER_TOKEN: usize = 3;
 
-/// Shortest whitespace run that costs a token. A lone separator (one space) is
-/// free — `cl100k` folds it into the adjacent word token — while a run of two or
-/// more (indentation, blank lines) is charged one token *whatever its length*. That
-/// matches the tokenizer only for short runs: the first run that really costs two
-/// tokens is 82 characters in `cl100k` and 80 in `o200k` (pinned in the tests), and
-/// a long run costs many, so a whitespace-bloated input is under-counted without
-/// bound — see the **Accuracy** paragraph on [`HeuristicEstimator`].
+/// Units of punctuation per token, see [`punctuation_units`]. A run is charged as a
+/// whole, rounded up, because a tokenizer merges `":"`, `","` or `[{` into one token.
+const PUNCTUATION_UNITS_PER_TOKEN: usize = 3;
+
+/// Units of one mark that a tokfold rendering adds at the start of a row, for an absent
+/// value or for a reference. A tokenizer seldom merges one with the JSON around it:
+/// `+["` and `*{"` are two tokens, and `~,~,~` is three.
+const MARK_UNITS: usize = 2;
+
+/// Shortest whitespace run that always costs a token, and the same one *whatever its
+/// length*. That matches the tokenizer only for short runs: the first run that really
+/// costs two tokens is 82 characters in `cl100k` and 80 in `o200k` (pinned in the
+/// tests), and a long run costs many, so a whitespace-bloated input is under-counted
+/// without bound — see the **Accuracy** paragraph on [`HeuristicEstimator`].
 const WHITESPACE_RUN_MIN_TOKENIZED: usize = 2;
 
-/// Token cost of a single ASCII punctuation, symbol or control byte.
-const PUNCTUATION_TOKEN_WEIGHT: usize = 1;
-
 /// Bytes per token charged to non-ASCII runs. Multi-byte UTF-8 fragments into
-/// several BPE tokens, so each such byte is dearer than an ASCII alphanumeric one.
+/// several BPE tokens, so each such byte is dearer than an ASCII letter.
 const NON_ASCII_BYTES_PER_TOKEN: usize = 2;
 
 /// Fixed part of [`HeuristicEstimator`]'s [`TokenEstimator::reencoding_margin`], in
-/// tokens. A sentinel, a header and a few row boundaries cost more than the model says
-/// however small the document is.
-const REENCODING_MARGIN_TOKENS: usize = 16;
+/// tokens.
+const REENCODING_MARGIN_TOKENS: usize = 3;
 
-/// Proportional part of the same margin: one token in this many, 5%.
-const REENCODING_MARGIN_DIVISOR: usize = 20;
+/// Proportional part of the same margin: one token in this many, 2%.
+const REENCODING_MARGIN_DIVISOR: usize = 50;
 
-/// Token contribution of an ASCII alphanumeric run of `len` characters.
-///
-/// `ceil(len / 3.7)`, computed in integer fixed point. An empty run costs nothing;
-/// any non-empty run costs at least one token. `saturating_mul` keeps a
-/// pathologically long run from overflowing rather than panicking.
-const fn alphanumeric_run_tokens(len: usize) -> usize {
-    len.saturating_mul(TENTHS_SCALE)
-        .div_ceil(ALPHANUMERIC_CHARS_PER_TOKEN_TENTHS)
+/// The classes of character [`HeuristicEstimator`] splits text into. Consecutive
+/// characters of one class are a run, and a run is charged as a whole.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Letters,
+    Digits,
+    Whitespace,
+    /// Every other ASCII character: punctuation, symbols and controls.
+    Punctuation,
+    NonAscii,
 }
 
-/// Token contribution of a whitespace run of `len` characters: one token once the
-/// run reaches [`WHITESPACE_RUN_MIN_TOKENIZED`], nothing below it.
-const fn whitespace_run_tokens(len: usize) -> usize {
-    if len >= WHITESPACE_RUN_MIN_TOKENIZED {
-        1
-    } else {
-        0
+impl Class {
+    const fn of(c: char) -> Self {
+        if c.is_ascii_alphabetic() {
+            Self::Letters
+        } else if c.is_ascii_digit() {
+            Self::Digits
+        } else if c.is_ascii_whitespace() {
+            Self::Whitespace
+        } else if c.is_ascii() {
+            Self::Punctuation
+        } else {
+            Self::NonAscii
+        }
+    }
+
+    /// What `c` adds to the size of a run of this class.
+    const fn size(self, c: char) -> usize {
+        match self {
+            Self::Punctuation => punctuation_units(c),
+            Self::NonAscii => c.len_utf8(),
+            Self::Letters | Self::Digits | Self::Whitespace => 1,
+        }
     }
 }
 
-/// Token contribution of a non-ASCII run of `bytes` UTF-8 bytes: `ceil(bytes / 2)`,
-/// zero for an empty run.
-const fn non_ascii_run_tokens(bytes: usize) -> usize {
-    bytes.div_ceil(NON_ASCII_BYTES_PER_TOKEN)
+/// The weight of one punctuation character, in units of a third of a token.
+const fn punctuation_units(c: char) -> usize {
+    match c {
+        '+' | '*' | '~' | '#' | '$' => MARK_UNITS,
+        _ => 1,
+    }
 }
 
 /// The default cost model: a pure, dependency-free scanner approximating BPE.
 ///
-/// The scan classifies each character into one of four runs and charges each run
-/// as it ends:
+/// It splits text the way `cl100k` and `o200k` do before they merge anything, into runs of
+/// one class of character, and charges each run, rounded up to a whole token:
 ///
-/// * **ASCII alphanumeric** — `ceil(len / 3.7)` tokens (at least one), the density
-///   `cl100k` achieves on identifiers and words.
-/// * **Whitespace** — free for a lone separator, one token for a run of two or more
-///   of any length (`cl100k` has dedicated indentation tokens, but only for runs
-///   shorter than 82 characters); see `WHITESPACE_RUN_MIN_TOKENIZED`.
-/// * **ASCII punctuation, symbols and controls** — one token each.
-/// * **Non-ASCII** — `ceil(bytes / 2)`, reflecting multi-byte UTF-8 fragmenting
-///   into several BPE tokens.
+/// * **ASCII letters** — one token per 6.
+/// * **ASCII digits** — one token per 3.
+/// * **ASCII punctuation, symbols and controls** — one token per 3 characters of the run,
+///   so `":"` and `","` are one token, as in both tokenizers. The marks `+`, `*`, `~`, `#`
+///   and `$` count as two characters, because the ones a tokfold table adds do not merge
+///   with the JSON next to them: `+["` is two tokens.
+/// * **Whitespace** — one token for a run of two or more, of any length. A lone newline
+///   is one token except after punctuation, and another lone character is free except
+///   before a digit; the tokenizers merge those into the neighbour.
+/// * **Non-ASCII** — one token per 2 bytes.
 ///
 /// The constants above are FORMAT-AFFECTING (see their docs): they influence
 /// encoder selection, so they are named and frozen rather than inlined.
 ///
 /// **Accuracy.** This is a *relative* signal, not an absolute token count, and the
-/// two must not be confused. Measured against `cl100k` on the reference corpus of
-/// agent tool output, it over-counts absolute tokens substantially: roughly +67%
-/// size-weighted over the rows the engine compresses, and between +30% and +127% per
-/// fixture. Every short run rounds up to a whole token, and natural-language prose is
-/// over-counted the most, because `cl100k` packs many common words together with
-/// their leading space.
+/// two must not be confused. On the JSON documents of `bench/ratio` it counts 4% more
+/// than `cl100k` in total, and between 46% less and 24% more per document.
 ///
-/// The sign is not fixed, and a reader who reads the paragraph above as a ceiling will
-/// be wrong by about a factor of two. Over-counting comes from content a BPE tokenizer
-/// packs and this scanner does not. High-entropy string values go the other way: there
-/// is no merge for a random hex digest, so the tokenizer spends far more than
-/// `ceil(len / 3.7)` on one. Across the survey in
-/// `the_heuristic_bias_is_two_sided_the_way_the_docs_say_it_is` — six content families,
-/// four sizes, both tokenizers — exactly half of the 48 cases *under*-count, by 18% to
-/// 49%: SHA-256 digests sit at −43%, base64 blobs at −37% to −49% and UUIDs at −18% to
-/// −21%, while prose runs +63% to +76%, word-shaped key/value objects +87% to +89% and
-/// file paths +122% to +124%. That survey has no whitespace family, and whitespace is
-/// where the under-count is widest: every run of two or more characters is one token
-/// here however long it is, so `[` followed by 5 000 spaces and `1]`, and `[` followed
-/// by 100 000 repetitions of `" \n\t"` and `1]`, both estimate at 4 tokens, and under
-/// the default configuration both were measured to pass through uncompressed: minify
-/// would remove all of it, but has at most the one estimated token of the run to
-/// save. Ordinary pretty-printed indentation is far below the 82 characters at which
-/// `cl100k` first spends a second token. `estimate` is therefore
+/// The sign is not fixed. The survey in
+/// `the_heuristic_bias_is_two_sided_the_way_the_docs_say_it_is` covers six content
+/// families at four sizes in both tokenizers. File paths sit at +71% to +74%, word-shaped
+/// key/value objects at +19%, UUIDs at +5% to +8%, and prose and SHA-256 digests are
+/// exact. Base64 blobs are under-counted by 53% to 62%, because a tokenizer finds few
+/// merges in random letters. Text in some other scripts is over-counted. That survey has
+/// no whitespace family, and whitespace is where the under-count is widest: every run of
+/// two or more characters is one token here however long it is, so `[` followed by 5 000
+/// spaces and `1]`, and `[` followed by 100 000 repetitions of `" \n\t"` and `1]`, both
+/// estimate at 4 tokens, and minify, which would remove all of it, is refused for its
+/// sentinel line. Ordinary pretty-printed indentation is far below the 82 characters at
+/// which `cl100k` first spends a second token. `estimate` is therefore
 /// neither an upper nor a lower bound on real tokens.
 ///
-/// What the engine relies on is narrower and does hold: selection compares two
-/// estimates produced by this same model, so most of that bias cancels. The residual
-/// one-sided error on the reported *saving* is measured and stated as
-/// [`HeuristicEstimator::MEASURED_OVER_CLAIM_BPS`]. Do not use `estimate` anywhere an
+/// What the engine relies on is narrower: selection compares two estimates produced by
+/// this same model, so much of that bias cancels. A rendering that wins can still cost
+/// more real tokens than its input. Do not use `estimate` anywhere an
 /// absolute token count matters — bill, budget or context-window arithmetic — use an
 /// exact tokenizer for that.
 ///
@@ -254,115 +269,73 @@ const fn non_ascii_run_tokens(bytes: usize) -> usize {
 pub struct HeuristicEstimator;
 
 impl HeuristicEstimator {
-    /// The measured one-sided over-claim of this model against real BPE tokenizers,
-    /// in basis points: **600 bps = 6.00 percentage points**.
+    /// A cautious value for
+    /// [`ConfigBuilder::min_saving_bps`](crate::ConfigBuilder::min_saving_bps), in basis
+    /// points: **600 bps = 6.00 percentage points**.
     ///
-    /// Derived from the reference corpus of agent tool output (11 fixtures, real
-    /// `cl100k_base` and `o200k_base` counts): size-weighted over the rows this
-    /// engine actually compresses, the heuristic claims a 32.4% saving where the real
-    /// saving is 26.4% (both measured when every rendering still carried the 18-byte
-    /// `⟦tkfd:v1:<tag>⟧` frame, which the `#tkfd1 <tag>` line has since replaced). The
-    /// floor is not a modelling accident — sweeping the cost constants bottoms out
-    /// near +2.8 pp, so the residual is structural.
+    /// It is the aggregate over-claim measured for the cost model of `0.0.2` and earlier.
+    /// The current model over-claims less, and the value is kept because callers may
+    /// already pass it. On the JSON documents of `bench/ratio` that the default profile
+    /// compresses, the current model claims a 35.2% saving where `o200k` counts 33.7%, an
+    /// over-claim of 1.5 points. The error is **two-sided**: per document it runs from
+    /// 6.6 points too low to 8.0 points too high, so no margin is safe in every case.
     ///
-    /// The error is **two-sided**, which is why this is not simply "the" safe margin:
-    /// per-fixture it ranges from −20.8 pp (the heuristic under-claims, i.e. a real
-    /// win is discarded) to +18.9 pp. 600 bps is the aggregate over-claim, chosen
-    /// because it rejects no fixture in the reference corpus while removing the
-    /// decisions most at risk of flipping sign, and because a margin much above this
-    /// would retire E1 outright on the commonest real shape.
-    ///
-    /// "The commonest real shape" is canonical 4-space-indented JSON, and it does not
-    /// have one saving — it has a different plateau per shape, which is why 600 bps
-    /// is already close to the edge rather than comfortably inside it. Measured
-    /// through [`Compressor`](crate::Compressor) with this estimator, the minify-only
+    /// What the margin costs on canonical 4-space-indented JSON, measured with this
+    /// estimator, the minify-only
     /// [`Profile::Conservative`](crate::Profile::Conservative) and no margin
     /// (`min_saving_bps(0)`), claimed saving by shape:
     ///
     /// | shape | claimed saving |
     /// |---|---|
-    /// | flat object, 20 keys (0.5 KB) | 5.69% |
-    /// | flat object, 200–5 000 keys | 6.4%–7.1% |
-    /// | array of row objects, 10–2 000 rows | 15.0%–16.1% |
-    /// | nested 2 levels | 3.70% |
-    /// | nested 8–30 levels | 19.2%–23.4% |
+    /// | flat object, 2 keys | 8.33% |
+    /// | flat object, 200–5 000 keys | 23.8%–27.2% |
+    /// | array of row objects, 10–2 000 rows | 38.5%–39.9% |
+    /// | nested 2 levels | 22.73% |
+    /// | nested 8–30 levels | 40.2%–44.7% |
     ///
-    /// The flat-object plateau is the binding one: it clears a 6.00 pp margin by
-    /// 0.4–1.1 pp, and the 20-key document below it does not clear it at all — at
-    /// 600 bps that input, and a shallow 2-level nesting, fall back to passthrough
-    /// while every other row above keeps E1. Small documents never reach the
-    /// question: a flat object of up to 4 keys takes passthrough at any margin,
-    /// because minification loses the strict comparison by the width of the
-    /// `#tkfd1 min` sentinel line. (The table was re-measured when that sentinel
-    /// replaced the 18-byte `⟦tkfd:v1:min⟧` frame, which had cost every E1 candidate
-    /// more and moved every row above down.) Every "keeps E1" here is a
-    /// statement about that profile: under the default
-    /// [`Profile::Balanced`](crate::Profile::Balanced) the array-of-rows shape goes to
-    /// the E5 grid instead, and the margin is weighed against each candidate
-    /// separately, so a bar that refuses every saving in this table's row band still
-    /// keeps that shape compressed — on E5's saving, not E1's.
-    /// `the_600_bps_bar_sits_just_above_the_flat_object_plateau` pins the table and
-    /// every Conservative claim in this paragraph, including which rows keep E1 at
-    /// the bar; it builds every config through one Conservative helper and so cannot
-    /// reach the two sentences about the default profile, which
-    /// `the_default_profile_sends_the_row_array_to_the_grid_and_weighs_its_saving` pins
-    /// instead. The corpus figures
-    /// above the table are measurements over the reference corpus, and no test
-    /// recomputes them.
+    /// Every row clears the bar and keeps E1. A one-key object takes passthrough at any
+    /// margin, because the `#tkfd1 min` line costs what its whitespace saves.
+    /// `a_600_bps_bar_keeps_minification_of_indented_json` pins the table. Under the
+    /// default [`Profile::Balanced`](crate::Profile::Balanced) the array-of-rows shape goes
+    /// to the E5 grid instead, and the margin is weighed against each candidate
+    /// separately, which
+    /// `the_default_profile_sends_the_row_array_to_the_grid_and_weighs_its_saving` pins.
     ///
     /// Not applied by default: [`TokenEstimator::over_claim_bps`] returns `0` for
     /// this estimator, whose [`reencoding_margin`](TokenEstimator::reencoding_margin)
-    /// covers the encoders that over-claim and leaves minification alone. Opt in with
-    /// [`ConfigBuilder::min_saving_bps`](crate::ConfigBuilder::min_saving_bps).
-    /// Making it the default would change which encoder wins for a band of inputs
-    /// and is therefore a format change, not a tuning tweak — see the FORMAT-AFFECTING
-    /// note on the cost constants above.
+    /// is a small bar for the table encoders only. Making it the default would change
+    /// which encoder wins for a band of inputs and is therefore a format change, not a
+    /// tuning tweak — see the FORMAT-AFFECTING note on the cost constants above.
     pub const MEASURED_OVER_CLAIM_BPS: u32 = 600;
 }
 
 impl TokenEstimator for HeuristicEstimator {
     fn estimate(&self, text: &str) -> usize {
-        // At most one run accumulator is non-zero at a time (runs are mutually
-        // exclusive by class). A branch that starts a run of one class flushes the
-        // other two; flushing an empty accumulator contributes zero.
         let mut total: usize = 0;
-        let mut alphanumeric_run: usize = 0;
-        let mut whitespace_run: usize = 0;
-        let mut non_ascii_bytes: usize = 0;
-
-        for ch in text.chars() {
-            if ch.is_ascii_alphanumeric() {
-                total += whitespace_run_tokens(whitespace_run);
-                whitespace_run = 0;
-                total += non_ascii_run_tokens(non_ascii_bytes);
-                non_ascii_bytes = 0;
-                alphanumeric_run += 1;
-            } else if ch.is_ascii_whitespace() {
-                total += alphanumeric_run_tokens(alphanumeric_run);
-                alphanumeric_run = 0;
-                total += non_ascii_run_tokens(non_ascii_bytes);
-                non_ascii_bytes = 0;
-                whitespace_run += 1;
-            } else if ch.is_ascii() {
-                total += alphanumeric_run_tokens(alphanumeric_run);
-                alphanumeric_run = 0;
-                total += whitespace_run_tokens(whitespace_run);
-                whitespace_run = 0;
-                total += non_ascii_run_tokens(non_ascii_bytes);
-                non_ascii_bytes = 0;
-                total += PUNCTUATION_TOKEN_WEIGHT;
-            } else {
-                total += alphanumeric_run_tokens(alphanumeric_run);
-                alphanumeric_run = 0;
-                total += whitespace_run_tokens(whitespace_run);
-                whitespace_run = 0;
-                non_ascii_bytes += ch.len_utf8();
+        let mut previous = None;
+        let mut chars = text.chars().peekable();
+        while let Some(first) = chars.next() {
+            let class = Class::of(first);
+            let mut size = class.size(first);
+            while let Some(c) = chars.next_if(|c| Class::of(*c) == class) {
+                size += class.size(c);
             }
+            total += match class {
+                Class::Letters => size.div_ceil(LETTERS_PER_TOKEN),
+                Class::Digits => size.div_ceil(DIGITS_PER_TOKEN),
+                Class::Punctuation => size.div_ceil(PUNCTUATION_UNITS_PER_TOKEN),
+                Class::NonAscii => size.div_ceil(NON_ASCII_BYTES_PER_TOKEN),
+                Class::Whitespace => usize::from(
+                    size >= WHITESPACE_RUN_MIN_TOKENIZED
+                        || if first == '\n' {
+                            previous != Some(Class::Punctuation)
+                        } else {
+                            chars.peek().is_some_and(char::is_ascii_digit)
+                        },
+                ),
+            };
+            previous = Some(class);
         }
-
-        total += alphanumeric_run_tokens(alphanumeric_run);
-        total += whitespace_run_tokens(whitespace_run);
-        total += non_ascii_run_tokens(non_ascii_bytes);
         total
     }
 
@@ -370,13 +343,10 @@ impl TokenEstimator for HeuristicEstimator {
         ids::HEURISTIC
     }
 
-    /// 16 tokens plus 5% of `minified`.
+    /// 3 tokens plus 2% of `minified`.
     ///
-    /// This model charges each punctuation character one token. `cl100k` and `o200k`
-    /// charge one for the whole of `":"`, `","` or `"},{"`, which is what a table
-    /// removes, and two or three for the row boundary it writes instead, which this
-    /// model prices about right. So it overstates what a table saves over minified JSON,
-    /// most of all in small documents and sparse records. The margin was chosen on
+    /// A table saves little over minified JSON in small documents and sparse records, and
+    /// there the error of this model can exceed the saving. The margin was chosen on
     /// synthetic documents and checked on others generated afterwards. It makes a
     /// rendering that costs real tokens rarer; it does not rule one out.
     fn reencoding_margin(&self, minified: usize) -> usize {
@@ -648,23 +618,11 @@ mod tests {
         claimed_at(Profile::Conservative, doc, bps)
     }
 
-    /// Pins the table in the `MEASURED_OVER_CLAIM_BPS` doc, and the conclusion the
-    /// constant is justified by.
-    ///
-    /// The sentence this replaced said E1's claimed saving on canonical 4-space JSON
-    /// "asymptotes near 11.2%", and nothing measured it. It is not one number: the
-    /// flat-object plateau is around 7% and the row-array plateau around 16%, so
-    /// 11.2% is a value between two plateaus that no shape actually sits at — and,
-    /// worse for the argument, it overstates the headroom by roughly 4 pp on the very
-    /// shape that binds. The real margin over a 6.00 pp bar is under 1.1 pp, and a
-    /// 0.5 KB flat object is already below the bar. Anyone raising the constant needs
-    /// to see that here, not discover it in the field.
+    /// Pins the table in the `MEASURED_OVER_CLAIM_BPS` doc, and its conclusion: the bar
+    /// refuses none of these shapes.
     #[test]
-    fn the_600_bps_bar_sits_just_above_the_flat_object_plateau() {
-        /// A measured band, spelled the way the table spells it: both ends to one
-        /// decimal. The bands below are what the argument needs; this is what the
-        /// reader is shown, and a figure a test only brackets can drift a whole
-        /// point without a failure.
+    fn a_600_bps_bar_keeps_minification_of_indented_json() {
+        /// A measured band, spelled the way the table spells it.
         fn spelled(values: &[f64]) -> String {
             let low = values.iter().copied().fold(f64::INFINITY, f64::min);
             let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -672,111 +630,29 @@ mod tests {
         }
 
         let bar = HeuristicEstimator::MEASURED_OVER_CLAIM_BPS;
-        assert_eq!(bar, 600, "this test's numbers were measured at 600 bps");
+        assert_eq!(bar, 600);
 
-        // Small documents never reach the question: minification loses the strict
-        // comparison by the width of the sentinel, so they take passthrough at any
-        // margin. `EncoderId::PASSTHROUGH` is the id the header records for that.
-        // Four keys is the largest flat object that does; five keys already wins E1.
-        for n in [3usize, 4] {
-            let (saving, encoder) = claimed(&four_space_json("flat", n), 0);
-            assert!(
-                (saving - 0.0).abs() < 1e-9,
-                "a {n}-key flat object should report no saving, got {saving}"
-            );
-            assert_eq!(encoder, EncoderId::PASSTHROUGH, "{n}-key flat object");
-        }
-
-        // The flat-object plateau: this is what the bar is close to.
-        let plateau: Vec<f64> = [200usize, 1000, 5000]
-            .iter()
-            .map(|n| claimed(&four_space_json("flat", *n), 0).0)
-            .collect();
-        for saving in &plateau {
-            assert!(
-                (6.0..=7.5).contains(saving),
-                "flat-object plateau moved: {saving}"
-            );
-            assert!(
-                *saving > 6.0,
-                "the plateau must still clear a 6.00 pp bar, got {saving}"
-            );
-        }
+        // One key is too little: the sentinel costs what the whitespace saves.
         assert_eq!(
-            spelled(&plateau),
-            "6.4%–7.1%",
-            "the flat-object row of the table"
+            claimed(&four_space_json("flat", 1), 0).1,
+            EncoderId::PASSTHROUGH
         );
-
-        // Row arrays and deep nests are the shapes with real headroom.
-        let rows: Vec<f64> = [10usize, 200, 2000]
-            .iter()
-            .map(|n| claimed(&four_space_json("rows", *n), 0).0)
-            .collect();
-        for saving in &rows {
-            assert!(
-                (14.5..=16.5).contains(saving),
-                "row-array saving moved: {saving}"
-            );
+        for (shape, n, row) in [("flat", 2usize, "8.33%"), ("nested", 2, "22.73%")] {
+            let (saving, encoder) = claimed(&four_space_json(shape, n), bar);
+            assert_eq!(format!("{saving:.2}%"), row, "{shape}/{n}");
+            assert_eq!(encoder, EncoderId::E1_MINIFY, "{shape}/{n}");
         }
-        assert_eq!(
-            spelled(&rows),
-            "15.0%–16.1%",
-            "the row-array row of the table"
-        );
-        let nested: Vec<f64> = [8usize, 16, 30]
-            .iter()
-            .map(|n| claimed(&four_space_json("nested", *n), 0).0)
-            .collect();
-        for saving in &nested {
-            assert!(
-                (19.0..=23.5).contains(saving),
-                "nested saving moved: {saving}"
-            );
-        }
-        assert_eq!(
-            spelled(&nested),
-            "19.2%–23.4%",
-            "the deep-nesting row of the table"
-        );
-
-        // And the conclusion: at the bar, two shapes above lose E1 outright.
-        for (shape, n, row) in [("flat", 20usize, "5.69%"), ("nested", 2usize, "3.70%")] {
-            let (saving, at_zero) = claimed(&four_space_json(shape, n), 0);
-            assert_ne!(
-                at_zero,
-                EncoderId::PASSTHROUGH,
-                "{shape}/{n} must win without a margin, or the case is not a case"
-            );
-            assert!(saving < 6.0, "{shape}/{n} was supposed to be under the bar");
-            assert_eq!(
-                format!("{saving:.2}%"),
-                row,
-                "{shape}/{n}: the table spells this row to two decimals"
-            );
-            let (_, at_bar) = claimed(&four_space_json(shape, n), bar);
-            assert_eq!(
-                at_bar,
-                EncoderId::PASSTHROUGH,
-                "{shape}/{n} must fall back to passthrough at {bar} bps"
-            );
-        }
-
-        // "While every other row above keeps E1": clearing the bar by the numbers is
-        // not the same as the selection keeping the encoder, so ask the selection.
-        for (shape, sizes) in [
-            ("flat", &[200usize, 1000, 5000][..]),
-            ("rows", &[10, 200, 2000]),
-            ("nested", &[8, 16, 30]),
+        for (shape, sizes, row) in [
+            ("flat", [200usize, 1000, 5000], "23.8%–27.2%"),
+            ("rows", [10, 200, 2000], "38.5%–39.9%"),
+            ("nested", [8, 16, 30], "40.2%–44.7%"),
         ] {
-            for n in sizes {
-                let (_, at_bar) = claimed(&four_space_json(shape, *n), bar);
-                assert_eq!(
-                    at_bar,
-                    EncoderId::E1_MINIFY,
-                    "{shape}/{n} must keep E1 at {bar} bps"
-                );
-            }
+            let savings = sizes.map(|n| {
+                let doc = four_space_json(shape, n);
+                assert_eq!(claimed(&doc, bar).1, EncoderId::E1_MINIFY, "{shape}/{n}");
+                claimed(&doc, 0).0
+            });
+            assert_eq!(spelled(&savings), row, "the {shape} row of the table");
         }
     }
 
@@ -785,14 +661,10 @@ mod tests {
     /// goes to the E5 grid instead of E1, and the margin is weighed against E5's
     /// saving.
     ///
-    /// `the_600_bps_bar_sits_just_above_the_flat_object_plateau` cannot reach that
-    /// sentence — it builds every config through `claimed`, which is Conservative by
-    /// construction — and the bar it is named for cannot distinguish the two halves
-    /// either: 6.00 pp is below both encoders' savings on this shape. The
-    /// distinguishing bar has to sit between them. E1 claims the table's
-    /// 15.0%–16.1% here and E5 claims 67.2%–73.9% (measured at 10, 200 and 2 000
-    /// rows under the heuristic estimator), so 2 000 bps (20.00 pp) is above
-    /// everything E1 can claim on this shape and below everything E5 can. The gate
+    /// A bar that tells the two encoders apart has to sit between their savings. E1
+    /// claims the table's 38.5%–39.9% here and E5 claims 65.2%–71.7% (measured at 10, 200
+    /// and 2 000 rows), so 5 000 bps (50.00 pp) is above everything E1 can claim on this
+    /// shape and below everything E5 can. The gate
     /// runs per candidate, so at that bar E1 is refused under either profile:
     /// `Conservative`, which enables nothing else, falls back to passthrough, while
     /// `Balanced` keeps the shape on E5's saving alone. Both outcomes are asserted,
@@ -801,7 +673,7 @@ mod tests {
     fn the_default_profile_sends_the_row_array_to_the_grid_and_weighs_its_saving() {
         // A bar above everything E1 claims on this shape and below everything E5
         // claims; 6.00 pp, the constant this module is about, is below both.
-        const BETWEEN_THE_TWO_ENCODERS: u32 = 2000;
+        const BETWEEN_THE_TWO_ENCODERS: u32 = 5000;
 
         for n in [10usize, 200, 2000] {
             let doc = four_space_json("rows", n);
@@ -814,12 +686,12 @@ mod tests {
             );
             assert_eq!(balanced, EncoderId::E5_GRID, "{n} rows under Balanced");
             assert!(
-                (14.9..=16.2).contains(&e1_saving),
-                "{n} rows: E1 left the band the table spells, 15.0%-16.1%: {e1_saving}"
+                (38.4..=40.0).contains(&e1_saving),
+                "{n} rows: E1 left the band the table spells, 38.5%-39.9%: {e1_saving}"
             );
             assert!(
-                (67.0..=74.0).contains(&e5_saving),
-                "{n} rows: E5's saving moved out of 67.0%-74.0%: {e5_saving}"
+                (65.0..=72.0).contains(&e5_saving),
+                "{n} rows: E5's saving moved out of 65.0%-72.0%: {e5_saving}"
             );
             assert!(
                 e5_saving > e1_saving + 20.0,
@@ -830,7 +702,7 @@ mod tests {
             assert_eq!(
                 claimed_at(Profile::Conservative, &doc, BETWEEN_THE_TWO_ENCODERS).1,
                 EncoderId::PASSTHROUGH,
-                "{n} rows: a 20.00 pp bar is above every saving E1 claims here"
+                "{n} rows: a 50.00 pp bar is above every saving E1 claims here"
             );
             assert_eq!(
                 claimed_at(Profile::Balanced, &doc, BETWEEN_THE_TWO_ENCODERS).1,
@@ -861,18 +733,18 @@ mod tests {
         // heuristic's bar for the re-encoders is `reencoding_margin`. The two exact tokenizers behind feature `tiktoken` are covered by the
         // same fact without being constructed here (each ctor loads megabytes of BPE
         // data): they do not override `over_claim_bps`, so they inherit the trait's `0`.
-        // `HeuristicEstimator::MEASURED_OVER_CLAIM_BPS` records the measurement
-        // without applying it; promoting it to the default is a format change.
+        // `HeuristicEstimator::MEASURED_OVER_CLAIM_BPS` is offered to callers
+        // and not applied; promoting it to the default is a format change.
         assert_eq!(HeuristicEstimator.over_claim_bps(), 0);
         assert_eq!(ByteLenEstimator.over_claim_bps(), 0);
         assert_eq!(HeuristicEstimator::MEASURED_OVER_CLAIM_BPS, 600);
     }
 
     #[test]
-    fn the_heuristic_reencoding_margin_is_16_tokens_plus_5_percent() {
-        let margins = [0, 19, 20, 400].map(|n| HeuristicEstimator.reencoding_margin(n));
-        assert_eq!(margins, [16, 16, 17, 36]);
-        assert!(HeuristicEstimator.reencoding_margin(usize::MAX) > usize::MAX / 21);
+    fn the_heuristic_reencoding_margin_is_3_tokens_plus_2_percent() {
+        let margins = [0, 49, 50, 1_000].map(|n| HeuristicEstimator.reencoding_margin(n));
+        assert_eq!(margins, [3, 3, 4, 23]);
+        assert!(HeuristicEstimator.reencoding_margin(usize::MAX) > usize::MAX / 51);
         assert_eq!(ByteLenEstimator.reencoding_margin(1_000), 0);
     }
 
@@ -933,11 +805,9 @@ mod tests {
     #[test]
     fn ascii_prose_lands_in_a_sane_band() {
         // Plain lowercase prose, minimal punctuation: fewer tokens than bytes, and
-        // never fewer than one token per six bytes. cl100k would count still fewer
-        // here, because it merges a word with the space in front of it. That is a
-        // fact about prose, not about this scanner, which is not an upper bound in
-        // general: on high-entropy string values it under-counts real tokens by up
-        // to half. See `the_heuristic_bias_is_two_sided_the_way_the_docs_say_it_is`.
+        // never fewer than one token per six bytes. The scanner is not an upper bound in
+        // general: on base64 it under-counts real tokens by more than half. See
+        // `the_heuristic_bias_is_two_sided_the_way_the_docs_say_it_is`.
         let prose = "the quick brown fox jumps over the lazy dog and then the dog runs \
              away into the deep dark forest";
         let len = prose.len();
@@ -955,11 +825,8 @@ mod tests {
     /// Exact-value pins for every rule in [`HeuristicEstimator::estimate`].
     ///
     /// The cost constants are FORMAT-AFFECTING: they decide which encoder wins, so a
-    /// silent recalibration is a format change. Yet before this table no test in the
-    /// workspace pinned a single estimate — `ascii_prose_lands_in_a_sane_band` only
-    /// bounds one string to `len/6 ..= len/2`, a band wide enough that any constant
-    /// could be nudged, either `div_ceil` turned into a truncating divide, or a
-    /// mid-loop run flush deleted, without a test going red.
+    /// silent recalibration is a format change. `ascii_prose_lands_in_a_sane_band` only bounds one
+    /// string, so this table is what holds each constant.
     ///
     /// Each row is hand-computed from the documented model and names the rule it
     /// pins. A row that changes is a deliberate format decision, not a tuning tweak.
@@ -968,49 +835,50 @@ mod tests {
         let e = HeuristicEstimator;
         let cases: &[(&str, usize, &str)] = &[
             ("", 0, "empty input costs nothing"),
-            // Alphanumeric runs: ceil(len * 10 / 37).
-            ("a", 1, "a one-character run still costs a whole token"),
-            ("abcd", 2, "ceil(40/37) = 2"),
-            (
-                "abcdefg",
-                2,
-                "ceil(70/37) = 2; a wider tenths scale would say 3",
-            ),
-            (
-                "abcdefghijklmno",
-                5,
-                "ceil(150/37) = 5; 3.8 chars per token would say 4",
-            ),
-            // Whitespace runs: charged one token only from length 2 up.
+            // Letters: ceil(len / 6).
+            ("a", 1, "a one-letter run still costs a whole token"),
+            ("abcdef", 1, "six letters are one token"),
+            ("abcdefg", 2, "ceil(7/6) = 2"),
+            // Digits: ceil(len / 3), and a run of their own.
+            ("123", 1, "three digits are one token"),
+            ("1234", 2, "ceil(4/3) = 2"),
+            ("a1", 2, "a digit ends a run of letters"),
+            ("1a", 2, "a letter ends a run of digits"),
+            // Whitespace: from length 2 one token, whatever the length.
             ("a b", 2, "a single space between words is free"),
-            (
-                "a  b",
-                3,
-                "a two-character whitespace run costs exactly one token",
-            ),
-            (
-                "a  ",
-                2,
-                "a trailing whitespace run is flushed after the loop",
-            ),
-            // ASCII, neither alphanumeric nor whitespace: one token each.
-            (
-                "{}",
-                2,
-                "each punctuation character costs exactly one token",
-            ),
+            ("a  b", 3, "a two-character run costs exactly one token"),
+            ("a      b", 3, "and so does a longer one"),
+            ("a  ", 2, "a trailing whitespace run is charged"),
+            ("a 1", 3, "a space before a digit is a token"),
+            ("a\t1", 3, "and so is a tab"),
+            ("a\nb", 3, "a lone newline is a token"),
+            ("a\n1", 3, "one token, not two, before a digit"),
+            (",\n", 1, "a newline after punctuation belongs to it"),
+            (",\n1", 2, "before a digit too"),
+            (",\n\n", 2, "two newlines are a run"),
+            // Punctuation: ceil(units / 3), a mark being two units.
+            ("{}", 1, "a run of punctuation is charged as a whole"),
+            ("\":\"", 1, "three characters are one token"),
+            ("},{\"", 2, "ceil(4/3) = 2"),
+            ("+\"", 1, "a mark is two units: ceil(3/3) = 1"),
+            ("+[\"", 2, "ceil(4/3) = 2"),
+            ("*{\"", 2, "`*` is a mark"),
+            ("~,~,~", 3, "`~` is a mark: ceil(8/3) = 3"),
+            ("#{\"", 2, "`#` is a mark"),
+            ("$=[", 2, "`$` is a mark"),
+            ("-=[", 1, "`-` is not"),
             (
                 "\u{0}\u{0}",
-                2,
-                "every non-alphanumeric, non-whitespace ASCII byte is punctuation, \
-                 control characters included",
+                1,
+                "every other ASCII character is punctuation, control characters included",
             ),
-            ("  ,", 2, "punctuation flushes a pending whitespace run"),
+            ("\": \"", 2, "a space splits a run of punctuation"),
+            ("  ,", 2, "a whitespace run before punctuation"),
             // Non-ASCII runs: ceil(bytes / 2), counted in bytes, not characters.
             (
                 "\u{e9}\u{e9}\u{e9}",
                 3,
-                "three 2-byte characters are ceil(6/2); they are not an alphanumeric run",
+                "three 2-byte characters are ceil(6/2); they are not letters",
             ),
             ("\u{20ac}", 2, "a 3-byte character is ceil(3/2) = 2, not 1"),
             (
@@ -1019,26 +887,13 @@ mod tests {
                 "U+00A0 is Unicode whitespace but not ASCII whitespace, so it is \
                  charged as non-ASCII bytes",
             ),
-            (
-                "a\u{e9}",
-                2,
-                "a trailing non-ASCII run is flushed after the loop",
-            ),
-            (
-                "\u{e9}a",
-                2,
-                "an alphanumeric character flushes the pending non-ASCII run",
-            ),
-            (
-                "\u{e9} a",
-                2,
-                "a whitespace character flushes the pending non-ASCII run",
-            ),
+            ("a\u{e9}", 2, "a trailing non-ASCII run is charged"),
+            ("\u{e9}a", 2, "a letter ends a non-ASCII run"),
+            ("\u{e9} a", 2, "a whitespace character ends a non-ASCII run"),
             (
                 "a  \u{e9}",
                 3,
-                "a non-ASCII character flushes the pending whitespace run, and a run \
-                 of two is charged: 1 (a) + 1 (run) + ceil(2/2)",
+                "a non-ASCII character ends a whitespace run: 1 (a) + 1 (run) + ceil(2/2)",
             ),
         ];
         for (input, expected, why) in cases {
@@ -1088,8 +943,7 @@ mod tiktoken_tests {
     /// sentinel adds to a real body, not as the line's count in isolation. The two
     /// differ exactly when the body opens with a newline — the shape every top-level
     /// table body has (`\n#<N>[...]`) — because the sentinel's own newline merges with
-    /// it: both exact tokenizers then charge one token less and the heuristic one
-    /// more. Bodies opening with `{`, `[`, `"` and a digit are the other case.
+    /// it: both exact tokenizers and the heuristic then charge one token less. Bodies opening with `{`, `[`, `"` and a digit are the other case.
     #[test]
     fn the_sentinel_costs_what_the_docs_say_it_costs() {
         let cl100k = Cl100kEstimator::new().unwrap();
@@ -1106,11 +960,11 @@ mod tiktoken_tests {
         // (tag, heuristic, cl100k, o200k) before a body that does not open with a
         // newline, then the same before `table_body`.
         let expected = [
-            ("min", (4, 6, 6), (5, 5, 5)),
-            ("tbl", (4, 6, 6), (5, 5, 5)),
-            ("jsonl", (5, 7, 7), (6, 6, 6)),
-            ("grid", (5, 6, 6), (6, 5, 5)),
-            ("refs", (5, 6, 6), (6, 5, 5)),
+            ("min", (5, 6, 6), (4, 5, 5)),
+            ("tbl", (5, 6, 6), (4, 5, 5)),
+            ("jsonl", (5, 7, 7), (4, 6, 6)),
+            ("grid", (5, 6, 6), (4, 5, 5)),
+            ("refs", (5, 6, 6), (4, 5, 5)),
         ];
 
         for (tag, plain, table) in expected {
@@ -1144,7 +998,7 @@ mod tiktoken_tests {
     }
 
     /// The E3 explanation line's real cost, as `EXPLANATION` in `encoder::e3_refs`
-    /// states it: 39 estimated, 29 `cl100k` and 29 `o200k` tokens, measured as the
+    /// states it: 31 estimated, 29 `cl100k` and 29 `o200k` tokens, measured as the
     /// delta it adds between the `refs` sentinel line and a legend. The literal is the
     /// constant's text; `e3_refs`'s own tests hold every rendering to that constant.
     #[test]
@@ -1162,7 +1016,7 @@ mod tiktoken_tests {
             let delta = |e: &dyn TokenEstimator| e.estimate(&with) - e.estimate(&without);
             assert_eq!(
                 delta(&HeuristicEstimator),
-                39,
+                31,
                 "heuristic, before {legend:?}"
             );
             assert_eq!(delta(&cl100k), 29, "cl100k, before {legend:?}");
@@ -1170,22 +1024,28 @@ mod tiktoken_tests {
         }
     }
 
-    /// The reason for the heuristic's re-encoding margin, as its docs state it, and one
-    /// document where it shows.
+    /// What the heuristic charges for the punctuation that JSON repeats and for the marks a
+    /// table adds, next to the exact counts its weights were chosen to follow. The last two
+    /// texts are one document and its grid, which costs more.
     #[test]
-    fn json_punctuation_is_overpriced_and_row_boundaries_are_not() {
+    fn json_punctuation_and_row_boundaries_are_priced_like_the_tokenizers() {
         let cl100k = Cl100kEstimator::new().unwrap();
         let o200k = O200kEstimator::new().unwrap();
         let rows = r#"[{"id":1,"name":"cache"},{"id":2,"name":"queue"}]"#;
         let grid = "#tkfd1 grid\n\n#2[id,name]\n+1,\"cache\"\n+2,\"queue\"\n";
         for (text, heuristic, real) in [
-            ("\":\"", 3, 1),
-            ("\",\"", 3, 1),
-            ("\"},{\"", 5, 1),
+            ("\":\"", 1, 1),
+            ("\",\"", 1, 1),
+            ("\"},{\"", 2, 1),
+            ("\": \"", 2, 2),
+            ("\": 1", 3, 3),
             ("\"\n+", 2, 2),
-            ("}\n*{\"", 4, 3),
-            (rows, 37, 19),
-            (grid, 28, 21),
+            ("+[\"", 2, 2),
+            ("*{\"", 2, 2),
+            ("}\n*{\"", 3, 3),
+            ("~,~,~", 3, 3),
+            (rows, 18, 19),
+            (grid, 22, 21),
         ] {
             assert_eq!(HeuristicEstimator.estimate(text), heuristic, "{text:?}");
             assert_eq!(cl100k.estimate(text), real, "cl100k {text:?}");
@@ -1448,19 +1308,10 @@ mod tiktoken_tests {
     }
 
     #[test]
-    fn heuristic_over_counts_dense_json() {
-        // The reason feature `tiktoken` exists (roadmap #2): the heuristic charges
-        // one token per ASCII punctuation byte, but a JSON-trained BPE merges pairs
-        // like `,"`, `":`, `{"`. On punctuation-dense JSON the exact count is
-        // therefore never above the heuristic — the exact estimator closes the
-        // over-claim the heuristic can leave in the do-no-harm gate.
+    fn the_heuristic_is_close_on_dense_json() {
         let json = "{\"user\":\"alice\",\"count\":42,\"tags\":[\"a\",\"b\"],\"ok\":true}";
         let exact = Cl100kEstimator::new().unwrap().estimate(json);
-        let heuristic = HeuristicEstimator.estimate(json);
-        assert!(
-            exact <= heuristic,
-            "exact cl100k {exact} unexpectedly above heuristic {heuristic} on dense JSON"
-        );
+        assert_eq!((HeuristicEstimator.estimate(json), exact), (21, 19));
     }
 
     /// The tab-layout comparison E2's module docs rest on, pinned.
@@ -1697,16 +1548,9 @@ mod tiktoken_tests {
 
     /// The direction of the heuristic's absolute error, pinned.
     ///
-    /// Every doc sentence about this model used to name one direction. The module
-    /// paragraph says it over-counts, the corpus range it quotes (+30% to +127%)
-    /// contains no negative value, and `ascii_prose_lands_in_a_sane_band` used to
-    /// close with "this scanner is an upper bound" — a general property claim
-    /// defended by one string of English prose. It is not an upper bound. The scanner
-    /// charges `ceil(len / 3.7)` for an alphanumeric run, and a BPE tokenizer has no
-    /// merge to offer a random hex digest, so on high-entropy values it spends far
-    /// more than that. Half the survey below under-counts, and the worst of it is off
-    /// by nearly a factor of two — in the direction a reader budgeting context would
-    /// least like to be wrong. The figures the module docs quote are computed here.
+    /// The scanner is neither an upper nor a lower bound: it charges six letters a token
+    /// whatever they spell, and a tokenizer has few merges for random ones. The figures
+    /// the docs of [`HeuristicEstimator`] quote are computed here.
     #[test]
     fn the_heuristic_bias_is_two_sided_the_way_the_docs_say_it_is() {
         let cl100k = Cl100kEstimator::new().unwrap();
@@ -1731,8 +1575,8 @@ mod tiktoken_tests {
         assert_eq!(all.len(), 48, "the survey size the module docs quote");
         assert_eq!(
             all.iter().filter(|v| **v < 0).count(),
-            24,
-            "exactly half the survey under-counts real tokens"
+            8,
+            "one family of six under-counts real tokens"
         );
         let under: Vec<i64> = all.iter().copied().filter(|v| *v < 0).collect();
         assert_eq!(
@@ -1740,18 +1584,18 @@ mod tiktoken_tests {
                 -under.iter().copied().min().unwrap(),
                 -under.iter().copied().max().unwrap()
             ),
-            (49, 18),
-            "the 18%-to-49% under-count band the module docs quote"
+            (62, 53),
+            "the 53%-to-62% under-count band the docs quote"
         );
 
         // Per-family bands, in the order the module docs list them.
         let bands: [(&str, i64, i64); 6] = [
-            ("prose", 63, 76),
-            ("word-shaped key/value", 87, 89),
-            ("file paths", 122, 124),
-            ("SHA-256 digests", -43, -43),
-            ("UUIDs", -21, -18),
-            ("base64 blobs", -49, -37),
+            ("prose", 0, 0),
+            ("word-shaped key/value", 19, 19),
+            ("file paths", 71, 74),
+            ("SHA-256 digests", 0, 0),
+            ("UUIDs", 5, 8),
+            ("base64 blobs", -62, -53),
         ];
         for (bucket, (name, lo, hi)) in per_family.iter().zip(bands) {
             assert_eq!(
