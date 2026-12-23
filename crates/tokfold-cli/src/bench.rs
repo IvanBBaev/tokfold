@@ -52,9 +52,10 @@
 //!   whose `type` is `user`. Other records can hold a copy of the same block — Claude
 //!   Code 2.1.355 writes the messages it sent as `api-request-blob` records (seen
 //!   2026-12-23) — and a copy is not a second result. Its
-//!   text is the block's `content` when that is a string, or the concatenation of the
-//!   `text` of its `"type": "text"` parts when it is a list; other parts (images) are
-//!   ignored, and an empty text is not a result. Its tool is the `name` of the
+//!   texts are the block's `content` when that is a string, or the `text` of each of its
+//!   `"type": "text"` parts when it is a list; other parts (images) are ignored, and so
+//!   are empty texts, without which there is no result. Its tokens are the sum over its
+//!   texts, each counted alone. Its tool is the `name` of the
 //!   `tool_use` block in the same file whose `id` is its `tool_use_id`, or
 //!   [`UNKNOWN_TOOL`].
 //! * **A repeated result counts once.** Claude Code can write one result into a file
@@ -65,16 +66,16 @@
 //!   copy in *another* file (a resumed session starts from its parent's records) is in the
 //!   result and token counts of both, but costs only what the next bullets charge it.
 //! * **The replacement rule** is `tokfold hook`'s under its default `--tokenizer
-//!   heuristic`, whatever `--tokenizer` this report counts with: a result is replaced
-//!   only when the engine accepts it and an encoder other than passthrough wins with a
-//!   rendering shorter in bytes than the result. A replaced result's tokens after are the
-//!   rendering's; every other result's tokens after are its tokens before. So a ratio
+//!   heuristic`, whatever `--tokenizer` this report counts with: each text of a result
+//!   is judged alone, and is replaced only when the engine accepts it and an encoder
+//!   other than passthrough wins with a rendering shorter in bytes than the text, within
+//!   the hook's allowance of text per result ([`Budget`]). A result counts once, as
+//!   replaced when at least one of its texts is; its tokens after are the renderings' for
+//!   the texts replaced and the tokens before for the rest. So a ratio
 //!   below `1` is a saving the hook would deliver, and a ratio above `1` is possible
 //!   only under an exact tokenizer that disagrees with the heuristic the gate prices
 //!   with.
-//!   Two differences from the hook remain. The hook leaves alone a result of more than
-//!   one content block, while this report judges the text of all its blocks joined. And
-//!   a transcript recorded with the hook installed holds the renderings, not the
+//!   One difference from the hook remains: a transcript recorded with the hook installed holds the renderings, not the
 //!   results they replaced, so a replaced result is counted there as one the engine
 //!   refuses: measure on sessions recorded without the hook.
 //! * **The hook's reach** is its default matcher, `mcp__.*`: Claude Code hands an MCP
@@ -125,7 +126,11 @@
 //!   miscounted) another reason; it accepted it and passthrough won; an encoder won but
 //!   its rendering is not shorter in bytes, so the hook would leave the result alone;
 //!   or it was replaced. The last two are split by encoder, and carry the renderings'
-//!   tokens beside the results'. The classes partition a row: their results and tokens
+//!   tokens beside the results'. A result of several texts is in the class of the text
+//!   that got furthest — replaced, then won but not shorter, then passthrough, then
+//!   refused, for the first text's reason. Its rendering tokens are the whole result's
+//!   with the renderings of that class in place, and its encoder is `mixed` when those
+//!   texts were won by different ones. The classes partition a row: their results and tokens
 //!   before sum to the row's, and the row's tokens after are its tokens before with
 //!   each replaced result's swapped for its rendering's.
 //! * **Servers.** The results the hook reaches are rolled up by MCP server, the text
@@ -138,7 +143,7 @@
 //!   tables use the named profile. A rendering two profiles produce alike is counted
 //!   once.
 
-use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt::{self, Write as _};
@@ -154,6 +159,7 @@ use tokfold_core::{CompressError, Compressor, EncoderId, HeuristicEstimator, Tok
 use tokfold_mcp::json::{self, Object, Value};
 use tokfold_mcp::tools;
 
+use crate::hook::{Budget, MIXED, Winner};
 use crate::{BenchArgs, ProfileArg};
 
 /// The most characters of an escaped name a table prints; `--json` prints it whole.
@@ -529,24 +535,69 @@ enum Refusal {
     Other,
 }
 
-/// What one profile's compressor and the hook's rule make of one result.
+/// What one profile's compressor and the hook's rule make of one text, or of a result's
+/// texts together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     /// The engine returned an error; the hook forwards the original.
     Refused(Refusal),
-    /// The engine accepted the result and passthrough won: no encoder passed the gate.
+    /// The engine accepted the text and passthrough won: no encoder passed the gate.
     Passthrough,
-    /// An encoder won, but its rendering is not shorter in bytes than the result; the
+    /// An encoder won, but its rendering is not shorter in bytes than the text; the
     /// hook forwards the original. `rendering` is the rendering's token count.
-    NotShorter { encoder: EncoderId, rendering: u64 },
-    /// An encoder won with a rendering shorter in bytes; the hook replaces the result.
-    /// `rendering` is the rendering's token count, so the result's tokens after.
-    Replaced { encoder: EncoderId, rendering: u64 },
+    NotShorter { encoder: Winner<u8>, rendering: u64 },
+    /// An encoder won with a rendering shorter in bytes; the hook replaces the text.
+    /// `rendering` is the rendering's token count, so the text's tokens after.
+    Replaced { encoder: Winner<u8>, rendering: u64 },
+}
+
+impl Outcome {
+    /// How far the text got; a result of several texts is classed by the furthest.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Refused(_) => 0,
+            Self::Passthrough => 1,
+            Self::NotShorter { .. } => 2,
+            Self::Replaced { .. } => 3,
+        }
+    }
+
+    /// `self` with the encoder and the rendering tokens of more texts taken in.
+    fn with(self, more: Option<Winner<u8>>, tokens: u64) -> Self {
+        let join = |encoder: Winner<u8>| more.map_or(encoder, |other| encoder.join(other));
+        match self {
+            Self::NotShorter { encoder, rendering } => Self::NotShorter {
+                encoder: join(encoder),
+                rendering: rendering.saturating_add(tokens),
+            },
+            Self::Replaced { encoder, rendering } => Self::Replaced {
+                encoder: join(encoder),
+                rendering: rendering.saturating_add(tokens),
+            },
+            Self::Refused(_) | Self::Passthrough => self,
+        }
+    }
+
+    /// The outcome of a result's texts so far, `self`, whose tokens before are `before`,
+    /// and its next text, `next`, whose tokens before are `next_before`. A text outside
+    /// the class the result ends up in counts there with its own tokens.
+    fn then(self, before: u64, next: Self, next_before: u64) -> Self {
+        match next.rank().cmp(&self.rank()) {
+            Ordering::Less => self.with(None, next_before),
+            Ordering::Greater => next.with(None, before),
+            Ordering::Equal => match next {
+                Self::NotShorter { encoder, rendering } | Self::Replaced { encoder, rendering } => {
+                    self.with(Some(encoder), rendering)
+                }
+                Self::Refused(_) | Self::Passthrough => self,
+            },
+        }
+    }
 }
 
 /// Compress `text` with `compressor` and classify the outcome by the hook's rule.
 ///
-/// `priced` holds every rendering already counted for this result, with its token
+/// `priced` holds every rendering already counted for this text, with its token
 /// count, so profiles that produce the same rendering count it once.
 fn judge(
     compressor: &Compressor,
@@ -561,10 +612,10 @@ fn judge(
         Err(CompressError::DepthExceeded { .. }) => return Outcome::Refused(Refusal::TooDeep),
         Err(_) => return Outcome::Refused(Refusal::Other),
     };
-    let encoder = artifact.stats.encoder;
-    if encoder == EncoderId::PASSTHROUGH {
+    if artifact.stats.encoder == EncoderId::PASSTHROUGH {
         return Outcome::Passthrough;
     }
+    let encoder = Winner::One(artifact.stats.encoder.0);
     let shorter = artifact.rendering.len() < text.len();
     let cached = priced
         .iter()
@@ -623,10 +674,10 @@ struct Classes {
     too_deep: Count,
     refused_other: Count,
     passthrough: Count,
-    /// By the id of the encoder that won.
-    not_shorter: BTreeMap<u8, Count>,
-    /// By the id of the encoder that won.
-    replaced: BTreeMap<u8, Count>,
+    /// By the encoder that won, `Mixed` last.
+    not_shorter: BTreeMap<Winner<u8>, Count>,
+    /// By the encoder that won, `Mixed` last.
+    replaced: BTreeMap<Winner<u8>, Count>,
 }
 
 impl Classes {
@@ -644,12 +695,12 @@ impl Classes {
             Outcome::Passthrough => self.passthrough.add(before, 0),
             Outcome::NotShorter { encoder, rendering } => self
                 .not_shorter
-                .entry(encoder.0)
+                .entry(encoder)
                 .or_default()
                 .add(before, rendering),
             Outcome::Replaced { encoder, rendering } => self
                 .replaced
-                .entry(encoder.0)
+                .entry(encoder)
                 .or_default()
                 .add(before, rendering),
         }
@@ -661,11 +712,11 @@ impl Classes {
         self.too_deep.merge(&other.too_deep);
         self.refused_other.merge(&other.refused_other);
         self.passthrough.merge(&other.passthrough);
-        for (id, count) in &other.not_shorter {
-            self.not_shorter.entry(*id).or_default().merge(count);
+        for (encoder, count) in &other.not_shorter {
+            self.not_shorter.entry(*encoder).or_default().merge(count);
         }
-        for (id, count) in &other.replaced {
-            self.replaced.entry(*id).or_default().merge(count);
+        for (encoder, count) in &other.replaced {
+            self.replaced.entry(*encoder).or_default().merge(count);
         }
     }
 
@@ -915,20 +966,40 @@ impl<'a> Tally<'a> {
         }
     }
 
+    /// One text's tokens, and what every profile makes of it. A text over what is left of
+    /// `budget` is not judged, as in the hook, and is refused for its size.
+    fn text(&self, text: &str, budget: &mut Budget) -> (u64, PerProfile<Outcome>) {
+        let before = to_u64(self.counter.estimate(text));
+        let fits = budget.take(text.len());
+        let mut priced = Vec::new();
+        let outcomes = PerProfile::build(|profile| {
+            if fits {
+                judge(
+                    self.compressors.get(profile),
+                    self.counter,
+                    text,
+                    &mut priced,
+                )
+            } else {
+                Outcome::Refused(Refusal::TooLarge)
+            }
+        });
+        (before, outcomes)
+    }
+
     /// Measure one `tool_result` block under every profile.
     fn result(&mut self, block: &Value) {
-        let text: Cow<'_, str> = match block.get("content") {
-            Some(Value::Str(text)) => Cow::Borrowed(text),
-            Some(Value::Array(parts)) => Cow::Owned(
-                parts
-                    .iter()
-                    .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-                    .filter_map(|part| part.get("text").and_then(Value::as_str))
-                    .collect(),
-            ),
+        let mut texts: Vec<&str> = match block.get("content") {
+            Some(Value::Str(text)) => vec![text],
+            Some(Value::Array(parts)) => parts
+                .iter()
+                .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .collect(),
             _ => return,
         };
-        if text.is_empty() {
+        texts.retain(|text| !text.is_empty());
+        if texts.is_empty() {
             return;
         }
         let id = block
@@ -944,21 +1015,30 @@ impl<'a> Tally<'a> {
         let tool = id
             .and_then(|id| self.names.get(id))
             .map_or_else(|| Rc::from(UNKNOWN_TOOL), Rc::clone);
+        let mut budget = Budget::new();
+        let mut measured: Option<(u64, PerProfile<Outcome>)> = None;
+        for text in texts {
+            let (before, outcomes) = self.text(text, &mut budget);
+            measured = Some(match measured {
+                None => (before, outcomes),
+                Some((sum, so_far)) => (
+                    sum.saturating_add(before),
+                    PerProfile::build(|profile| {
+                        so_far
+                            .get(profile)
+                            .then(sum, *outcomes.get(profile), before)
+                    }),
+                ),
+            });
+        }
+        let Some((before, outcomes)) = measured else {
+            return;
+        };
         let matched = hook_matches(&tool);
         let failed = block.get("is_error") == Some(&Value::Bool(true));
         if matched && failed {
             self.failed_mcp += 1;
         }
-        let before = to_u64(self.counter.estimate(&text));
-        let mut priced = Vec::new();
-        let outcomes = PerProfile::build(|profile| {
-            judge(
-                self.compressors.get(profile),
-                self.counter,
-                &text,
-                &mut priced,
-            )
-        });
         self.pending.push(Pending {
             tool,
             before,
@@ -1162,17 +1242,29 @@ fn json_encoder_name(id: u8) -> &'static str {
     .map_or("unknown", tools::encoder_name)
 }
 
-/// A class kept per encoder: its sum, then one entry per encoder that won, by id. The
-/// names are the ones `stats --json` and the hook's log use (`grid`), not the text
-/// report's (`e5-grid`).
-fn by_encoder_json(by_encoder: &BTreeMap<u8, Count>) -> Value {
+/// The name the text report gives what won a result: an encoder's, or [`MIXED`].
+fn winner_name(winner: Winner<u8>) -> &'static str {
+    match winner {
+        Winner::One(id) => crate::encoder_name(id),
+        Winner::Mixed => MIXED,
+    }
+}
+
+/// A class kept per encoder: its sum, then one entry per encoder that won, by id, with
+/// [`MIXED`] last and its id `null`. The names are the ones `stats --json` and the hook's
+/// log use (`grid`), not the text report's (`e5-grid`).
+fn by_encoder_json(by_encoder: &BTreeMap<Winner<u8>, Count>) -> Value {
     let encoders = by_encoder
         .iter()
-        .map(|(id, count)| {
+        .map(|(winner, count)| {
+            let (name, id) = match winner {
+                Winner::One(id) => (json_encoder_name(*id), Value::Int(i64::from(*id))),
+                Winner::Mixed => (MIXED, Value::Null),
+            };
             count_fields(
                 Object::new()
-                    .set("encoder", Value::string(json_encoder_name(*id)))
-                    .set("encoderId", Value::Int(i64::from(*id))),
+                    .set("encoder", Value::string(name))
+                    .set("encoderId", id),
                 count,
                 true,
             )
@@ -1410,7 +1502,8 @@ impl Report<'_> {
         writeln!(
             out,
             "replaced:  only when an encoder other than passthrough wins with a rendering \
-             shorter in bytes (the default tokfold hook rule); otherwise tokens after = tokens before"
+             shorter in bytes (the default tokfold hook rule); otherwise tokens after = tokens \
+             before; each text block of a result is judged alone"
         )?;
         writeln!(
             out,
@@ -1509,11 +1602,11 @@ impl Report<'_> {
                 sum_counts(h.values()),
                 true,
             ));
-            for (id, count) in a {
+            for (winner, count) in a {
                 rows.push((
-                    format!("  {}", crate::encoder_name(*id)),
+                    format!("  {}", winner_name(*winner)),
                     *count,
-                    h.get(id).copied().unwrap_or_default(),
+                    h.get(winner).copied().unwrap_or_default(),
                     true,
                 ));
             }
@@ -1757,9 +1850,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        Classes, Count, MULTIPLIERS, Outcome, PerProfile, Refusal, Report, Row, Tally, Tokens,
-        UNKNOWN_TOOL, Usage, hook_matches, judge, label, server_label, server_of, sum, sum_counts,
-        truthy,
+        Budget, Classes, Count, MULTIPLIERS, Outcome, PerProfile, Refusal, Report, Row, Tally,
+        Tokens, UNKNOWN_TOOL, Usage, Winner, by_encoder_json, hook_matches, judge, label,
+        server_label, server_of, sum, sum_counts, truthy,
     };
     use crate::ProfileArg;
     use tokfold_core::{Compressor, Config, EncoderId, HeuristicEstimator, TokenEstimator};
@@ -1916,7 +2009,7 @@ mod tests {
         let row = &tally.tools[UNKNOWN_TOOL];
         assert_eq!(row.results, 2, "an empty result is not a result");
         let plain = est("plain text, not JSON");
-        assert_eq!(row.before.total, plain + est("ab"));
+        assert_eq!(row.before.total, plain + est("a") + est("b"));
         assert_eq!(row.before.written, 0, "no request followed either result");
         for profile in super::PROFILES {
             let at = row.profiles.get(profile);
@@ -2026,7 +2119,7 @@ mod tests {
         let grep = &tally.tools["Grep"];
         assert_eq!((grep.results, grep.profiles.balanced.replaced), (1, 0));
         assert_eq!(grep.profiles.balanced.after, grep.before);
-        let not_shorter = grep.classes.not_shorter[&EncoderId::E4_JSONL.0];
+        let not_shorter = grep.classes.not_shorter[&Winner::One(EncoderId::E4_JSONL.0)];
         assert_eq!(not_shorter.results, 1);
         assert_eq!(not_shorter.before, est(SMALL_TABLE));
         // The encoder won on tokens, which is why the class exists.
@@ -2056,7 +2149,7 @@ mod tests {
         assert_eq!(
             outcome,
             Outcome::NotShorter {
-                encoder: EncoderId::E4_JSONL,
+                encoder: Winner::One(EncoderId::E4_JSONL.0),
                 rendering: est(&artifact.rendering)
             }
         );
@@ -2186,11 +2279,131 @@ mod tests {
         feed_results(&mut tally, &inputs);
         let y = &tally.tools["mcp__a__y"];
         assert_eq!(y.classes.passthrough.results, 0);
-        assert_eq!(y.classes.replaced[&EncoderId::E3_REFS.0].results, 1);
         assert_eq!(
-            y.classes.replaced[&EncoderId::E3_REFS.0].rendering,
+            y.classes.replaced[&Winner::One(EncoderId::E3_REFS.0)].results,
+            1
+        );
+        assert_eq!(
+            y.classes.replaced[&Winner::One(EncoderId::E3_REFS.0)].rendering,
             y.profiles.aggressive.after.total
         );
+    }
+
+    /// One result whose texts are the blocks of a list, with an image among them.
+    fn feed_blocks(tally: &mut Tally<'_>, texts: &[&str]) {
+        let mut parts = vec![r#"{"type":"image"}"#.to_owned()];
+        for text in texts {
+            let text = Value::string(*text).to_string();
+            parts.push(format!(r#"{{"type":"text","text":{text}}}"#));
+        }
+        let content = parts.join(",");
+        feed(
+            tally,
+            &[
+                assistant("r1", Some(("t1", "mcp__a__x"))),
+                format!(
+                    r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":[{content}]}}]}}}}"#
+                ),
+                assistant("r2", None),
+            ],
+        );
+    }
+
+    fn rendering_tokens(text: &str) -> u64 {
+        let compressor = Compressor::new(crate::config_for(ProfileArg::Balanced));
+        est(&compressor.compress(text.as_bytes()).unwrap().rendering)
+    }
+
+    /// A result of several texts is one result, judged text by text as the hook does: only
+    /// the winners' tokens change, in every order.
+    #[test]
+    fn each_text_of_a_result_is_judged_alone() {
+        let compressors = compressors();
+        for texts in [
+            ["two rows:", TABLE, SMALL_TABLE, r#"{"a":1}"#],
+            [TABLE, r#"{"a":1}"#, "two rows:", SMALL_TABLE],
+            [SMALL_TABLE, "two rows:", r#"{"a":1}"#, TABLE],
+        ] {
+            let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+            feed_blocks(&mut tally, &texts);
+            let row = &tally.tools["mcp__a__x"];
+            let before: u64 = texts.iter().map(|text| est(text)).sum();
+            let after = before - est(TABLE) + rendering_tokens(TABLE);
+            assert_eq!((row.results, row.before.total), (1, before), "{texts:?}");
+            let balanced = row.profiles.balanced;
+            assert_eq!((balanced.replaced, balanced.after.total), (1, after));
+            let count = Count {
+                results: 1,
+                before,
+                rendering: after,
+            };
+            let mut wanted = Classes::default();
+            let grid = Winner::One(EncoderId::E5_GRID.0);
+            wanted.replaced.insert(grid, count);
+            assert_eq!(row.classes, wanted, "{texts:?}");
+        }
+    }
+
+    /// Texts won by different encoders file the result under `mixed`, with no encoder id.
+    #[test]
+    fn a_result_won_by_two_encoders_is_mixed() {
+        let compressors = compressors();
+        let indented =
+            "{\n    \"alpha\": 1,\n    \"beta\": [\n        1,\n        2,\n        3\n    ]\n}";
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        feed_blocks(&mut tally, &[TABLE, indented]);
+        let replaced = &tally.tools["mcp__a__x"].classes.replaced;
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(
+            replaced[&Winner::Mixed].rendering,
+            rendering_tokens(TABLE) + rendering_tokens(indented)
+        );
+        let json = by_encoder_json(replaced).to_string();
+        assert!(
+            json.contains(r#"{"encoder":"mixed","encoderId":null,"results":1"#),
+            "{json}"
+        );
+    }
+
+    /// A copy of a result of several texts is skipped whole: none of its texts is measured.
+    #[test]
+    fn a_repeated_result_of_several_texts_is_skipped_as_a_whole() {
+        let compressors = compressors();
+        let mut once = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        feed_blocks(&mut once, &[TABLE, "two rows:", TABLE]);
+        let part = format!(r#"{{"type":"text","text":{}}}"#, Value::string(TABLE));
+        let line = format!(
+            r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":[{part},{{"type":"text","text":"two rows:"}},{part}]}}]}}}}"#
+        );
+        let mut twice = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        feed(
+            &mut twice,
+            &[
+                assistant("r1", Some(("t1", "mcp__a__x"))),
+                line.clone(),
+                line,
+                assistant("r2", None),
+            ],
+        );
+        assert_eq!((once.repeated, twice.repeated), (0, 1));
+        let (once, twice) = (&once.tools["mcp__a__x"], &twice.tools["mcp__a__x"]);
+        assert_eq!(twice.results, 1);
+        assert_eq!(twice.before.total, once.before.total);
+        assert_eq!(twice.classes, once.classes);
+    }
+
+    /// A text over the hook's allowance for one result is refused for its size, and a
+    /// smaller one after it is still judged.
+    #[test]
+    fn a_text_over_the_remaining_budget_is_too_large() {
+        let compressors = compressors();
+        let tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        let mut budget = Budget::new();
+        assert!(budget.take(crate::hook::MAX_JUDGED_BYTES - TABLE.len()));
+        let (_, over) = tally.text(&format!("{TABLE} "), &mut budget);
+        assert_eq!(over.balanced, Outcome::Refused(Refusal::TooLarge));
+        let (_, fits) = tally.text(TABLE, &mut budget);
+        assert_eq!(fits.balanced.rank(), 3);
     }
 
     /// Counts calls, so a test can see a rendering counted once for two profiles.

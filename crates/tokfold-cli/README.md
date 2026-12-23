@@ -135,8 +135,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   transcripts before you install the hook. `PATH` is a directory searched recursively
   for `*.jsonl` (such as `~/.claude/projects`) or one transcript. A result the same file
   holds more than once counts once until the next compaction; the copies are reported as
-  repeated. Every main-chain tool result is compressed with `--profile` and counted as replaced under the hook's rule
-  (an encoder other than passthrough wins and the rendering is shorter in bytes); the
+  repeated. Every main-chain tool result is compressed with `--profile`, each of its text
+  blocks on its own, and counted as replaced when the hook's rule replaces at least one of
+  them (an encoder other than passthrough wins and the rendering is shorter in bytes); the
   report gives, per tool name, the results, tokens before and after, the ratio and the
   replacements, with sums for all tools and for the hook's `mcp__.*` matcher. A failed
   MCP call (`"is_error": true`) does not reach the hook (unless the hook comes from
@@ -157,7 +158,10 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   the input size limit, nested too deep), accepted with passthrough winning, won by an
   encoder whose rendering is not shorter in bytes, or replaced — the last two split by
   encoder with the renderings' tokens beside the results'; the classes' results and
-  tokens before sum to the row's. The results the hook reaches are rolled up by server (the text
+  tokens before sum to the row's. A result of several texts is in the class of the text
+  that got furthest, its rendering tokens count the texts left alone as they are, and an
+  encoder entry named `mixed`, with a `null` `encoderId` in `--json`, holds the results
+  whose texts were won by different encoders. The results the hook reaches are rolled up by server (the text
   between `mcp__` and the next `__`, or all of the rest), with the number of each
   server's tools that have one and its classes; the servers sum to the `mcp__.*` row. And every result is compressed
   under all three profiles, each reported with its replacements, tokens after, ratio
@@ -256,9 +260,10 @@ when a `--log` path cannot be made absolute or is not UTF-8.
 ## Using it as a Claude Code hook
 
 `tokfold hook` reads one Claude Code hook event on standard input. When the event is
-`PostToolUse`, its `tool_response` is a non-empty string or an array of exactly one
-non-empty text block, the engine accepts that text, an encoder other than passthrough
-wins, and the rendering is cheaper than the text, it prints one line —
+`PostToolUse`, its `tool_response` is a string or an array of content blocks, and for
+that string, or for the text of at least one text block, the engine accepts the text, an
+encoder other than passthrough wins and the rendering is cheaper than the text, it prints
+one line —
 
 ```json
 {"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":"<rendering>"}}
@@ -267,13 +272,24 @@ wins, and the rendering is cheaper than the text, it prints one line —
 — and Claude Code shows the model the rendering in place of the tool's result. In
 every other case it prints nothing, and the model sees the original result.
 
-For a result that came as a text block, `updatedToolOutput` is that block with its text
-replaced: `[{"type":"text","text":"<rendering>"}]`.
+For a result that came as an array, `updatedToolOutput` is that array. Each text block is
+judged on its own text, as if it were the whole result; the texts that win are replaced
+where they stand, and every other block and field — an image, a text that did not win, a
+block's `annotations` — keeps its value and its place. The texts are never joined, and
+there is no second rule for the result as a whole: every replaced block is cheaper, so
+the result is. Together, one event's blocks hand the engine at most 16 MiB of text, the
+most it accepts in one; blocks are taken in order and one that no longer fits is left
+alone.
 
 An MCP tool's result reaches a hook in one of two forms, measured in real sessions of
-Claude Code 2.1.355 on 2026-12-23: the array of content blocks the server sent, or, when
-the server returned `structuredContent`, a string holding that value's JSON text. A
-result of several blocks, or of one that is not text, is left alone. A tool error does
+Claude Code 2.1.355 on 2026-12-23: an array of content blocks, or, when
+the server returned `structuredContent`, a string holding that value's JSON text. Text
+blocks arrive as the server sent them. An image is followed by a text block naming the
+file Claude Code saved it to, and an embedded text resource arrives as a text block that
+opens with `[Resource from …]`; neither of those texts is JSON, so both are left alone. In
+one such session a result of prose, a table, an image and a second table reached the model
+with only the two tables changed, and it answered the same questions as without the hook,
+correctly both times. A tool error does
 not reach the hook at all: it is a `PostToolUseFailure` event. Nor does a result over
 Claude Code's own size limit, which arrives as the string of its notice that the output
 was saved to a file. A built-in tool's result arrives as an object with a tool-specific shape (Bash's is
@@ -304,7 +320,7 @@ and outside `--print-config` it is a usage error (exit `2`).
 `--log PATH` makes every run append one line of JSON to `PATH`, after the reply:
 
 ```json
-{"tool":"mcp__demo__query","outcome":"replaced","encoder":"grid","bytesBefore":153,"bytesAfter":81,"estTokensBefore":56,"estTokensAfter":40,"realTokensBefore":null,"realTokensAfter":null}
+{"tool":"mcp__demo__query","outcome":"replaced","encoder":"grid","bytesBefore":153,"bytesAfter":81,"estTokensBefore":56,"estTokensAfter":40,"realTokensBefore":null,"realTokensAfter":null,"texts":1,"outcomeTexts":1}
 ```
 
 The `outcome` is `replaced` (the reply was written without an error), `write_failed`
@@ -312,15 +328,24 @@ The `outcome` is `replaced` (the reply was written without an error), `write_fai
 error: its reader had gone, or standard output was not open for writing), `not_cheaper`
 (an encoder won, but its rendering was not
 cheaper by the `--tokenizer` measure), `passthrough` (no encoder won), `rejected` (the
-engine refused the string), `no_tokenizer`, `not_a_string` (neither a string nor
-one text block: every built-in tool's object result, and an MCP result of several
-blocks), `other_event`, `unreadable` or `panicked`. `replaced` is about the
+engine refused the text, or it did not fit in the 16 MiB an event's texts share),
+`no_tokenizer`, `not_a_string` (no non-empty text: every built-in tool's object result, and
+an MCP result without a text block), `other_event`, `unreadable` or `panicked`. `replaced` is about the
 write and nothing after it: what Claude Code then showed the model is not something
 the hook can see. `write_failed` was measured on Unix, where the reply is written
 through a duplicate of descriptor 1; elsewhere it goes through the standard library's
 handle, and a failure that handle reports as a success is logged `replaced`. A number the run did not
 measure is `null`: the bytes and the engine's estimates exist once the engine accepted
 the string, and the `real` counts only where `cl100k` or `o200k` priced a rendering.
+
+A result of several texts is still one line. Each text gets its own outcome, and the line
+takes the first of `replaced`, `no_tokenizer`, `not_cheaper`, `passthrough` and `rejected`
+that any of them got. `texts` is how many non-empty texts the result held, `outcomeTexts`
+how many got that outcome, and every number is the sum over those `outcomeTexts` texts
+alone. So on a `replaced` line before minus after is what the replacement saved, and the
+size of the texts left alone is not in it. `encoder` is the one that won all of them, or
+`mixed`. For a single text both counts are `1`; where nothing was judged they are `null`.
+
 The tool name is the only text from the event in the line; the result and the rendering
 are never written. A new log is created with mode `0600` on Unix. A log that cannot be
 written is skipped without a word and costs the call nothing — exit `0` and the same

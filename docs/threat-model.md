@@ -119,10 +119,13 @@ or a tool get back what was really there.
 - **Shape.** One process per tool call, started by Claude Code as a `PostToolUse`
   hook (`crates/tokfold-cli/src/hook.rs`). It reads the whole hook event from
   standard input (`read_to_end`, with no size bound of its own), parses it with the
-  MCP crate's JSON parser, and, when `tool_response` is a string or one text block the engine
+  MCP crate's JSON parser, and, when `tool_response` is a string, or an array with a text
+  block, that the engine
   compresses to a cheaper non-passthrough rendering — shorter in bytes under the
   default `--tokenizer heuristic`, strictly fewer tokens under `cl100k` or `o200k` —
-  writes one JSON line naming that rendering as `updatedToolOutput`. Otherwise it
+  writes one JSON line with the result as `updatedToolOutput`, that text replaced by its
+  rendering. Each text block of an array is judged alone, and the line repeats the blocks
+  left alone, images included, from the parsed event. Otherwise it
   writes nothing. Once its arguments parse it exits `0` in every case but a signal
   death: a read error, a parse failure, a write error, an exact tokenizer this build
   lacks (no `tiktoken` feature) and a panic (caught by `catch_unwind` in `run`) all end
@@ -148,7 +151,15 @@ or a tool get back what was really there.
 - **Trust boundary.** Claude Code writes the event and is trusted for its envelope;
   the `tool_response` text inside it is tool output, so A1 applies to it as it does to
   any input.
-- **What reaches the model.** The rendering, in place of the tool's result: the
+- **Work and memory.** A server decides how many blocks a result has. The engine is
+  handed at most `MAX_JUDGED_BYTES` (16 MiB, its own limit for one input) of text per
+  event across all blocks, one text at a time; a block that does not fit is left alone.
+  The number of blocks has no limit but the parser's `json::MAX_NODES`. Measured on
+  2026-12-23 (release build, macOS arm64): a million 8-byte blocks took 3.4 s and
+  355 MiB, one 16.5 MB text 1.5 s and 214 MiB. What `read_to_end` and the parsed event
+  hold is bounded only by what Claude Code sends, and a reply writes out every block
+  again, so a result with large images costs their size once more.
+- **What reaches the model.** The rendering, in place of the text it stands for: the
   rendering's meaning (*Semantic integrity of the rendering*) is the asset at stake.
   Nothing in this process keeps the original, so the model cannot recover it through
   tokfold.

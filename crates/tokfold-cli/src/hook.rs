@@ -25,20 +25,18 @@
 //! * standard input is UTF-8 and parses as one JSON object;
 //! * `hook_event_name`, when present, is `PostToolUse` — any other event would be
 //!   handed a `hookSpecificOutput` it does not define;
-//! * `tool_response` holds **one non-empty text**: it is a string, or an array whose
-//!   only element is a `{"type":"text","text":…}` block. Those are the two forms an MCP
+//! * `tool_response` holds **at least one non-empty text**: it is a string, or an array
+//!   with a `{"type":"text","text":…}` block in it. Those are the two forms an MCP
 //!   tool's result arrives in (measured in real sessions of Claude Code 2.1.355,
-//!   2026-12-23): the content blocks as the server sent them, or, when the server
-//!   returned `structuredContent`, that value's JSON text as a string. The replacement
-//!   keeps the form: a string for a string, the same one block with its `text` changed
-//!   for an array. An array of several blocks, or of one that is not text, is left
-//!   alone. A built-in tool's result arrives as an object with a tool-specific shape —
-//!   Bash's is `{stdout, stderr, interrupted, isImage}` — and Claude Code ignores a
-//!   replacement that does not match that shape, so an object is left alone;
-//! * the engine accepts the string and an encoder other than passthrough wins. A
-//!   passthrough rendering is the string itself, so printing it would change nothing
-//!   and cost a replacement;
-//! * the rendering is cheaper than the string it replaces, by the measure
+//!   2026-12-23): an array of content blocks, or, when the server
+//!   returned `structuredContent`, that value's JSON text as a string. A built-in tool's
+//!   result arrives as an object with a tool-specific shape — Bash's is
+//!   `{stdout, stderr, interrupted, isImage}` — and Claude Code ignores a replacement
+//!   that does not match that shape, so an object is left alone;
+//! * for at least one of those texts, the engine accepts it and an encoder other than
+//!   passthrough wins. A passthrough rendering is the text itself, so printing it would
+//!   change nothing and cost a replacement;
+//! * that rendering is cheaper than the text it replaces, by the measure
 //!   `--tokenizer` names ([`Price`]): with `heuristic`, the default, it is shorter in
 //!   bytes; with `cl100k` or `o200k` it has strictly fewer tokens in that exact
 //!   tokenizer. Bytes and tokens disagree often enough to matter (measured in the
@@ -50,6 +48,31 @@
 //!   tokens; no real input doing so was found (2 660 tried on 2026-11-14: 480
 //!   synthetic arrays and the 2 180 results of the CLI README's corpus), so that branch
 //!   is pinned only with a stand-in tokenizer in the unit tests.
+//!
+//! # Several blocks
+//!
+//! Each text block is judged on its own text, as if it were the whole result, and only
+//! the ones that win are replaced. The reply is the array Claude Code sent with those
+//! `text` fields changed: every other block (an image, a resource, a text that did not
+//! win) and every other field is written back with the value it had, in its place. The
+//! texts are not joined: a rendering stands for one JSON document, two documents joined
+//! are not one, and the block boundaries are the server's. Nor is there a rule for the
+//! result as a whole: the measure is a sum over the blocks, so a reply in which every
+//! changed block is cheaper is cheaper, and one block that is not cannot hold back
+//! another that is.
+//!
+//! The engine is handed at most [`MAX_JUDGED_BYTES`] of text per event, the size it
+//! accepts in one text, so a result split into many blocks cannot ask for more work
+//! than one block could. Blocks are taken in order; one that no longer fits is left
+//! alone as `rejected`, and a later, smaller one may still fit. One artifact is alive at
+//! a time, and the reply is built by changing the parsed event, so an image is not
+//! copied before the reply is written out.
+//!
+//! The blocks are Claude Code's, not quite the server's (same version and day). A text
+//! block arrives as sent. An image arrives as `{type, source}` with a text block after it
+//! that names the file it was saved to. An embedded text resource and a resource link
+//! arrive as text blocks that open with `[Resource from …]` and `[Resource link: …]`, so
+//! the engine refuses them as not JSON and they stand, even when the resource is JSON.
 //!
 //! An exact tokenizer is loaded only once a non-passthrough rendering exists to be
 //! priced, and a hook that cannot load one — a build without the `tiktoken` feature,
@@ -65,6 +88,7 @@
 //! With `--log PATH` a run also appends one line of JSON to `PATH` saying what it did
 //! ([`Record`]): the tool's name, an outcome code, and the sizes and counts behind it.
 //! No result, rendering or other text from the event is written but the tool name.
+//! A result of several texts is still one line: see [`Record`] for what it sums.
 //! The log obeys the policy above: it is written after the reply, every failure to
 //! write it is silent, and it never changes the reply or the exit code. A path that is
 //! not a regular file once it is resolved — a FIFO, a device, a directory, or
@@ -79,6 +103,7 @@
 //! (measured on macOS, 2026-12-19), and `--log ev.json < ev.json` appends the line to
 //! the event file it read.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::panic::{self, AssertUnwindSafe};
@@ -92,6 +117,51 @@ pub const EVENT: &str = "PostToolUse";
 
 /// The matcher `--print-config` prints when `--matcher` is not given: every MCP tool.
 pub const DEFAULT_MATCHER: &str = "mcp__.*";
+
+/// The most bytes of text one event's blocks may hand the engine together: the engine's
+/// own limit for one input (a unit test holds the two together), so a single text meets
+/// no limit it did not meet before.
+pub const MAX_JUDGED_BYTES: usize = 16 * 1024 * 1024;
+
+/// What is left of [`MAX_JUDGED_BYTES`] for one result. `bench` spends the same budget,
+/// so that it counts the replacements the hook would make.
+pub struct Budget(usize);
+
+impl Budget {
+    /// The whole allowance.
+    pub const fn new() -> Self {
+        Self(MAX_JUDGED_BYTES)
+    }
+
+    /// Spend `bytes`, or spend nothing and return `false` when they do not fit.
+    pub fn take(&mut self, bytes: usize) -> bool {
+        match self.0.checked_sub(bytes) {
+            Some(left) => {
+                self.0 = left;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// What the log and `bench` call [`Winner::Mixed`] where an encoder's name goes.
+pub const MIXED: &str = "mixed";
+
+/// The encoder behind a result's renderings: the one that won all of them, or `Mixed`
+/// when different texts of one result were won by different encoders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Winner<E> {
+    One(E),
+    Mixed,
+}
+
+impl<E: Copy + PartialEq> Winner<E> {
+    /// The winner of two sets of texts taken together.
+    pub fn join(self, other: Self) -> Self {
+        if self == other { self } else { Self::Mixed }
+    }
+}
 
 /// The `settings.json` fragment `tokfold hook --print-config` prints, installing
 /// `command` (`tokfold hook` followed by any flag the caller gave a value other than
@@ -134,8 +204,11 @@ pub enum Price {
     /// Strictly fewer tokens than the original in the tokenizer `load` returns:
     /// `--tokenizer cl100k|o200k`. `load` runs only when there is a rendering to
     /// price, and at most once; `None` from it leaves the result alone.
-    Tokens(Box<dyn FnOnce() -> Option<Box<dyn TokenEstimator>>>),
+    Tokens(Loader),
 }
+
+/// Loads an exact tokenizer, or returns `None` when it cannot.
+type Loader = Box<dyn FnOnce() -> Option<Box<dyn TokenEstimator>>>;
 
 /// What one hook run did: the line `--log` appends.
 ///
@@ -144,14 +217,24 @@ pub enum Price {
 /// gone, a standard output not open for writing — so Claude Code got no reply, or a
 /// truncated one; [`run`] sets it, [`decide`] never does), `not_cheaper` (an encoder
 /// won, the rendering was not cheaper by the `--tokenizer` measure), `passthrough` (no
-/// encoder won), `rejected` (the engine refused the string), `no_tokenizer` (an exact
+/// encoder won), `rejected` (the engine refused the text, or it did not fit in what was
+/// left of [`MAX_JUDGED_BYTES`]), `no_tokenizer` (an exact
 /// tokenizer was needed and could not be loaded), `not_a_string` (`tool_response` is
-/// missing, empty, or neither a string nor one text block — every built-in tool, and an
-/// MCP result of several blocks), `other_event`, `unreadable`
-/// (standard input is not UTF-8 JSON, or could not be read) and `panicked`. The numbers
-/// are present only where the run measured them: the bytes and the engine's estimates
-/// once the engine accepted the string, the exact counts only where an exact tokenizer
-/// priced a rendering.
+/// missing, or holds no non-empty text: it is neither a string nor an array with a text
+/// block — every built-in tool, and an MCP result of images only), `other_event`,
+/// `unreadable` (standard input is not UTF-8 JSON, or could not be read) and `panicked`.
+/// The numbers are present only where the run measured them: the bytes and the engine's
+/// estimates once the engine accepted the text, the exact counts only where an exact
+/// tokenizer priced a rendering.
+///
+/// Every text gets one of the outcomes `replaced`, `no_tokenizer`, `not_cheaper`,
+/// `passthrough` or `rejected`. The record of several texts takes the first of these, in
+/// that order, that any of them got; `outcome_texts` says how many got it, `texts` how
+/// many there were, and every number is the sum over those `outcome_texts`. So the
+/// difference of two numbers of a `replaced` line is what the reply saved, whether the
+/// result held one text or ten, and no number has to be guessed for a text the engine
+/// refused. For one text both counts are `1` and the rest is that text's own record.
+/// `encoder` is the encoder that won all of the summed texts, or `mixed`.
 ///
 /// `replaced` says that the write returned no error, not that the model saw the
 /// rendering: what Claude Code does with a reply is not visible from here. And only a
@@ -159,17 +242,25 @@ pub enum Price {
 /// duplicate of descriptor 1, which reports a read-only standard output; elsewhere it
 /// goes through `io::stdout()`, and a failure that handle reports as a success is
 /// logged `replaced`.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Record {
     tool: Option<String>,
     outcome: &'static str,
-    encoder: Option<EncoderId>,
+    encoder: Option<Winner<EncoderId>>,
     bytes_before: Option<usize>,
     bytes_after: Option<usize>,
     est_tokens_before: Option<usize>,
     est_tokens_after: Option<usize>,
     real_tokens_before: Option<usize>,
     real_tokens_after: Option<usize>,
+    texts: Option<usize>,
+    outcome_texts: Option<usize>,
+}
+
+/// The sum of two counts of texts with the same outcome, which are both measured or
+/// both not.
+fn plus(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+    Some(a?.saturating_add(b?))
 }
 
 impl Record {
@@ -180,6 +271,55 @@ impl Record {
             outcome,
             ..Self::default()
         }
+    }
+
+    /// The record of one text, before anything about it is measured.
+    fn text(outcome: &'static str, bytes: usize) -> Self {
+        Self {
+            outcome,
+            bytes_before: Some(bytes),
+            texts: Some(1),
+            outcome_texts: Some(1),
+            ..Self::default()
+        }
+    }
+
+    /// Where a text's outcome stands among the others: a result takes the highest.
+    fn rank(&self) -> u8 {
+        match self.outcome {
+            "replaced" => 5,
+            "no_tokenizer" => 4,
+            "not_cheaper" => 3,
+            "passthrough" => 2,
+            "rejected" => 1,
+            _ => 0,
+        }
+    }
+
+    /// Take in the record of one more text, `one`, keeping the tool's name.
+    fn absorb(&mut self, one: &Self) {
+        let texts = Some(self.texts.unwrap_or(0).saturating_add(1));
+        match one.rank().cmp(&self.rank()) {
+            Ordering::Less => {}
+            Ordering::Greater => {
+                let tool = self.tool.take();
+                *self = Self {
+                    tool,
+                    ..one.clone()
+                };
+            }
+            Ordering::Equal => {
+                self.encoder = self.encoder.zip(one.encoder).map(|(a, b)| a.join(b));
+                self.bytes_before = plus(self.bytes_before, one.bytes_before);
+                self.bytes_after = plus(self.bytes_after, one.bytes_after);
+                self.est_tokens_before = plus(self.est_tokens_before, one.est_tokens_before);
+                self.est_tokens_after = plus(self.est_tokens_after, one.est_tokens_after);
+                self.real_tokens_before = plus(self.real_tokens_before, one.real_tokens_before);
+                self.real_tokens_after = plus(self.real_tokens_after, one.real_tokens_after);
+                self.outcome_texts = plus(self.outcome_texts, one.outcome_texts);
+            }
+        }
+        self.texts = texts;
     }
 
     /// The record as one line of JSON, newline included. Keys are always present, in
@@ -199,7 +339,10 @@ impl Record {
             .set(
                 "encoder",
                 self.encoder.map_or(Value::Null, |e| {
-                    Value::string(tokfold_mcp::tools::encoder_name(e))
+                    Value::string(match e {
+                        Winner::One(e) => tokfold_mcp::tools::encoder_name(e),
+                        Winner::Mixed => MIXED,
+                    })
                 }),
             )
             .set("bytesBefore", count(self.bytes_before))
@@ -208,37 +351,120 @@ impl Record {
             .set("estTokensAfter", count(self.est_tokens_after))
             .set("realTokensBefore", count(self.real_tokens_before))
             .set("realTokensAfter", count(self.real_tokens_after))
+            .set("texts", count(self.texts))
+            .set("outcomeTexts", count(self.outcome_texts))
             .build();
         format!("{object}\n")
     }
 }
 
-/// The one text a `tool_response` holds: the string itself, or the `text` of an array's
-/// only element when that is a text block. `None` for every other shape.
-fn result_text(response: &Value) -> Option<&str> {
-    match response {
-        Value::Str(text) => Some(text),
-        Value::Array(blocks) => match blocks.as_slice() {
-            [block] if block.get("type").and_then(Value::as_str) == Some("text") => {
-                block.get("text").and_then(Value::as_str)
-            }
-            _ => None,
-        },
+/// The value of `key` in `object`, taken out of it.
+fn take_field(object: Value, key: &str) -> Option<Value> {
+    let Value::Object(fields) = object else {
+        return None;
+    };
+    fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+/// The non-empty texts a `tool_response` holds, in order: the string itself, or the
+/// `text` of each text block of an array. Empty for every other shape.
+fn texts_of(response: &mut Value) -> Vec<&mut String> {
+    let mut texts = match response {
+        Value::Str(text) => vec![text],
+        Value::Array(blocks) => blocks.iter_mut().filter_map(block_text).collect(),
+        _ => Vec::new(),
+    };
+    texts.retain(|text| !text.is_empty());
+    texts
+}
+
+/// The `text` of one content block, when it is a text block.
+fn block_text(block: &mut Value) -> Option<&mut String> {
+    if block.get("type").and_then(Value::as_str) != Some("text") {
+        return None;
+    }
+    let Value::Object(fields) = block else {
+        return None;
+    };
+    fields.iter_mut().find_map(|(key, value)| match value {
+        Value::Str(text) if key == "text" => Some(text),
         _ => None,
+    })
+}
+
+/// A [`Price`] in use: the tokenizer is loaded by the first rendering that needs it, and
+/// neither a loaded one nor a failure to load is tried again for the next text.
+struct Pricer {
+    /// Whether an exact tokenizer decides rather than the length in bytes.
+    exact: bool,
+    load: Option<Loader>,
+    counter: Option<Box<dyn TokenEstimator>>,
+}
+
+impl Pricer {
+    fn new(price: Price) -> Self {
+        let load = match price {
+            Price::Bytes => None,
+            Price::Tokens(load) => Some(load),
+        };
+        Self {
+            exact: load.is_some(),
+            load,
+            counter: None,
+        }
+    }
+
+    /// Whether `rendering` is cheaper than `original`, with the exact counts written to
+    /// `record`; `None` when the exact tokenizer cannot be loaded.
+    fn cheaper(&mut self, original: &str, rendering: &str, record: &mut Record) -> Option<bool> {
+        if !self.exact {
+            return Some(rendering.len() < original.len());
+        }
+        if let Some(load) = self.load.take() {
+            self.counter = load();
+        }
+        let counter = self.counter.as_ref()?;
+        let before = counter.estimate(original);
+        let after = counter.estimate(rendering);
+        record.real_tokens_before = Some(before);
+        record.real_tokens_after = Some(after);
+        Some(after < before)
     }
 }
 
-/// `response` with the text [`result_text`] found in it replaced by `rendering`: the
-/// same shape Claude Code sent, any other field of the block kept.
-fn with_text(response: &Value, rendering: String) -> Value {
-    let Some([Value::Object(fields)]) = response.as_array() else {
-        return Value::Str(rendering);
-    };
-    let mut block = Object::new();
-    for (key, value) in fields.iter().filter(|(key, _)| key != "text") {
-        block = block.set(key, value.clone());
+/// Judge one text on its own: its record, and the rendering when it is to be replaced.
+fn judge(
+    compressor: &Compressor,
+    original: &str,
+    budget: &mut Budget,
+    pricer: &mut Pricer,
+) -> (Record, Option<String>) {
+    let mut record = Record::text("rejected", original.len());
+    if !budget.take(original.len()) {
+        return (record, None);
     }
-    Value::Array(vec![block.set("text", Value::Str(rendering)).build()])
+    let Ok(artifact) = compressor.compress(original.as_bytes()) else {
+        return (record, None);
+    };
+    let stats = &artifact.stats;
+    record.outcome = "passthrough";
+    record.bytes_before = Some(stats.bytes_before);
+    record.bytes_after = Some(stats.bytes_after);
+    record.est_tokens_before = Some(stats.est_tokens_before);
+    record.est_tokens_after = Some(stats.est_tokens_after);
+    if stats.encoder == EncoderId::PASSTHROUGH {
+        return (record, None);
+    }
+    record.encoder = Some(Winner::One(stats.encoder));
+    match pricer.cheaper(original, &artifact.rendering, &mut record) {
+        None => record.outcome = "no_tokenizer",
+        Some(false) => record.outcome = "not_cheaper",
+        Some(true) => {
+            record.outcome = "replaced";
+            return (record, Some(artifact.rendering));
+        }
+    }
+    (record, None)
 }
 
 /// Apply the hook policy to the bytes Claude Code wrote on standard input.
@@ -264,60 +490,31 @@ pub fn decide(stdin: &[u8], profile: Profile, price: Price) -> (Option<String>, 
     {
         return (None, Record::only(tool, "other_event"));
     }
-    let Some((response, original)) = event
-        .get("tool_response")
-        .and_then(|response| Some((response, result_text(response)?)))
-        .filter(|(_, text)| !text.is_empty())
-    else {
-        return (None, Record::only(tool, "not_a_string"));
+    let mut record = Record::only(tool, "not_a_string");
+    let Some(mut response) = take_field(event, "tool_response") else {
+        return (None, record);
     };
     let compressor = Compressor::new(Config::builder().profile(profile).build());
-    let Ok(artifact) = compressor.compress(original.as_bytes()) else {
-        let mut record = Record::only(tool, "rejected");
-        record.bytes_before = Some(original.len());
-        return (None, record);
-    };
-    let stats = &artifact.stats;
-    let mut record = Record {
-        tool,
-        outcome: "passthrough",
-        encoder: None,
-        bytes_before: Some(stats.bytes_before),
-        bytes_after: Some(stats.bytes_after),
-        est_tokens_before: Some(stats.est_tokens_before),
-        est_tokens_after: Some(stats.est_tokens_after),
-        real_tokens_before: None,
-        real_tokens_after: None,
-    };
-    if stats.encoder == EncoderId::PASSTHROUGH {
-        return (None, record);
-    }
-    record.encoder = Some(stats.encoder);
-    let cheaper = match price {
-        Price::Bytes => artifact.rendering.len() < original.len(),
-        Price::Tokens(load) => {
-            let Some(counter) = load() else {
-                record.outcome = "no_tokenizer";
-                return (None, record);
-            };
-            let before = counter.estimate(original);
-            let after = counter.estimate(&artifact.rendering);
-            record.real_tokens_before = Some(before);
-            record.real_tokens_after = Some(after);
-            after < before
+    let mut budget = Budget::new();
+    let mut pricer = Pricer::new(price);
+    let mut replaced = false;
+    for text in texts_of(&mut response) {
+        let (one, rendering) = judge(&compressor, text, &mut budget, &mut pricer);
+        record.absorb(&one);
+        if let Some(rendering) = rendering {
+            *text = rendering;
+            replaced = true;
         }
-    };
-    if !cheaper {
-        record.outcome = "not_cheaper";
+    }
+    if !replaced {
         return (None, record);
     }
-    record.outcome = "replaced";
     let output = Object::new()
         .set(
             "hookSpecificOutput",
             Object::new()
                 .set("hookEventName", Value::string(EVENT))
-                .set("updatedToolOutput", with_text(response, artifact.rendering))
+                .set("updatedToolOutput", response)
                 .build(),
         )
         .build();
@@ -392,10 +589,13 @@ fn append_log(path: &Path, record: &Record) {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-    use super::{DEFAULT_MATCHER, EVENT, Price, Record, decide, settings_snippet};
+    use super::{
+        Budget, DEFAULT_MATCHER, EVENT, MAX_JUDGED_BYTES, Price, Pricer, Record, Winner, decide,
+        judge, settings_snippet,
+    };
     use std::cell::Cell;
     use std::rc::Rc;
-    use tokfold_core::{Compressor, Config, Profile, TokenEstimator};
+    use tokfold_core::{CompressError, Compressor, Config, EncoderId, Profile, TokenEstimator};
     use tokfold_mcp::json::{self, Object, Value};
 
     /// The reply [`decide`] gives, without its record.
@@ -492,10 +692,10 @@ mod tests {
         }
     }
 
-    /// Several blocks, a block that is not text, and a text block without text are left
-    /// alone; one text block is judged on its text like a string.
+    /// A block that is not text and a text block without text are left alone; one text
+    /// block is judged on its text like a string.
     #[test]
-    fn other_block_arrays_are_left_alone() {
+    fn arrays_without_a_winning_text_are_left_alone() {
         let block = |kind: &str, text: &str| {
             Object::new()
                 .set("type", Value::string(kind))
@@ -509,10 +709,6 @@ mod tests {
             (vec![bare], "not_a_string"),
             (vec![block("image", TABLE)], "not_a_string"),
             (vec![Value::string(TABLE)], "not_a_string"),
-            (
-                vec![block("text", TABLE), block("text", TABLE)],
-                "not_a_string",
-            ),
             (vec![block("text", "plain text, not JSON")], "rejected"),
             (vec![block("text", "{\"a\":1}")], "passthrough"),
         ] {
@@ -521,6 +717,194 @@ mod tests {
             assert_eq!(line, None, "{stdin}");
             assert_eq!(record.outcome, outcome, "{stdin}");
         }
+    }
+
+    /// A text block, with a field of its own after the text.
+    fn text_block(text: &str) -> Value {
+        Object::new()
+            .set("type", Value::string("text"))
+            .set("text", Value::string(text))
+            .set("annotations", Object::new().build())
+            .build()
+    }
+
+    fn rendering_of(text: &str) -> String {
+        Compressor::new(Config::default())
+            .compress(text.as_bytes())
+            .unwrap()
+            .rendering
+    }
+
+    /// The blocks a run hands back, and its record.
+    fn blocks_after(blocks: &[Value], price: Price) -> (Option<Vec<Value>>, Record) {
+        let stdin = event(Value::Array(blocks.to_vec()));
+        let (line, record) = decide(stdin.as_bytes(), Profile::Balanced, price);
+        let blocks = line.map(|line| {
+            json::parse(line.trim_end())
+                .unwrap()
+                .get("hookSpecificOutput")
+                .and_then(|h| h.get("updatedToolOutput"))
+                .and_then(Value::as_array)
+                .unwrap()
+                .to_vec()
+        });
+        (blocks, record)
+    }
+
+    /// An indented object only minify wins on.
+    const INDENTED: &str = "{\n    \"alpha\": 1,\n    \"beta\": [\n        1,\n        2,\n        3\n    ],\n    \"gamma\": \"some words here\"\n}";
+
+    /// Every winner is replaced where it stood; the image, the resource, the prose, the
+    /// empty text and the texts without a cheaper rendering come back equal, in order.
+    #[test]
+    fn each_winning_block_is_replaced_in_place_and_the_rest_is_untouched() {
+        let image = Object::new()
+            .set("type", Value::string("image"))
+            .set("data", Value::string("iVBORw0KGgo="))
+            .set("mimeType", Value::string("image/png"))
+            .build();
+        // Text inside another kind of block is not a text block.
+        let resource = Object::new()
+            .set("type", Value::string("resource"))
+            .set("text", Value::string(TABLE))
+            .set(
+                "resource",
+                Object::new().set("text", Value::string(TABLE)).build(),
+            )
+            .build();
+        let sent = [
+            text_block("Found 4 rows:"),
+            text_block(TABLE),
+            image,
+            text_block(""),
+            text_block(INDENTED),
+            resource,
+            text_block("{\"a\":1}"),
+            text_block(LONGER_IN_BYTES),
+        ];
+        let mut wanted = sent.to_vec();
+        *wanted.get_mut(1).unwrap() = text_block(&rendering_of(TABLE));
+        *wanted.get_mut(4).unwrap() = text_block(&rendering_of(INDENTED));
+        let (got, record) = blocks_after(&sent, Price::Bytes);
+        assert_eq!(got, Some(wanted));
+        assert_eq!(
+            (record.outcome, record.texts, record.outcome_texts),
+            ("replaced", Some(5), Some(2))
+        );
+        assert_eq!(record.encoder, Some(Winner::Mixed));
+        // The numbers are the two replaced texts' own, and nothing else's.
+        assert_eq!(record.bytes_before, Some(TABLE.len() + INDENTED.len()));
+        assert_eq!(
+            record.bytes_after,
+            Some(rendering_of(TABLE).len() + rendering_of(INDENTED).len())
+        );
+        assert!(record.to_line().contains("\"encoder\":\"mixed\""));
+        assert_eq!(record.to_line().matches('\n').count(), 1);
+    }
+
+    /// Two JSON documents joined are not one: each is judged alone, and one encoder that
+    /// won both is named.
+    #[test]
+    fn two_tables_are_two_replacements() {
+        let one = blocks_after(&[text_block(TABLE)], Price::Bytes).1;
+        let (got, two) = blocks_after(&[text_block(TABLE), text_block(TABLE)], Price::Bytes);
+        let block = text_block(&rendering_of(TABLE));
+        assert_eq!(got, Some(vec![block.clone(), block]));
+        assert_eq!(two.encoder, one.encoder);
+        assert_eq!(two.bytes_before, one.bytes_before.map(|n| n * 2));
+        assert_eq!(two.est_tokens_after, one.est_tokens_after.map(|n| n * 2));
+        assert_eq!((two.texts, two.outcome_texts), (Some(2), Some(2)));
+    }
+
+    /// With no winner the record takes the outcome that got furthest, whatever the order,
+    /// and sums only the texts that share it.
+    #[test]
+    fn a_result_without_a_winner_records_the_outcome_that_got_furthest() {
+        for (texts, outcome, count, before) in [
+            (vec!["prose", "more prose"], "rejected", 2, 15),
+            (vec!["prose", "{\"a\":1}"], "passthrough", 1, 7),
+            (
+                vec!["{\"a\":1}", "prose", "{\"b\":2}"],
+                "passthrough",
+                2,
+                14,
+            ),
+            (
+                vec![LONGER_IN_BYTES, "{\"a\":1}", "prose"],
+                "not_cheaper",
+                1,
+                LONGER_IN_BYTES.len(),
+            ),
+        ] {
+            let blocks: Vec<Value> = texts.iter().map(|text| text_block(text)).collect();
+            let (got, record) = blocks_after(&blocks, Price::Bytes);
+            assert_eq!(got, None, "{texts:?}");
+            assert_eq!(record.outcome, outcome, "{texts:?}");
+            assert_eq!(record.texts, Some(texts.len()), "{texts:?}");
+            assert_eq!(record.outcome_texts, Some(count), "{texts:?}");
+            assert_eq!(record.bytes_before, Some(before), "{texts:?}");
+        }
+    }
+
+    /// The exact tokenizer is loaded once for all blocks, and a failure to load it is not
+    /// tried again and never falls back to the byte rule.
+    #[test]
+    fn the_tokenizer_is_loaded_once_for_all_blocks() {
+        let blocks = [text_block(TABLE), text_block("prose"), text_block(TABLE)];
+        let (price, calls) = priced(9, 10);
+        let (got, record) = blocks_after(&blocks, price);
+        assert!(got.is_some());
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            (record.real_tokens_before, record.real_tokens_after),
+            (Some(20), Some(18))
+        );
+
+        let calls = Rc::new(Cell::new(0));
+        let seen = Rc::clone(&calls);
+        let price = Price::Tokens(Box::new(move || {
+            seen.set(seen.get() + 1);
+            None
+        }));
+        let (got, record) = blocks_after(&blocks, price);
+        assert_eq!(got, None);
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            (record.outcome, record.texts, record.outcome_texts),
+            ("no_tokenizer", Some(3), Some(2))
+        );
+    }
+
+    /// The event's allowance is the engine's own limit for one text.
+    #[test]
+    fn the_budget_is_the_engine_limit() {
+        let over = vec![b' '; MAX_JUDGED_BYTES + 1];
+        let refused = Compressor::new(Config::default()).compress(&over);
+        assert!(
+            matches!(refused, Err(CompressError::InputTooLarge { limit, .. }) if limit == MAX_JUDGED_BYTES)
+        );
+        let mut budget = Budget::new();
+        assert!(!budget.take(MAX_JUDGED_BYTES + 1));
+        assert!(budget.take(MAX_JUDGED_BYTES), "a refusal spends nothing");
+        assert!(!budget.take(1));
+    }
+
+    /// A text that does not fit in what is left is `rejected` with its size; a smaller
+    /// one after it is still judged.
+    #[test]
+    fn a_text_over_the_remaining_budget_is_left_alone() {
+        let compressor = Compressor::new(Config::default());
+        let mut budget = Budget::new();
+        assert!(budget.take(MAX_JUDGED_BYTES - TABLE.len()));
+        let mut pricer = Pricer::new(Price::Bytes);
+        let longer = format!("{TABLE} ");
+        let (record, rendering) = judge(&compressor, &longer, &mut budget, &mut pricer);
+        assert_eq!(rendering, None);
+        assert_eq!(record, Record::text("rejected", longer.len()));
+        let (record, rendering) = judge(&compressor, TABLE, &mut budget, &mut pricer);
+        assert_eq!(record.outcome, "replaced");
+        assert!(rendering.is_some());
+        assert_eq!(record.encoder, Some(Winner::One(EncoderId::E5_GRID)));
     }
 
     #[test]
@@ -831,9 +1215,11 @@ mod tests {
             est_tokens_after: Some(est.1),
             real_tokens_before: None,
             real_tokens_after: None,
+            texts: Some(1),
+            outcome_texts: Some(1),
         };
-        let grid = Some(tokfold_core::EncoderId::E5_GRID);
-        let jsonl = Some(tokfold_core::EncoderId::E4_JSONL);
+        let grid = Some(Winner::One(EncoderId::E5_GRID));
+        let jsonl = Some(Winner::One(EncoderId::E4_JSONL));
 
         assert_eq!(
             record(Value::string(TABLE), Price::Bytes),
@@ -847,8 +1233,8 @@ mod tests {
             record(Value::string("{\"a\":1}"), Price::Bytes),
             measured("passthrough", None, (7, 7), (5, 5))
         );
-        let mut rejected = Record::only(tool.clone(), "rejected");
-        rejected.bytes_before = Some(8);
+        let mut rejected = Record::text("rejected", 8);
+        rejected.tool.clone_from(&tool);
         assert_eq!(record(Value::string("not json"), Price::Bytes), rejected);
 
         let (cheaper, _) = priced(9, 10);
@@ -892,13 +1278,15 @@ mod tests {
             record(Value::string(TABLE), Price::Bytes).to_line(),
             "{\"tool\":\"mcp__demo__query\",\"outcome\":\"replaced\",\"encoder\":\"grid\",\
              \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":56,\
-             \"estTokensAfter\":40,\"realTokensBefore\":null,\"realTokensAfter\":null}\n"
+             \"estTokensAfter\":40,\"realTokensBefore\":null,\"realTokensAfter\":null,\
+             \"texts\":1,\"outcomeTexts\":1}\n"
         );
         assert_eq!(
             Record::only(None, "unreadable").to_line(),
             "{\"tool\":null,\"outcome\":\"unreadable\",\"encoder\":null,\
              \"bytesBefore\":null,\"bytesAfter\":null,\"estTokensBefore\":null,\
-             \"estTokensAfter\":null,\"realTokensBefore\":null,\"realTokensAfter\":null}\n"
+             \"estTokensAfter\":null,\"realTokensBefore\":null,\"realTokensAfter\":null,\
+             \"texts\":null,\"outcomeTexts\":null}\n"
         );
     }
 }

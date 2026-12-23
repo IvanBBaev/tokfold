@@ -298,11 +298,12 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 
 It reads one hook event on standard input. An MCP tool's result reaches a hook as an
 array of content blocks, or as a string when the server returned `structuredContent`
-(measured with Claude Code 2.1.355 on 2026-12-23). When the result is a string or
-exactly one text block, the engine accepts that text, an encoder other than
-passthrough wins, and the rendering is cheaper than the text, the hook prints a
-`hookSpecificOutput` object whose `updatedToolOutput` is the rendering, in the form the
-result had, and Claude Code shows the model the rendering instead of the result. In every other case it
+(measured with Claude Code 2.1.355 on 2026-12-23). The string, or each text block on its
+own, is replaced by its rendering when the engine accepts that text, an encoder other than
+passthrough wins, and the rendering is cheaper than the text. The hook then prints a
+`hookSpecificOutput` object whose `updatedToolOutput` is the result in the form it had,
+with those texts replaced and every other block, such as an image, unchanged and in its
+place, and Claude Code shows the model that instead. When no text is replaced it
 prints nothing and the model sees the original. A passthrough rendering is the input
 itself, so there is nothing to forward. A built-in tool's
 result arrives as an object and is left alone, so in practice the hook acts on MCP
@@ -353,7 +354,7 @@ costs the call nothing.
 without the hook: with it, a transcript holds the renderings and the saving does not show. For each tool name, `bench`
 reports the main-chain tool results, their tokens before and after compression with
 `--profile`, the ratio and how many results the hook's default byte rule would
-replace, with sums
+replace, judging each text block of a result on its own as the hook does, with sums
 for all tools and for the hook's `mcp__.*` matcher. The second sum leaves out failed MCP
 calls, which do not reach the hook, and the report counts them. It then prices those results
 against the bill the transcripts record — each request's usage counted once — and

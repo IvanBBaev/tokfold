@@ -63,10 +63,11 @@ with exit `2`.
 ## Claude Code: `hook` and `bench`
 
 `tokfold hook` is a Claude Code `PostToolUse` hook. It reads one hook event on standard
-input and, when an MCP tool's result is one text that compresses to something shorter in bytes, prints a
-reply that makes Claude Code show the model the rendering instead of the result. In
-every other case it prints nothing and the result stays as it was. A built-in tool's
-result (Bash, Read) arrives in another shape and is always left alone. To install it, run
+input and, when a text in an MCP tool's result compresses to something shorter in bytes,
+prints a reply that makes Claude Code show the model the rendering instead of that text.
+A result of several content blocks is handled text by text; images and texts that do not
+get shorter stay as they were. In every other case it prints nothing and the result
+stays as it was. A built-in tool's result (Bash, Read) arrives in another shape and is always left alone. To install it, run
 
 ```
 tokfold hook --print-config

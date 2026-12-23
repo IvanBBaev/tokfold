@@ -5186,6 +5186,46 @@ fn hook_replaces_a_compressible_mcp_result_with_its_rendering() {
     assert!(updated.len() < text.len(), "a replacement must be shorter");
 }
 
+/// A result of several blocks through the binary: prose, a table, an image and a table
+/// again. The reply is the array with the two tables' texts replaced by what
+/// `tokfold compress` prints, everything else byte for byte as it came, and the log is
+/// one line that sums the two.
+#[test]
+fn hook_replaces_only_the_winning_blocks_of_a_result() {
+    let dir = scratch_dir("hook_blocks");
+    let log = dir.join("hook.jsonl");
+    let quoted = |text: &[u8]| {
+        tokfold_mcp::json::Value::string(std::str::from_utf8(text).expect("utf-8")).to_string()
+    };
+    let blocks = |table: &str| {
+        format!(
+            r#"[{{"type":"text","text":"Found:"}},{{"type":"text","text":{table},"annotations":{{"priority":0.5}}}},{{"type":"image","source":{{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}}},{{"type":"text","text":{table}}}]"#
+        )
+    };
+    let event = format!(
+        r#"{{"hook_event_name":"PostToolUse","tool_name":"mcp__demo__query","tool_response":{}}}"#,
+        blocks(&quoted(COMPRESSIBLE_JSON))
+    );
+    let out = run_tokfold(&["hook", "--log", path_str(&log)], event.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty(), "{out:?}");
+
+    let compressed = run_tokfold(&["compress"], COMPRESSIBLE_JSON);
+    assert_eq!(
+        String::from_utf8(out.stdout).expect("utf-8"),
+        format!(
+            "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"updatedToolOutput\":{}}}}}\n",
+            blocks(&quoted(&compressed.stdout))
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(&log).expect("read the log"),
+        "{\"tool\":\"mcp__demo__query\",\"outcome\":\"replaced\",\"encoder\":\"grid\",\
+         \"bytesBefore\":306,\"bytesAfter\":162,\"estTokensBefore\":112,\"estTokensAfter\":80,\
+         \"realTokensBefore\":null,\"realTokensAfter\":null,\"texts\":3,\"outcomeTexts\":2}\n"
+    );
+}
+
 /// Every reason to leave a result alone ends the same way through the binary: nothing
 /// on standard output, nothing on standard error, exit `0`. The passthrough case is
 /// the one that matters most — its rendering is the result itself.
@@ -5489,6 +5529,7 @@ fn hook_help_states_its_contract() {
         "--print-config exits 2",
         "left alone",
         "strictly fewer tokens",
+        "each text block is judged on its own text",
         "cannot count with its --tokenizer",
     ] {
         assert!(
@@ -6507,10 +6548,11 @@ fn hook_log_appends_one_line_per_run_and_leaves_the_reply_alone() {
         fs::read_to_string(&log).expect("read the log"),
         "{\"tool\":\"mcp__demo__query\",\"outcome\":\"replaced\",\"encoder\":\"grid\",\
          \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":56,\"estTokensAfter\":40,\
-         \"realTokensBefore\":null,\"realTokensAfter\":null}\n\
+         \"realTokensBefore\":null,\"realTokensAfter\":null,\"texts\":1,\"outcomeTexts\":1}\n\
          {\"tool\":\"mcp__demo__query\",\"outcome\":\"not_a_string\",\"encoder\":null,\
          \"bytesBefore\":null,\"bytesAfter\":null,\"estTokensBefore\":null,\
-         \"estTokensAfter\":null,\"realTokensBefore\":null,\"realTokensAfter\":null}\n"
+         \"estTokensAfter\":null,\"realTokensBefore\":null,\"realTokensAfter\":null,\
+         \"texts\":null,\"outcomeTexts\":null}\n"
     );
     #[cfg(unix)]
     {
@@ -6581,7 +6623,8 @@ fn hook_log_says_when_the_reply_could_not_be_written() {
         format!(
             "{{\"tool\":\"mcp__demo__query\",\"outcome\":\"{outcome}\",\"encoder\":\"grid\",\
              \"bytesBefore\":153,\"bytesAfter\":81,\"estTokensBefore\":56,\
-             \"estTokensAfter\":40,\"realTokensBefore\":null,\"realTokensAfter\":null}}\n"
+             \"estTokensAfter\":40,\"realTokensBefore\":null,\"realTokensAfter\":null,\
+             \"texts\":1,\"outcomeTexts\":1}}\n"
         )
     };
 

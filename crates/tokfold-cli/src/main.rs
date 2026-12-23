@@ -157,13 +157,14 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
 
 /// The contract for `hook`, which shares none of the payload subcommands' stream text.
 const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard input. When the \
-     event is PostToolUse, its tool_response is a non-empty string or an array of exactly \
-     one non-empty text block, and an encoder other \
-     than passthrough wins with a rendering cheaper than that text -- shorter in bytes, \
+     event is PostToolUse, its tool_response is a string or an array of content blocks, and \
+     an encoder other than passthrough wins on that string, or on the text of at least one \
+     text block, with a rendering cheaper than that text -- shorter in bytes, \
      or with --tokenizer cl100k|o200k strictly fewer tokens in that tokenizer -- prints \
      {\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"updatedToolOutput\":\"<rendering>\"}} \
-     on standard output, with the rendering inside the same one-block array when the result \
-     came as one. Otherwise it prints nothing and Claude Code keeps the original \
+     on standard output. For an array, updatedToolOutput is the same array: each text block \
+     is judged on its own text, the winners' texts are replaced in place, and every other \
+     block and field keeps its value and its place. Otherwise it prints nothing and Claude Code keeps the original \
      result. A built-in tool's result arrives as an object and is always left alone.\n\n\
      Exit code: always 0 as a hook once its arguments parse, so the hook never reports \
      a failure of its own beside the result; a malformed \
@@ -175,7 +176,9 @@ const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard inp
      build cannot count with its --tokenizer, if a --log path cannot be made absolute \
      or is not UTF-8, or if it cannot write the snippet.\n\n\
      Log: with --log PATH each run appends one line of JSON to PATH -- the tool's name, \
-     an outcome code and the byte and token counts, never the result itself.\n\n\
+     an outcome code and the byte and token counts, never the result itself. For a result \
+     of several texts the outcome is the best any of them got, the counts are sums over the \
+     outcomeTexts texts that got it, and texts is how many there were.\n\n\
      Install: tokfold hook --print-config, and merge the printed object into \
      ~/.claude/settings.json or a project's .claude/settings.json. The command it prints \
      carries --profile and --tokenizer when they differ from their defaults and --log \
@@ -191,9 +194,11 @@ const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH it
      the tools whose results it measured and of the MCP servers those names carry; never a \
      result, a message or a path inside the tree.\n\n\
      Every main-chain tool result (a copy the same file repeats before the next compaction \
-     counts once) is compressed with --profile and replaced only when an \
+     counts once) is compressed with --profile, each of its text blocks on \
+     its own, and a text is replaced only when an \
      encoder other than passthrough wins with a rendering shorter in bytes (the rule tokfold \
-     hook applies under its default --tokenizer heuristic); --tokenizer only chooses what the texts are counted with. Each number is \
+     hook applies under its default --tokenizer heuristic); a result counts as replaced when \
+     one of its texts is; --tokenizer only chooses what the texts are counted with. Each number is \
      printed beside the tokenizer and the profile it was measured with. A failed MCP call does \
      not reach the hook, so its result is counted apart and left out of the hook matcher and \
      server rows. Shares of the bill \
