@@ -22,6 +22,8 @@
 #   deny        -- cargo deny --locked check (supply-chain policy)
 #   package     -- cargo package --workspace --locked
 #   launcher    -- node --test over the npm launcher (see that job)
+#   bench-tools -- node --test over the two benchmark harnesses under bench/
+#                  (see that job)
 #   fuzz        -- builds every cargo-fuzz target under fuzz/ on a pinned
 #                  nightly and runs each for 60 seconds, or for 600 seconds
 #                  on a scheduled or manual run (see that job)
@@ -36,28 +38,25 @@
 # "unexpected argument '-D' found", because `-D warnings` is an argument for
 # the lint driver and has to follow a `--`. A legend nobody can run
 # cannot be checked against the job it claims to summarize, which is the only
-# thing a legend is for. Four lines describe rather than quote: `doc-drift`,
-# `launcher` and `fuzz` point at their own job (`fuzz` has five `run:` steps and
+# thing a legend is for. Five lines describe rather than quote: `doc-drift`,
+# `launcher`, `bench-tools` and `fuzz` point at their own job (`fuzz` has five `run:` steps and
 # a loop, which no single line can quote), and `actionlint` runs a downloaded
 # binary (`./actionlint -color`) rather than a cargo command.
 #
-# Eight of those nine jobs carry exactly one job-level condition, `if:
+# Nine of those ten jobs carry exactly one job-level condition, `if:
 # github.event_name != 'schedule'`, which keeps the weekly cron from paying for
-# the whole gate a second time. The ninth, `fuzz`, carries no job-level `if:`:
+# the whole gate a second time. The tenth, `fuzz`, carries no job-level `if:`:
 # it runs on every trigger, and the trigger decides only how long it fuzzes. It
 # is not free of `if:` altogether -- its crash-artifact upload step carries
 # `if: failure()`, which skips that step on success and gates nothing. What is
 # unique to `fuzz` there is the *level*: it holds the only step-level `if:` any
-# of the nine has, and the two other step-level ones in this file sit in `test`
-# and in `release-test`, neither of which is a gate. This paragraph said
-# instead that `fuzz` is "the only one of the nine that is not" free of `if:`
-# altogether, which the eight job-level conditions it counts in its own first
-# sentence refute: all nine carry an `if:` somewhere, and `fuzz` is the only
-# one whose `if:` is not a job-level one. The job-level condition is the only
+# of the ten has, and the two other step-level ones in this file sit in `test`
+# and in `release-test`, neither of which is a gate. All ten carry an `if:`
+# somewhere, and `fuzz` is the only one whose `if:` is not a job-level one. The job-level condition is the only
 # way a gate can be skipped, and it is visible in one grep. What it
 # deliberately is *not* is conditional on a matrix value: nothing a
 # contributor can rename or mistype in a `required:` key can turn one of *those
-# nine* gates off on a push or a pull request.
+# ten* gates off on a push or a pull request.
 #
 # The `test` matrix is now only about *running the test suite* on each
 # OS/toolchain/feature combination. Its `required` key still exists, and its only
@@ -68,8 +67,8 @@
 # the branch-protection list below, and the `continue-on-error` expression on
 # that job is precisely what decides whether a failing leg still reports success.
 # Flip `required: true` to `false` on one of those three and it goes green while
-# failing -- the very thing a `required:` key can no longer do to the nine jobs.
-# The nine jobs are unreachable that way; those three legs are not.
+# failing -- the very thing a `required:` key can no longer do to the ten jobs.
+# The ten jobs are unreachable that way; those three legs are not.
 # Closing the gap would mean hoisting the required legs out of the matrix, which
 # renames the checks branch protection matches by exact string, so it is not a
 # change to make quietly.
@@ -98,6 +97,7 @@
 #   launcher (linux-node22)
 #   launcher (macos-node22)
 #   launcher (windows-node22)
+#   bench-tools
 #   test (ubuntu-stable-all-features)
 #   test (ubuntu-1.85-default-features)
 #   test (ubuntu-1.85-all-features)
@@ -202,7 +202,7 @@ on:
 # as it stays the head -- `74b0722` carries one push run and four scheduled ones
 # (`gh run list -L 200 --json headSha,event,workflowName`) -- and `gh run rerun`
 # or `gh workflow run ci.yml -r <ref>` each add another. What is scarce is the
-# gate result, not the run: eight of the nine gates carry
+# gate result, not the run: nine of the ten gates carry
 # `github.event_name != 'schedule'` and are skipped on the weekly slot, `fuzz`
 # runs there at its weekly length rather than a pull request's, and a re-run or
 # a dispatch needs a human to ask for it.
@@ -512,15 +512,15 @@ jobs:
   launcher:
     # The npm launcher (`npm/tokfold/bin/tokfold` and `lib/resolve.js`) is
     # shipped code that no other job here compiles, runs or even parses: the
-    # only `node` invocation in this file and the only `actions/setup-node`
-    # step are both in this job, and no crate packs the launcher either --
+    # only other `node` invocation in this file is the `bench-tools` job's, which
+    # tests the harnesses under `bench/` and not this, and no crate packs the launcher either --
     # every `include` list under `crates/` names `src`, `tests`, the README,
     # the two licences and `Cargo.toml`, and nothing else. The support offered
     # here used to be "every other gate is a cargo command, actionlint reads
     # only the workflow files", and the second clause refutes the first:
-    # `actionlint` is one of the nine gates, and this file's header says it
+    # `actionlint` is one of the ten gates, and this file's header says it
     # "runs a downloaded binary (`./actionlint -color`) rather than a cargo
-    # command". The nine were also the wrong set to argue over -- the claim is
+    # command". The ten were also the wrong set to argue over -- the claim is
     # about every other job here, and `test`, `audit`, `release-test` and
     # `nightly` are not gates. It is also the first thing a user meets --
     # `npm i -g tokfold` installs the launcher, and the Rust binary is only
@@ -663,6 +663,36 @@ jobs:
         working-directory: npm/tests
         run: node --test
 
+  bench-tools:
+    # `bench/ratio` and `bench/comprehension` produce numbers this repo quotes,
+    # and their own tests ran nowhere but on a developer's machine. The tests
+    # drive both harnesses with fake `tokfold` and `claude` programs kept beside
+    # them, so this job builds no Rust, calls no model and needs no `npm install`.
+    #
+    # It does not check the committed ratios: `bench/ratio/bench.mjs --check`
+    # needs a built tokfold and stays a manual step (see its README).
+    #
+    # One OS and one Node version, unlike `launcher`: these are repository tools
+    # nobody installs, so no `engines` range is promised for them.
+    if: github.event_name != 'schedule'
+    name: bench-tools
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      # Globs, so a new `*.test.mjs` file runs by virtue of existing. The fakes
+      # in the same directories do not match them.
+      - name: Benchmark harness tests (node --test)
+        run: node --test bench/ratio/tests/*.test.mjs bench/comprehension/tests/*.test.mjs
+
   fuzz:
     # Builds every cargo-fuzz target under `fuzz/` and runs each one for
     # `FUZZ_SECONDS`: 60 seconds on every pull request and every push to `main`,
@@ -788,7 +818,7 @@ jobs:
   # its five legs gate: `continue-on-error` below is `!matrix.required`, so a
   # failing required leg fails the run, and those same three legs are on the
   # branch-protection list in this file's header. The other two report for signal
-  # only. The header spells out why "no gate hangs off it" is true of the nine
+  # only. The header spells out why "no gate hangs off it" is true of the ten
   # jobs above and false of these three legs.
   # ---------------------------------------------------------------------------
 

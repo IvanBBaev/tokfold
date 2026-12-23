@@ -212,6 +212,10 @@ Important fixes:
   it. The helper now tolerates `BrokenPipe` on that write and still panics on any other
   write error; what the child did is still in the returned output, and every caller
   asserts on that.
+- **No CI job ran the tests of `bench/ratio` and `bench/comprehension`.** A `bench-tools`
+  job in `ci.yml` now runs both suites on Node 22. They use fake `tokfold` and `claude`
+  programs, so the job builds no Rust and calls no model; `bench.mjs --check`, which
+  compares the committed ratios with a real build, stays manual.
 - **No gate checked the formatting of the `fuzz/` workspace, and two of its targets
   were not formatted.** `fuzz/` is its own cargo workspace and not a member of the root
   one, so `ci.yml`'s `cargo fmt --all --check` never reaches it. `decode.rs` and
