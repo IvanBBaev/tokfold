@@ -223,9 +223,10 @@ type Loader = Box<dyn FnOnce() -> Option<Box<dyn TokenEstimator>>>;
 /// missing, or holds no non-empty text: it is neither a string nor an array with a text
 /// block — every built-in tool, and an MCP result of images only), `other_event`,
 /// `unreadable` (standard input is not UTF-8 JSON, or could not be read) and `panicked`.
-/// The numbers are present only where the run measured them: the bytes and the engine's
-/// estimates once the engine accepted the text, the exact counts only where an exact
-/// tokenizer priced a rendering.
+/// The numbers are present only where the run measured them: the bytes before for every
+/// text, a `rejected` one included, the bytes after and the engine's estimates once the
+/// engine accepted the text, the exact counts only where an exact tokenizer priced a
+/// rendering.
 ///
 /// Every text gets one of the outcomes `replaced`, `no_tokenizer`, `not_cheaper`,
 /// `passthrough` or `rejected`. The record of several texts takes the first of these, in

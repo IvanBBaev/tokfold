@@ -344,8 +344,9 @@ write and nothing after it: what Claude Code then showed the model is not someth
 the hook can see. `write_failed` was measured on Unix, where the reply is written
 through a duplicate of descriptor 1; elsewhere it goes through the standard library's
 handle, and a failure that handle reports as a success is logged `replaced`. A number the run did not
-measure is `null`: the bytes and the engine's estimates exist once the engine accepted
-the string, and the `real` counts only where `cl100k` or `o200k` priced a rendering.
+measure is `null`: `bytesBefore` exists for every text judged, a `rejected` one included,
+`bytesAfter` and the engine's estimates once the engine accepted the text, and the
+`real` counts only where `cl100k` or `o200k` priced a rendering.
 
 A result of several texts is still one line. Each text gets its own outcome, and the line
 takes the first of `replaced`, `no_tokenizer`, `not_cheaper`, `passthrough` and `rejected`
