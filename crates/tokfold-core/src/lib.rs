@@ -38,8 +38,8 @@
 //!   Agent context is prompt-cached by providers; nondeterministic output silently
 //!   invalidates that cache and *costs* money.
 //! * **Total on valid JSON within the configured limits** (16 MiB of input and 512
-//!   levels of nesting by default). If no encoder reduces the estimated token count,
-//!   the engine returns a passthrough artifact. "Couldn't compress" is a statistic,
+//!   levels of nesting by default). If no encoder reduces the estimated token count
+//!   by enough, the engine returns a passthrough artifact. "Couldn't compress" is a statistic,
 //!   never an error.
 //! * **Do no harm.** When an encoder wins, its rendering — the `#tkfd1 <tag>`
 //!   sentinel line included — costs fewer estimated tokens than the input. When none
@@ -48,9 +48,11 @@
 //!   [`Stats::token_ratio`] reports for it is exact. The guarantee is "a rendering
 //!   replaces the input only when the estimate prices it lower, sentinel included,
 //!   and is otherwise the input" — a statement about estimated tokens only: a real
-//!   tokenizer can count a winning rendering as more tokens than the input. A table,
-//!   grid or value dictionary must also beat the minified text by the estimator's
-//!   [`reencoding_margin`](TokenEstimator::reencoding_margin), which makes that rarer.
+//!   tokenizer can count a winning rendering as more tokens than the input. Two bars
+//!   make that rarer: a rendering must beat the input by the estimator's
+//!   [`framing_margin`](TokenEstimator::framing_margin), and a table, grid or value
+//!   dictionary must also beat the minified text by its
+//!   [`reencoding_margin`](TokenEstimator::reencoding_margin).
 //! * **Fail closed.** [`Compressor::decompress`] returns an error on any integrity
 //!   mismatch rather than partially recovered bytes, and [`decode`](fn@decode) returns
 //!   an error on a rendering it cannot read rather than partial JSON: what it does

@@ -235,9 +235,10 @@ impl ConfigBuilder {
     /// in v0.0.2 (the heuristic, the byte-length reference, and the two exact
     /// tokenizers behind feature `tiktoken`, which override nothing and so inherit the
     /// trait's `0` default), i.e. "keep any strict token win". Setting it explicitly
-    /// overrides the estimator's declaration in both directions. It does not replace
-    /// [`TokenEstimator::reencoding_margin`], the separate bar for the table, grid and
-    /// value dictionary encoders, which the heuristic sets.
+    /// overrides the estimator's declaration in both directions. It does not replace the
+    /// two bars an estimator sets in tokens, both of which the heuristic uses:
+    /// [`TokenEstimator::framing_margin`] for every encoder, and
+    /// [`TokenEstimator::reencoding_margin`] for the table, grid and value dictionary.
     ///
     /// Raise this when a mis-selection is expensive and the cost model is inexact:
     /// with the default [`HeuristicEstimator`] a claimed saving in the low single
@@ -367,7 +368,8 @@ pub struct Stats {
     /// `true` when some enabled encoder produced a rendering and the gate turned it
     /// down. The gate refuses for either of two reasons and this flag does not say
     /// which: the rendering was not a strict token win at all, or it was a win too
-    /// small to clear [`min_saving_bps`](Stats::min_saving_bps) or the estimator's
+    /// small to clear [`min_saving_bps`](Stats::min_saving_bps), the estimator's
+    /// [`framing_margin`](TokenEstimator::framing_margin) or its
     /// [`reencoding_margin`](TokenEstimator::reencoding_margin).
     ///
     /// `false` only when nothing was refused — every encoder the profile enabled
@@ -448,10 +450,12 @@ pub enum CandidateVerdict {
     Declined,
     /// Refused: the rendering was estimated at least as many tokens as the input.
     NotAWin,
-    /// Refused: a strict win, but smaller than [`Stats::min_saving_bps`] of the input
-    /// estimate, or, for E2, E3 and E5, not below the minified text by the estimator's
-    /// [`reencoding_margin`](TokenEstimator::reencoding_margin). The second can happen at
-    /// a `min_saving_bps` of 0.
+    /// Refused: a strict win, but too small a one. It is smaller than
+    /// [`Stats::min_saving_bps`] of the input estimate, or not below the input by the
+    /// estimator's [`framing_margin`](TokenEstimator::framing_margin), or, for E2, E3 and
+    /// E5, not below the minified text by its
+    /// [`reencoding_margin`](TokenEstimator::reencoding_margin). The last two can happen
+    /// at a `min_saving_bps` of 0.
     UnderMargin,
     /// Cleared the gate, and another candidate was preferred: a lower estimate, or an
     /// equal one with fewer bytes or, failing that, the lower encoder id.
@@ -2309,9 +2313,13 @@ mod tests {
                                     .map_or(stats.est_tokens_before, |e| {
                                         e.min(stats.est_tokens_before)
                                     });
+                                let framing = HeuristicEstimator.framing_margin();
                                 let margin = HeuristicEstimator.reencoding_margin(minified);
+                                let reencoder = matches!(c.encoder.0, 2 | 3 | 5);
                                 assert!(
-                                    stats.min_saving_bps > 0 || est + margin > minified,
+                                    stats.min_saving_bps > 0
+                                        || est + framing > stats.est_tokens_before
+                                        || (reencoder && est + margin > minified),
                                     "{}",
                                     at()
                                 );

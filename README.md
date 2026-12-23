@@ -419,7 +419,8 @@ every result alone, prints nothing and exits `0`.
 `--explain` says why the pass came out as it did. It lists every encoder the profile
 offered, in the order they were tried, with its verdict: `declined` (it does not apply
 to this input), `not a win` (the do-no-harm gate refused it: it was estimated at least as
-many tokens as the input), `under the margin` (a table, grid or value dictionary that was
+many tokens as the input), `under the margin` (estimated less than 3 tokens
+below the input, or a table, grid or value dictionary that was
 not estimated at least 3 tokens plus 2% below the minified text), `lost` (it cleared the
 gate and another was preferred: a lower estimate, or an equal one with fewer bytes)
 or `won`.
@@ -459,13 +460,13 @@ let original = engine.decompress(&artifact.archive)?; // Result<Vec<u8>, Decompr
 and 512 levels of nesting by default, both raised through `ConfigBuilder` (the input
 limit no further than 4 GiB less one byte, the most the parser's `u32` offsets can
 address), and past either one `compress` returns a `CompressError` like any invalid input. If no
-encoder reduces the estimated token count, it returns a passthrough artifact with
+encoder reduces the estimated token count by enough, it returns a passthrough artifact with
 ratio `1.0`. "Couldn't compress" is a statistic, never an error. A passthrough
 rendering is the input itself, byte for byte, with no sentinel line, so that `1.0` is
 exact. Every other rendering opens with a one-line `#tkfd1 <tag>` sentinel (`min`,
 `tbl`, `refs`, `jsonl` or `grid`), and the do-no-harm gate prices that line in: an encoder wins only
-when the estimate of its whole rendering, sentinel included, is lower than the
-input's. A table, grid or value dictionary must also be estimated at least 3 tokens
+when the estimate of its whole rendering, sentinel included, is at least 3 tokens lower
+than the input's. A table, grid or value dictionary must also be estimated at least 3 tokens
 plus 2% below the minified text, because the default estimate can overstate what they save.
 A `refs` rendering, which only the `Aggressive` profile offers, follows its sentinel with
 a line explaining the legend, the legend of repeated string values as one JSON array

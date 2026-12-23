@@ -13,7 +13,8 @@
 //!
 //! Selection is a comparison, not a guess. For every enabled encoder `select`
 //! renders a candidate and keeps it only when the estimator rates it *strictly*
-//! below the original; the lowest estimate wins, ties broken by fewer bytes and then by
+//! below the original, by at least the estimator's
+//! [`framing_margin`](TokenEstimator::framing_margin); the lowest estimate wins, ties broken by fewer bytes and then by
 //! the lower encoder id, for determinism. A re-encoder (E2, E3 or E5) must also beat the
 //! minified text by the estimator's
 //! [`reencoding_margin`](TokenEstimator::reencoding_margin). If nothing wins the result is `Encoder::Passthrough` at ratio 1.0 — "couldn't compress" is a
@@ -215,7 +216,8 @@ pub(crate) struct Selection {
     /// Whether at least one encoder produced a rendering that [`clears_margin`]
     /// refused, for either of the two reasons that function refuses for (the
     /// rendering was not a strict token win, or the win was under `min_saving_bps`), or
-    /// that [`clears_reencoding_margin`] refused.
+    /// that was under one of the estimator's two margins, `framing_margin` and
+    /// `reencoding_margin`.
     ///
     /// `false` only when nothing reached the gate to be refused: `enabled` held no
     /// encoder that [`select`] tries as a candidate — it was empty, or held nothing
@@ -244,7 +246,7 @@ pub(crate) struct Selection {
 /// `min_saving_bps` raises the bar from "any strict token win" to "a win of at least
 /// this fraction of the input estimate", so a caller can refuse decisions that sit
 /// inside the estimator's known calibration error. At `0` any strict win clears it. The
-/// estimator's `reencoding_margin` applies either way.
+/// estimator's `framing_margin` and `reencoding_margin` apply either way.
 pub(crate) fn select(
     tape: &Tape,
     input: &str,
@@ -283,6 +285,7 @@ fn select_from(
     min_saving_bps: u32,
 ) -> Selection {
     let est_before = estimator.estimate(original);
+    let framing_margin = estimator.framing_margin();
     // The best candidate of each kind so far. A re-encoder is judged against the minified
     // rendering, which may come later in `enabled`, so the kinds meet only at the end.
     let mut best_plain: Option<Kept> = None;
@@ -317,8 +320,10 @@ fn select_from(
             est_tokens: Some(est),
             bytes: Some(candidate.len()),
         };
-        if !clears_margin(est, est_before, min_saving_bps) {
-            // do-no-harm: keep only a win that clears the margin. Record that a
+        if !clears_margin(est, est_before, min_saving_bps)
+            || !saves_at_least(est, est_before, framing_margin)
+        {
+            // do-no-harm: keep only a win that clears both margins. Record that a
             // candidate existed, so a passthrough result can say *why* it happened.
             gate_rejected_candidate = true;
             entry.verdict = if est < est_before {
@@ -354,14 +359,13 @@ fn select_from(
         let reencoder = enabled
             .iter()
             .any(|e| e.id() == candidate.encoder.0 && e.is_reencoder());
-        if reencoder && !clears_reencoding_margin(est, minified, margin) {
+        if reencoder && !saves_at_least(est, minified, margin) {
             candidate.verdict = CandidateVerdict::UnderMargin;
             gate_rejected_candidate = true;
         }
     }
     // The cheapest re-encoder is the last to be refused, so if it is, all of them are.
-    let best_reencoded =
-        best_reencoded.filter(|b| clears_reencoding_margin(b.est, minified, margin));
+    let best_reencoded = best_reencoded.filter(|b| saves_at_least(b.est, minified, margin));
     let best = match (best_plain, best_reencoded) {
         (Some(plain), Some(reencoded)) if reencoded.beats(&plain) => Some(reencoded),
         (None, reencoded) => reencoded,
@@ -413,10 +417,11 @@ impl Kept {
     }
 }
 
-/// Whether a re-encoder's estimate is at least `margin` tokens below `minified`. A zero
-/// margin asks nothing: the best candidate then wins on its estimate alone.
-const fn clears_reencoding_margin(est: usize, minified: usize, margin: usize) -> bool {
-    margin == 0 || (est < minified && minified - est >= margin)
+/// Whether `est` is at least `margin` tokens below `base`: the input for the framing
+/// margin, the minified text for the re-encoding one. A zero margin asks nothing: the
+/// best candidate then wins on its estimate alone.
+const fn saves_at_least(est: usize, base: usize, margin: usize) -> bool {
+    margin == 0 || (est < base && base - est >= margin)
 }
 
 /// The do-no-harm gate: whether a candidate's estimated saving is large enough to
@@ -471,8 +476,8 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::{
-        CandidateVerdict, Encoder, SENTINEL_OPEN, clears_margin, clears_reencoding_margin, prefers,
-        render, select,
+        CandidateVerdict, Encoder, SENTINEL_OPEN, clears_margin, prefers, render, saves_at_least,
+        select,
     };
     use crate::estimator::{ByteLenEstimator, HeuristicEstimator, TokenEstimator, ids};
     use crate::tape;
@@ -931,16 +936,123 @@ mod tests {
     }
 
     #[test]
-    fn clears_reencoding_margin_is_exact_at_the_boundary() {
-        assert!(clears_reencoding_margin(79, 100, 21));
-        assert!(!clears_reencoding_margin(80, 100, 21));
-        assert!(!clears_reencoding_margin(101, 100, 1));
+    fn saves_at_least_is_exact_at_the_boundary() {
+        assert!(saves_at_least(79, 100, 21));
+        assert!(!saves_at_least(80, 100, 21));
+        assert!(!saves_at_least(101, 100, 1));
         // A caller's estimator may return anything.
-        assert!(!clears_reencoding_margin(0, 100, usize::MAX));
-        assert!(!clears_reencoding_margin(usize::MAX, 100, usize::MAX));
+        assert!(!saves_at_least(0, 100, usize::MAX));
+        assert!(!saves_at_least(usize::MAX, 100, usize::MAX));
         // No margin, no bar: the estimates alone decide, as without the method.
-        assert!(clears_reencoding_margin(100, 100, 0));
-        assert!(clears_reencoding_margin(101, 100, 0));
+        assert!(saves_at_least(100, 100, 0));
+        assert!(saves_at_least(101, 100, 0));
+    }
+
+    /// The heuristic's estimates with a chosen framing margin and no re-encoding margin.
+    struct WithFraming(usize);
+
+    impl TokenEstimator for WithFraming {
+        fn estimate(&self, text: &str) -> usize {
+            HeuristicEstimator.estimate(text)
+        }
+
+        fn tokenizer_id(&self) -> u16 {
+            ids::HEURISTIC
+        }
+
+        fn framing_margin(&self) -> usize {
+            self.0
+        }
+    }
+
+    /// Every encoder is held to the framing margin, measured from the input: a saving of
+    /// exactly the margin is kept, one token less is `UnderMargin`.
+    #[test]
+    fn every_encoder_is_held_to_the_framing_margin() {
+        let pretty = pretty_object(30);
+        let rows = "[\n  {\"id\": 1, \"name\": \"a\"},\n  {\"id\": 2, \"name\": \"b\"},\n  {\"id\": 3, \"name\": \"c\"}\n]";
+        let repeated = format!(
+            "[{}]",
+            [r#""https://example.invalid/a/long/value""#; 8].join(",")
+        );
+        for (enc, input) in [
+            (Encoder::E1Minify, pretty.as_str()),
+            (Encoder::E2Tabular, rows),
+            (Encoder::E3Refs, repeated.as_str()),
+            (Encoder::E5Grid, rows),
+        ] {
+            let t = tape_of(input);
+            let at = |margin| select(&t, input, &WithFraming(margin), &[enc], NO_MARGIN);
+            let free = at(0);
+            assert_eq!(free.encoder, enc);
+            let saved = free.est_tokens_before - free.est_tokens_after;
+            assert_eq!(at(saved).encoder, enc);
+            let refused = at(saved + 1);
+            assert_eq!(refused.encoder, Encoder::Passthrough, "{enc:?}");
+            assert_eq!(refused.rendering, input);
+            assert!(refused.gate_rejected_candidate);
+            let verdict = refused.candidates.first().map(|c| c.verdict);
+            assert_eq!(verdict, Some(CandidateVerdict::UnderMargin));
+        }
+
+        let lines = "{\"x_y\":8}\n{\"x_y\":3}\n{\"x_y\":3}\n{\"x_y\":9}\n";
+        let records = crate::ndjson::records(lines, 512).unwrap();
+        let at = |margin| {
+            super::select_records(
+                &records.tape,
+                &records.array,
+                lines,
+                &WithFraming(margin),
+                &[Encoder::E4Jsonl],
+                NO_MARGIN,
+            )
+        };
+        let free = at(0);
+        let saved = free.est_tokens_before - free.est_tokens_after;
+        assert_eq!(at(saved).encoder, Encoder::E4Jsonl);
+        let verdict = at(saved + 1).candidates.first().map(|c| c.verdict);
+        assert_eq!(verdict, Some(CandidateVerdict::UnderMargin));
+    }
+
+    /// A minified text the framing margin refuses is still what a table must beat.
+    #[test]
+    fn a_refused_minification_still_sets_the_bar_for_a_table() {
+        struct Both;
+        impl TokenEstimator for Both {
+            fn estimate(&self, text: &str) -> usize {
+                text.len()
+            }
+            fn tokenizer_id(&self) -> u16 {
+                ids::BYTE_LEN
+            }
+            fn framing_margin(&self) -> usize {
+                30
+            }
+            fn reencoding_margin(&self, _minified: usize) -> usize {
+                30
+            }
+        }
+        // 24 spaces go and an 11-byte sentinel line comes: E1 saves 13 bytes, which is
+        // under the framing margin.
+        let input = format!(
+            "{}{{\"a\":1,\"b\":2}},{{\"a\":3,\"b\":4}},{{\"a\":5,\"b\":6}},{{\"a\":7,\"b\":8}}]",
+            "[".to_owned() + &" ".repeat(24)
+        );
+        let enabled = [Encoder::E1Minify, Encoder::E5Grid];
+        let sel = select(&tape_of(&input), &input, &Both, &enabled, NO_MARGIN);
+        let est = |i: usize| sel.candidates.get(i).unwrap().est_tokens.unwrap();
+        assert_eq!(input.len() - est(0), 13);
+        assert!(
+            input.len() - est(1) >= 30,
+            "the grid clears the framing margin"
+        );
+        assert!(est(0) - est(1) < 30, "and not the re-encoding margin");
+        assert_eq!(sel.encoder, Encoder::Passthrough);
+        assert!(
+            sel.candidates
+                .iter()
+                .all(|c| c.verdict == CandidateVerdict::UnderMargin)
+        );
     }
 
     /// The heuristic with a chosen re-encoding margin.

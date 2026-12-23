@@ -60,7 +60,8 @@ pub trait TokenEstimator: Send + Sync {
     /// this margin, so an estimator that is known to rate its own output too cheaply
     /// can state that error budget once rather than leaving every caller to re-derive
     /// it. `0` means "no declared error": the gate then keeps any strict token win that
-    /// [`reencoding_margin`](TokenEstimator::reencoding_margin) allows. An estimator that is exact for its target
+    /// [`framing_margin`](TokenEstimator::framing_margin) and
+    /// [`reencoding_margin`](TokenEstimator::reencoding_margin) allow. An estimator that is exact for its target
     /// tokenizer should keep the default — its comparison is already sound.
     ///
     /// The value is empirical, never a proof. A margin shrinks the band of inputs
@@ -75,6 +76,24 @@ pub trait TokenEstimator: Send + Sync {
         0
     }
 
+    /// How many tokens less than the input a rendering must be estimated at to be kept,
+    /// whichever encoder wrote it. Default: `0`, no such bar.
+    ///
+    /// Every rendering but passthrough opens with a sentinel line, a fixed cost of a few
+    /// tokens. On an input of a few dozen bytes it is most of what is compared, and an
+    /// estimator that is off by a token or two can keep a rendering that costs more than
+    /// the input. An inexact estimator can ask for a minimum saving here. An exact one
+    /// should keep the default.
+    ///
+    /// A rendering refused for this alone gets the verdict
+    /// [`UnderMargin`](crate::CandidateVerdict::UnderMargin). The bar applies in addition
+    /// to [`over_claim_bps`](TokenEstimator::over_claim_bps) and
+    /// [`ConfigBuilder::min_saving_bps`](crate::ConfigBuilder::min_saving_bps), whatever
+    /// they are set to. Provided, not required, for the reason given there.
+    fn framing_margin(&self) -> usize {
+        0
+    }
+
     /// How many tokens less than `minified` the rendering of a re-encoder must be
     /// estimated at to be kept. Default: `0`, no such bar.
     ///
@@ -84,7 +103,8 @@ pub trait TokenEstimator: Send + Sync {
     /// rendering. An inexact estimator can misprice what they remove or what they add,
     /// and can state that here. An exact one should keep the default.
     ///
-    /// Minification and the JSON Lines encoder are not held to it. It applies in
+    /// Minification and the JSON Lines encoder are held to
+    /// [`framing_margin`](TokenEstimator::framing_margin) only. This one applies in
     /// addition to [`over_claim_bps`](TokenEstimator::over_claim_bps) and
     /// [`ConfigBuilder::min_saving_bps`](crate::ConfigBuilder::min_saving_bps), whatever
     /// they are set to. Provided, not required, for the reason given there.
@@ -166,6 +186,9 @@ const WHITESPACE_RUN_MIN_TOKENIZED: usize = 2;
 /// Bytes per token charged to non-ASCII runs. Multi-byte UTF-8 fragments into
 /// several BPE tokens, so each such byte is dearer than an ASCII letter.
 const NON_ASCII_BYTES_PER_TOKEN: usize = 2;
+
+/// [`HeuristicEstimator`]'s [`TokenEstimator::framing_margin`], in tokens.
+const FRAMING_MARGIN_TOKENS: usize = 3;
 
 /// Fixed part of [`HeuristicEstimator`]'s [`TokenEstimator::reencoding_margin`], in
 /// tokens.
@@ -287,14 +310,16 @@ impl HeuristicEstimator {
     ///
     /// | shape | claimed saving |
     /// |---|---|
-    /// | flat object, 2 keys | 8.33% |
+    /// | flat object, 3 keys | 14.29% |
     /// | flat object, 200–5 000 keys | 23.8%–27.2% |
     /// | array of row objects, 10–2 000 rows | 38.5%–39.9% |
     /// | nested 2 levels | 22.73% |
     /// | nested 8–30 levels | 40.2%–44.7% |
     ///
-    /// Every row clears the bar and keeps E1. A one-key object takes passthrough at any
-    /// margin, because the `#tkfd1 min` line costs what its whitespace saves.
+    /// Every row clears the bar and keeps E1. An object of one or two keys takes
+    /// passthrough at any margin: with one key the `#tkfd1 min` line costs what the
+    /// whitespace saves, and with two the 2 tokens saved are under the
+    /// [`framing_margin`](TokenEstimator::framing_margin).
     /// `a_600_bps_bar_keeps_minification_of_indented_json` pins the table. Under the
     /// default [`Profile::Balanced`](crate::Profile::Balanced) the array-of-rows shape goes
     /// to the E5 grid instead, and the margin is weighed against each candidate
@@ -302,8 +327,8 @@ impl HeuristicEstimator {
     /// `the_default_profile_sends_the_row_array_to_the_grid_and_weighs_its_saving` pins.
     ///
     /// Not applied by default: [`TokenEstimator::over_claim_bps`] returns `0` for
-    /// this estimator, whose [`reencoding_margin`](TokenEstimator::reencoding_margin)
-    /// is a small bar for the table encoders only. Making it the default would change
+    /// this estimator, whose [`framing_margin`](TokenEstimator::framing_margin) and
+    /// [`reencoding_margin`](TokenEstimator::reencoding_margin) are small bars in tokens. Making it the default would change
     /// which encoder wins for a band of inputs and is therefore a format change, not a
     /// tuning tweak — see the FORMAT-AFFECTING note on the cost constants above.
     pub const MEASURED_OVER_CLAIM_BPS: u32 = 600;
@@ -341,6 +366,15 @@ impl TokenEstimator for HeuristicEstimator {
 
     fn tokenizer_id(&self) -> u16 {
         ids::HEURISTIC
+    }
+
+    /// 3 tokens.
+    ///
+    /// Objects of 20 to 60 bytes otherwise come back 1 to 3 real tokens dearer now and
+    /// then: the whitespace that minification removes is estimated just above the
+    /// sentinel line it adds. The margin makes that rarer; it does not rule it out.
+    fn framing_margin(&self) -> usize {
+        FRAMING_MARGIN_TOKENS
     }
 
     /// 3 tokens plus 2% of `minified`.
@@ -632,12 +666,13 @@ mod tests {
         let bar = HeuristicEstimator::MEASURED_OVER_CLAIM_BPS;
         assert_eq!(bar, 600);
 
-        // One key is too little: the sentinel costs what the whitespace saves.
-        assert_eq!(
-            claimed(&four_space_json("flat", 1), 0).1,
-            EncoderId::PASSTHROUGH
-        );
-        for (shape, n, row) in [("flat", 2usize, "8.33%"), ("nested", 2, "22.73%")] {
+        // One key is too little: the sentinel costs what the whitespace saves. Two keys
+        // save 2 tokens of 24, which is over 600 bps and under the framing margin.
+        for n in [1, 2] {
+            let (_, encoder) = claimed(&four_space_json("flat", n), 0);
+            assert_eq!(encoder, EncoderId::PASSTHROUGH, "flat/{n}");
+        }
+        for (shape, n, row) in [("flat", 3usize, "14.29%"), ("nested", 2, "22.73%")] {
             let (saving, encoder) = claimed(&four_space_json(shape, n), bar);
             assert_eq!(format!("{saving:.2}%"), row, "{shape}/{n}");
             assert_eq!(encoder, EncoderId::E1_MINIFY, "{shape}/{n}");
@@ -729,8 +764,8 @@ mod tests {
 
     #[test]
     fn shipped_estimators_declare_no_margin() {
-        // No estimator the crate ships asks a minimum saving of every encoder; the
-        // heuristic's bar for the re-encoders is `reencoding_margin`. The two exact tokenizers behind feature `tiktoken` are covered by the
+        // No estimator the crate ships asks a minimum saving as a share of the input; the
+        // heuristic's bars are `framing_margin` and `reencoding_margin`. The two exact tokenizers behind feature `tiktoken` are covered by the
         // same fact without being constructed here (each ctor loads megabytes of BPE
         // data): they do not override `over_claim_bps`, so they inherit the trait's `0`.
         // `HeuristicEstimator::MEASURED_OVER_CLAIM_BPS` is offered to callers
@@ -738,6 +773,12 @@ mod tests {
         assert_eq!(HeuristicEstimator.over_claim_bps(), 0);
         assert_eq!(ByteLenEstimator.over_claim_bps(), 0);
         assert_eq!(HeuristicEstimator::MEASURED_OVER_CLAIM_BPS, 600);
+    }
+
+    #[test]
+    fn only_the_heuristic_asks_a_framing_margin() {
+        assert_eq!(HeuristicEstimator.framing_margin(), 3);
+        assert_eq!(ByteLenEstimator.framing_margin(), 0);
     }
 
     #[test]
@@ -764,6 +805,7 @@ mod tests {
             }
         }
         assert_eq!(Minimal.over_claim_bps(), 0);
+        assert_eq!(Minimal.framing_margin(), 0);
         assert_eq!(Minimal.reencoding_margin(1_000), 0);
     }
 
@@ -1052,6 +1094,7 @@ mod tiktoken_tests {
             assert_eq!(o200k.estimate(text), real, "o200k {text:?}");
         }
         // An exact count needs no such margin.
+        assert_eq!((cl100k.framing_margin(), o200k.framing_margin()), (0, 0));
         assert_eq!(cl100k.reencoding_margin(1_000), 0);
         assert_eq!(o200k.reencoding_margin(1_000), 0);
     }

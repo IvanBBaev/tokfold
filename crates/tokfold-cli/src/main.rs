@@ -1791,7 +1791,7 @@ fn format_exact_counts(exact: &ExactCounts) -> Result<String> {
 /// Lines input under `conservative`). The estimates are the heuristic's, the one the
 /// pass was priced with, whatever `--tokenizer` names. The margin is always `0 bps`
 /// here — [`config_for`] sets none and the heuristic declares none — so a row that reads
-/// `under the margin` was refused by the heuristic's re-encoding margin.
+/// `under the margin` was refused by the heuristic's framing or re-encoding margin.
 fn format_candidates(stats: &Stats) -> Result<String> {
     let mut out = String::new();
     let w = STATS_LABEL_WIDTH;
@@ -2191,9 +2191,9 @@ struct StatsArgs {
 
     /// Also list every encoder the profile offered and what became of it: declined
     /// (it does not apply to this input), not a win (refused by the do-no-harm gate:
-    /// estimated at least as many tokens as the input), under the margin (refused too: a
-    /// table, grid or value dictionary not estimated at least 3 tokens plus 2% below the
-    /// minified text), lost (cleared the gate; another
+    /// estimated at least as many tokens as the input), under the margin (refused too:
+    /// estimated less than 3 tokens below the input, or a table, grid or value dictionary
+    /// not estimated at least 3 tokens plus 2% below the minified text), lost (cleared the gate; another
     /// was preferred, with a lower estimate or an equal one and fewer bytes) or won, with
     /// its estimate and byte length.
     ///

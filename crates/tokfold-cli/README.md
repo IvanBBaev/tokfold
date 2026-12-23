@@ -111,8 +111,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   `candidate:          e2-tabular (id 2): lost, est 32 tokens, 64 bytes`. The verdict is
   `declined` (the encoder does not apply to this input; no numbers follow), `not a win`
   (refused by the do-no-harm gate: estimated at least as many tokens as the input),
-  `under the margin` (refused too: a table, grid or value dictionary not estimated at
-  least 3 tokens plus 2% below the minified text),
+  `under the margin` (refused too: estimated less than 3 tokens below the input, or a
+  table, grid or value dictionary not estimated at least 3 tokens plus 2% below the
+  minified text),
   `lost` (cleared the gate; another encoder was preferred, with a lower estimate or an
   equal one and fewer bytes) or `won`. A JSON Lines input
   under `conservative` is offered nothing and gets one `candidates:         none

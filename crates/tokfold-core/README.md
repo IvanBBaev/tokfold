@@ -99,13 +99,14 @@ of the repository. They are not part of the packaged crate.
 and 512 levels of nesting by default, both raised through `ConfigBuilder` (the input
 limit no further than 4 GiB less one byte, the most the parser's `u32` offsets can
 address), and past either one it returns a `CompressError`. If no encoder reduces the estimated token
-count, it returns a passthrough artifact with ratio `1.0`. "Couldn't compress" is
+count by enough, it returns a passthrough artifact with ratio `1.0`. "Couldn't compress" is
 a statistic, never an error. A passthrough rendering is the input itself, byte for
 byte, with no sentinel line, so on that path the `*_after` fields equal their
 `*_before` counterparts because the rendering *is* the input. Every other rendering
 opens with a one-line `#tkfd1 <tag>` sentinel (`min`, `tbl`, `refs`, `jsonl` or `grid`), and the
 do-no-harm gate prices that line in: an encoder wins only when the estimate of its
-whole rendering, sentinel included, is lower than the input's. A table, grid or value
+whole rendering, sentinel included, is at least 3 tokens lower than the input's (an
+estimator of your own sets that with `framing_margin`; the default is none). A table, grid or value
 dictionary must also be estimated at least 3 tokens plus 2% below the minified text,
 because the default estimate can overstate what they save. (`0.0.1` renderings
 open with a `⟦tkfd:v1:<tag>⟧` line instead, a passthrough one included; archives

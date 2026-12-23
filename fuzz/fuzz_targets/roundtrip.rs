@@ -11,7 +11,7 @@
 //! decompresses to the input byte for byte, and the rendering the encoder vouches for
 //! is `json_semantically_eq` to it — and so must the do-no-harm gate and determinism.
 //! Every entry of `Stats::candidates` must carry the verdict its own estimate earns
-//! under the margin the pass reports, and the one that won must be the rendering.
+//! under the margins the pass applies, and the one that won must be the rendering.
 //! Every rendering decodes through `Compressor::decode` with the encoder that wrote
 //! it, and for a single JSON document to JSON semantically equal to the input.
 //! On failure the error must be the right one: the engine is total on valid JSON
@@ -124,6 +124,10 @@ fuzz_target!(|data: &[u8]| {
                 assert!(stats.est_tokens_after < stats.est_tokens_before);
                 let saved = (stats.est_tokens_before - stats.est_tokens_after) as u128;
                 assert!(
+                    saved >= estimator.framing_margin() as u128,
+                    "an accepted rendering saves less than the framing margin"
+                );
+                assert!(
                     saved * 10_000
                         >= stats.est_tokens_before as u128 * u128::from(stats.min_saving_bps),
                     "an accepted rendering does not clear its own margin"
@@ -134,6 +138,8 @@ fuzz_target!(|data: &[u8]| {
             // matched against the rendering, the gate flag against the refusals.
             let before = stats.est_tokens_before as u128;
             let bar = before * u128::from(stats.min_saving_bps);
+            // What every candidate must save.
+            let framing = estimator.framing_margin() as u128;
             // What a table, grid or value dictionary must beat, and by how much.
             let minified = stats
                 .candidates
@@ -172,6 +178,7 @@ fuzz_target!(|data: &[u8]| {
                 let expected = if est >= before {
                     CandidateVerdict::NotAWin
                 } else if (before - est) * 10_000 < bar
+                    || before - est < framing
                     || (matches!(candidate.encoder.0, 2 | 3 | 5) && est + margin > minified as u128)
                 {
                     CandidateVerdict::UnderMargin
