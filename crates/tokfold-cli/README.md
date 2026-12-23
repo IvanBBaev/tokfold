@@ -134,7 +134,11 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   repeated. Every main-chain tool result is compressed with `--profile` and counted as replaced under the hook's rule
   (an encoder other than passthrough wins and the rendering is shorter in bytes); the
   report gives, per tool name, the results, tokens before and after, the ratio and the
-  replacements, with sums for all tools and for the hook's `mcp__.*` matcher. It then
+  replacements, with sums for all tools and for the hook's `mcp__.*` matcher. A failed
+  MCP call (`"is_error": true`) does not reach the hook (unless the hook comes from
+  managed settings, which also see some failed calls), so its result is in its tool's
+  row and in the sum for all tools, and not in the `mcp__.*` sum, the servers or the
+  hook's share; the report counts them (`failedMcpResults` in `--json`). It then
   prices the results against the bill the transcripts record: each request's usage is
   taken once over the whole run (`requestId`, else `message.id`), so a copy of a
   transcript adds results and no cost, cache writes, reads, input and output
@@ -147,9 +151,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   the input size limit, nested too deep), accepted with passthrough winning, won by an
   encoder whose rendering is not shorter in bytes, or replaced — the last two split by
   encoder with the renderings' tokens beside the results'; the classes' results and
-  tokens before sum to the row's. The `mcp__` tools are rolled up by server (the text
-  between `mcp__` and the next `__`, or all of the rest), with each server's tool count
-  and classes; the servers sum to the `mcp__.*` row. And every result is compressed
+  tokens before sum to the row's. The results the hook reaches are rolled up by server (the text
+  between `mcp__` and the next `__`, or all of the rest), with the number of each
+  server's tools that have one and its classes; the servers sum to the `mcp__.*` row. And every result is compressed
   under all three profiles, each reported with its replacements, tokens after, ratio
   and saving share, whichever profile `--profile` names; a rendering two profiles
   produce alike is counted once. In `--json` these are the `classes` key of every

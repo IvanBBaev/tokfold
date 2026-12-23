@@ -5651,6 +5651,7 @@ fn bench_json_reports_the_model_on_a_synthetic_transcript() {
         ("sidechainRecordsSkipped", 1),
         ("unparsedLines", 1),
         ("repeatedResults", 0),
+        ("failedMcpResults", 0),
         ("compactions", 0),
     ] {
         assert_eq!(int(&report, key), Some(want), "{key}");
@@ -5846,6 +5847,56 @@ fn bench_json_breaks_the_ratio_down_by_class_server_and_profile() {
 /// The text report states its tokenizer and profile beside the numbers, names the
 /// tools, and prints no tool result, no message and no path inside the tree. Nothing is
 /// written into the tree.
+/// A failed MCP call never reaches the hook. Its result is in the tool's row and the
+/// total, out of every figure on the hook's side, and counted in both report forms.
+#[test]
+fn bench_leaves_a_failed_mcp_result_out_of_the_hook_side() {
+    use tokfold_mcp::json::{self, Value};
+    let dir = bench_dir("bench_failed");
+    let report = |dir: &Path| {
+        let out = run_bench(&["--json", path_str(dir)]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        json::parse(std::str::from_utf8(&out.stdout).expect("utf-8").trim_end()).expect("JSON")
+    };
+    let results = |report: &Value, key: &str| {
+        report
+            .get(key)
+            .and_then(|row| row.get("results"))
+            .and_then(Value::as_i64)
+    };
+    let ok = report(&dir);
+    assert_eq!(results(&ok, "hookMatched"), Some(1));
+
+    let failed = bench_transcript().replacen(
+        r#""type":"tool_result","tool_use_id":"t1""#,
+        r#""type":"tool_result","is_error":true,"tool_use_id":"t1""#,
+        1,
+    );
+    fs::write(dir.join("project").join("session.jsonl"), failed).expect("write the transcript");
+    let report = report(&dir);
+    assert_eq!(
+        report.get("failedMcpResults").and_then(Value::as_i64),
+        Some(1)
+    );
+    assert_eq!(results(&report, "hookMatched"), Some(0));
+    assert_eq!(report.get("tools"), ok.get("tools"));
+    assert_eq!(report.get("total"), ok.get("total"));
+    assert_eq!(
+        report
+            .get("servers")
+            .and_then(Value::as_array)
+            .map(<[Value]>::len),
+        Some(0)
+    );
+
+    let out = run_bench(&[path_str(&dir)]);
+    let text = String::from_utf8(out.stdout).expect("utf-8 report");
+    assert!(
+        text.contains(" 1 failed mcp__ results (in no hook matcher row), "),
+        "{text}"
+    );
+}
+
 #[test]
 fn bench_text_states_its_configuration_and_prints_no_content() {
     let dir = bench_dir("bench_text");

@@ -175,6 +175,13 @@ Important fixes:
   "repeated results skipped" in the text, and a request already met in another file
   costs no result anything. A copied file still adds to the result and token counts.
   The 2026-11-26 figures under *Added* were measured before this. `0.0.1` has no `bench`.
+- **`tokfold bench` credited the hook with failed MCP calls.** Claude Code gives the hook
+  a tool's result only when the call succeeded (its reference excepts hooks from managed
+  settings, which also run after some failed calls), but `bench` counted every `mcp__`
+  result as one the hook reaches. A result with `"is_error": true` is now out of the `mcp__.*`
+  sum, the servers and the hook's share. It stays in its tool's row and in the sum for all
+  tools, and is counted: `failedMcpResults` in `--json`, "failed mcp__ results" in the
+  text. `0.0.1` has no `bench`.
 - **`tokfold bench --json` named encoders unlike `stats --json`.** The `classes` entries
   said `e5-grid`, the text report's name, where `stats --json`, the MCP tools and the
   hook's log say `grid`. They now say `grid`; `encoderId` is unchanged.

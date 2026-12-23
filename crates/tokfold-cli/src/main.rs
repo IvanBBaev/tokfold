@@ -194,12 +194,14 @@ const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH it
      counts once) is compressed with --profile and replaced only when an \
      encoder other than passthrough wins with a rendering shorter in bytes (the rule tokfold \
      hook applies under its default --tokenizer heuristic); --tokenizer only chooses what the texts are counted with. Each number is \
-     printed beside the tokenizer and the profile it was measured with. Shares of the bill \
+     printed beside the tokenizer and the profile it was measured with. A failed MCP call does \
+     not reach the hook, so its result is counted apart and left out of the hook matcher and \
+     server rows. Shares of the bill \
      mix units: tool results in the chosen tokenizer's tokens, the bill in the tokens Claude \
      reported in each request's usage.\n\n\
      Three breakdowns explain each ratio: the results by class under --profile (refused by \
      the engine and why, no encoder won, an encoder won but the rendering is not shorter in \
-     bytes, replaced -- the last two per encoder), the mcp__ tools rolled up by server (the \
+     bytes, replaced -- the last two per encoder), the mcp__ results rolled up by server (the \
      name between mcp__ and the next __ or the end), and all three profiles side by side \
      whichever one --profile names.\n\n\
      Exit codes: 0 report printed, with every file or subdirectory that could not be read \

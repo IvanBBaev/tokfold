@@ -349,7 +349,8 @@ without the hook: with it, a transcript holds the renderings and the saving does
 reports the main-chain tool results, their tokens before and after compression with
 `--profile`, the ratio and how many results the hook's default byte rule would
 replace, with sums
-for all tools and for the hook's `mcp__.*` matcher. It then prices those results
+for all tools and for the hook's `mcp__.*` matcher. The second sum leaves out failed MCP
+calls, which do not reach the hook, and the report counts them. It then prices those results
 against the bill the transcripts record — each request's usage counted once — and
 reports the results' and the saving's share of it. The shares mix units (results in
 the chosen tokenizer's tokens, the bill in the tokens Claude reported), and the
@@ -360,7 +361,7 @@ Three breakdowns explain each ratio. The results are split by class under
 `--profile`: refused by the engine (not JSON or JSON Lines, over the size limit,
 nested too deep), accepted with no encoder winning, won by an encoder whose rendering
 is not shorter in bytes (so the hook leaves it alone), and replaced — the last two per
-encoder. The `mcp__` tools are rolled up by MCP server, the name between `mcp__` and
+encoder. The `mcp__` results the hook reaches are rolled up by MCP server, the name between `mcp__` and
 the next `__` (all of the rest when there is none). And all three profiles are measured
 side by side whichever one `--profile` names, so one run shows what `aggressive` would
 add.

@@ -79,9 +79,17 @@
 //!   refuses: measure on sessions recorded without the hook.
 //! * **The hook's reach** is its default matcher, `mcp__.*`: Claude Code hands an MCP
 //!   tool's result to the hook as a string or as content blocks, which it can replace,
-//!   and a built-in tool's as an object, which it leaves alone. The `all tools` row is therefore what
-//!   the engine *could* save if every result reached it; the `mcp__` row is what the
-//!   installed hook reaches.
+//!   and a built-in tool's as an object, which it leaves alone. It is not
+//!   given a failed call either: Claude Code runs `PostToolUse` after a tool succeeds and
+//!   `PostToolUseFailure`, whose output cannot replace anything, after it fails. (Its
+//!   documentation names one exception, a hook from managed settings, which also runs
+//!   after some failed calls; this report does not model it.) So a
+//!   `tool_result` block with `"is_error": true` is out of the hook's side whatever its
+//!   tool, and those of hook-matched tools are counted as failed MCP results. The
+//!   `all tools` row is therefore what the engine *could* save if every result reached
+//!   it; the `mcp__` row is what the installed hook reaches. A tool's own row holds all
+//!   its results, failed ones included, so the rows of the hook-matched tools sum to
+//!   more than the `mcp__` row when one of their calls failed.
 //! * **Requests** are assistant records carrying `message.usage`, identified by
 //!   `requestId` or, failing that, `message.id`. One request spans several records, so
 //!   usage is kept once per identifier over the whole run, the last record's winning,
@@ -120,9 +128,10 @@
 //!   tokens beside the results'. The classes partition a row: their results and tokens
 //!   before sum to the row's, and the row's tokens after are its tokens before with
 //!   each replaced result's swapped for its rendering's.
-//! * **Servers.** The hook-matched tools are rolled up by MCP server, the text between
-//!   `mcp__` and the next `__` (all of the rest when there is none), so the servers sum
-//!   to the `mcp__` row. Each carries its number of tools and its classes.
+//! * **Servers.** The results the hook reaches are rolled up by MCP server, the text
+//!   between `mcp__` and the next `__` (all of the rest when there is none), so the
+//!   servers sum to the `mcp__` row. Each carries its classes and the number of its tools
+//!   with such a result; a server whose every call failed is not listed.
 //! * **Profiles.** Every result is compressed under all three profiles whatever
 //!   `--profile` names, and each profile's replaced count, tokens after, ratio and
 //!   saving share are reported side by side; the classes and the tool and server
@@ -708,6 +717,21 @@ struct Row {
 }
 
 impl Row {
+    /// Add one settled result, which `later` requests followed.
+    fn add(&mut self, pending: &Pending, later: u64, named: ProfileArg) {
+        self.results += 1;
+        self.before.add(pending.before, later);
+        self.classes
+            .add(*pending.outcomes.get(named), pending.before);
+        for profile in PROFILES {
+            self.profiles.get_mut(profile).add(
+                *pending.outcomes.get(profile),
+                pending.before,
+                later,
+            );
+        }
+    }
+
     fn merge(&mut self, other: &Self) {
         self.results = self.results.saturating_add(other.results);
         self.before.merge(&other.before);
@@ -740,6 +764,8 @@ struct Pending {
     outcomes: PerProfile<Outcome>,
     /// The file's request count when the result appeared.
     at: u64,
+    /// Whether the installed hook would have been given this result.
+    hooked: bool,
 }
 
 /// Everything measured so far, plus the state of the file being read.
@@ -748,13 +774,18 @@ struct Tally<'a> {
     /// The profile `--profile` named: the one the classes are kept for.
     named: ProfileArg,
     counter: &'a dyn TokenEstimator,
+    /// Every result, by tool.
     tools: BTreeMap<String, Row>,
+    /// The results the hook reaches, by tool: a hook-matched tool's successful ones.
+    hooked: BTreeMap<String, Row>,
     usage: HashMap<String, Usage>,
     records: u64,
     sidechain: u64,
     unparsed: u64,
     /// Results skipped because the same `tool_use_id` was already measured.
     repeated: u64,
+    /// Failed results of hook-matched tools, which the hook is not given.
+    failed_mcp: u64,
     compactions: u64,
     // Per-file state, reset by `end_file`.
     names: HashMap<String, Rc<str>>,
@@ -783,11 +814,13 @@ impl<'a> Tally<'a> {
             named,
             counter,
             tools: BTreeMap::new(),
+            hooked: BTreeMap::new(),
             usage: HashMap::new(),
             records: 0,
             sidechain: 0,
             unparsed: 0,
             repeated: 0,
+            failed_mcp: 0,
             compactions: 0,
             names: HashMap::new(),
             requests_seen: HashSet::new(),
@@ -911,6 +944,11 @@ impl<'a> Tally<'a> {
         let tool = id
             .and_then(|id| self.names.get(id))
             .map_or_else(|| Rc::from(UNKNOWN_TOOL), Rc::clone);
+        let matched = hook_matches(&tool);
+        let failed = block.get("is_error") == Some(&Value::Bool(true));
+        if matched && failed {
+            self.failed_mcp += 1;
+        }
         let before = to_u64(self.counter.estimate(&text));
         let mut priced = Vec::new();
         let outcomes = PerProfile::build(|profile| {
@@ -926,6 +964,7 @@ impl<'a> Tally<'a> {
             before,
             outcomes,
             at: self.requests,
+            hooked: matched && !failed,
         });
         self.at_boundary = false;
     }
@@ -945,23 +984,9 @@ impl<'a> Tally<'a> {
         let named = self.named;
         for pending in self.pending.drain(..) {
             let later = self.requests - pending.at;
-            let tool: &str = &pending.tool;
-            if !self.tools.contains_key(tool) {
-                self.tools.insert(tool.to_owned(), Row::default());
-            }
-            let Some(row) = self.tools.get_mut(tool) else {
-                continue;
-            };
-            row.results += 1;
-            row.before.add(pending.before, later);
-            row.classes
-                .add(*pending.outcomes.get(named), pending.before);
-            for profile in PROFILES {
-                row.profiles.get_mut(profile).add(
-                    *pending.outcomes.get(profile),
-                    pending.before,
-                    later,
-                );
+            add_to(&mut self.tools, &pending, later, named);
+            if pending.hooked {
+                add_to(&mut self.hooked, &pending, later, named);
             }
         }
     }
@@ -976,22 +1001,11 @@ impl<'a> Tally<'a> {
         self.at_boundary = false;
     }
 
-    /// The sum of every row whose tool `keep` selects.
-    fn sum(&self, keep: impl Fn(&str) -> bool) -> Row {
-        let mut sum = Row::default();
-        for (tool, row) in &self.tools {
-            if keep(tool) {
-                sum.merge(row);
-            }
-        }
-        sum
-    }
-
-    /// The hook-matched tools summed per server, as `(server, tools, row)`: most
+    /// The results the hook reaches summed per server, as `(server, tools, row)`: most
     /// tokens first, ties by name.
     fn servers(&self) -> Vec<(&str, u64, Row)> {
         let mut servers: BTreeMap<&str, (u64, Row)> = BTreeMap::new();
-        for (tool, row) in &self.tools {
+        for (tool, row) in &self.hooked {
             if let Some(server) = server_of(tool) {
                 let (tools, sum) = servers.entry(server).or_default();
                 *tools += 1;
@@ -1013,6 +1027,27 @@ impl<'a> Tally<'a> {
         }
         bill
     }
+}
+
+/// Add one settled result to its tool's row in `rows`.
+fn add_to(rows: &mut BTreeMap<String, Row>, pending: &Pending, later: u64, named: ProfileArg) {
+    let tool: &str = &pending.tool;
+    if let Some(row) = rows.get_mut(tool) {
+        row.add(pending, later, named);
+    } else {
+        let mut row = Row::default();
+        row.add(pending, later, named);
+        rows.insert(tool.to_owned(), row);
+    }
+}
+
+/// The sum of every row.
+fn sum(rows: &BTreeMap<String, Row>) -> Row {
+    let mut sum = Row::default();
+    for row in rows.values() {
+        sum.merge(row);
+    }
+    sum
 }
 
 /// The MCP server a tool belongs to, read from Claude Code's `mcp__<server>__<tool>`
@@ -1233,8 +1268,7 @@ impl Report<'_> {
     /// One line of JSON.
     fn json(&self) -> String {
         let named = self.named;
-        let total = self.tally.sum(|_| true);
-        let hooked = self.tally.sum(hook_matches);
+        let (total, hooked) = (sum(&self.tally.tools), sum(&self.tally.hooked));
         let bill = Bill::new(&self.tally, &total);
         let m = &MULTIPLIERS;
         let tools = self
@@ -1294,6 +1328,7 @@ impl Report<'_> {
             .set("sidechainRecordsSkipped", int(self.tally.sidechain))
             .set("unparsedLines", int(self.tally.unparsed))
             .set("repeatedResults", int(self.tally.repeated))
+            .set("failedMcpResults", int(self.tally.failed_mcp))
             .set("compactions", int(self.tally.compactions))
             .set("tools", Value::Array(tools))
             .set("total", row_json(Object::new(), &total, named))
@@ -1336,8 +1371,8 @@ impl Report<'_> {
 
     /// The aligned text report.
     fn text(&self) -> Result<String> {
-        let total = self.tally.sum(|_| true);
-        let hooked = self.tally.sum(hook_matches);
+        let total = sum(&self.tally.tools);
+        let hooked = sum(&self.tally.hooked);
         let bill = Bill::new(&self.tally, &total);
         let mut out = String::new();
         self.text_header(&mut out)?;
@@ -1380,12 +1415,13 @@ impl Report<'_> {
         writeln!(
             out,
             "read:      {} files, {} records, {} sidechain records skipped, {} unparsed \
-             lines, {} repeated results skipped, {} entries skipped (links, special files), {} unreadable, {} compactions",
+             lines, {} repeated results skipped, {} failed mcp__ results (in no hook matcher row), {} entries skipped (links, special files), {} unreadable, {} compactions",
             self.files,
             self.tally.records,
             self.tally.sidechain,
             self.tally.unparsed,
             self.tally.repeated,
+            self.tally.failed_mcp,
             self.skipped,
             self.unreadable,
             self.tally.compactions
@@ -1722,7 +1758,7 @@ mod tests {
 
     use super::{
         Classes, Count, MULTIPLIERS, Outcome, PerProfile, Refusal, Report, Row, Tally, Tokens,
-        UNKNOWN_TOOL, Usage, hook_matches, judge, label, server_label, server_of, sum_counts,
+        UNKNOWN_TOOL, Usage, hook_matches, judge, label, server_label, server_of, sum, sum_counts,
         truthy,
     };
     use crate::ProfileArg;
@@ -2092,7 +2128,7 @@ mod tests {
         for named in super::PROFILES {
             let mut tally = Tally::new(&compressors, named, &HeuristicEstimator);
             feed_results(&mut tally, &inputs);
-            let total = tally.sum(|_| true);
+            let total = sum(&tally.tools);
             let classes = &total.classes;
             let not_shorter = sum_counts(classes.not_shorter.values());
             let replaced = sum_counts(classes.replaced.values());
@@ -2278,12 +2314,58 @@ mod tests {
         let names: Vec<(&str, u64)> = servers.iter().map(|(s, t, _)| (*s, *t)).collect();
         // Sorted by tokens before: "a" holds two tables, "" one, "b" a short text.
         assert_eq!(names, [("a", 2), ("", 1), ("b", 1)]);
-        let mut sum = Row::default();
+        let mut by_server = Row::default();
         for (_, _, row) in &servers {
-            sum.merge(row);
+            by_server.merge(row);
         }
-        assert_eq!(sum, tally.sum(hook_matches));
-        assert_ne!(sum, tally.sum(|_| true), "Bash is in no server");
+        assert_eq!(by_server, sum(&tally.hooked));
+        assert_ne!(by_server, sum(&tally.tools), "Bash is in no server");
+    }
+
+    /// Claude Code hands a failed call to `PostToolUseFailure`, never to the hook: the
+    /// result is in its tool's row and in the total, and on no part of the hook's side.
+    #[test]
+    fn a_failed_result_is_measured_and_not_on_the_hook_side() {
+        let failed = |id: &str| {
+            result(id, TABLE).replacen(
+                r#""type":"tool_result","#,
+                r#""type":"tool_result","is_error":true,"#,
+                1,
+            )
+        };
+        assert!(failed("t").contains(r#""is_error":true"#));
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        feed(
+            &mut tally,
+            &[
+                assistant("r1", Some(("t1", "mcp__a__x"))),
+                result("t1", TABLE).replacen(
+                    r#""type":"tool_result","#,
+                    r#""type":"tool_result","is_error":false,"#,
+                    1,
+                ),
+                assistant("r2", Some(("t2", "mcp__a__x"))),
+                failed("t2"),
+                assistant("r3", Some(("t3", "mcp__b__y"))),
+                failed("t3"),
+                assistant("r4", Some(("t4", "Bash"))),
+                failed("t4"),
+                assistant("r5", None),
+            ],
+        );
+        assert_eq!(tally.failed_mcp, 2, "Bash is not hook-matched");
+        assert_eq!(tally.tools["mcp__a__x"].results, 2);
+        assert_eq!(tally.tools["mcp__b__y"].results, 1);
+        let total = sum(&tally.tools);
+        assert_eq!(total.results, 4);
+        assert_eq!(total.profiles.balanced.replaced, 4);
+        let hooked = sum(&tally.hooked);
+        assert_eq!(hooked.results, 1);
+        assert_eq!(hooked.before.total, est(TABLE));
+        assert_eq!(hooked.profiles.balanced.replaced, 1);
+        let servers: Vec<(&str, u64)> = tally.servers().iter().map(|(s, t, _)| (*s, *t)).collect();
+        assert_eq!(servers, [("a", 1)], "every call of b failed");
     }
 
     #[test]
