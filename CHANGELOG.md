@@ -163,7 +163,9 @@ Important fixes:
   `tokfold_core::decode` then refused the text with "a block is not followed by a line of
   JSON text", and `echo "$text"` on an untrimmed one failed with "a block header does not
   open with #". Both now decode to the same JSON as the exact text. A document cut before
-  its closing brackets is still refused, as JSON that does not parse. The decoder is newer
+  its closing brackets is still refused, as JSON that does not parse, and so is a trimmed
+  `grid` or `refs` rendering whose last cell is a number: its row has no closing bracket,
+  so `250` could be what is left of `2507`. The decoder is newer
   than `0.0.1`, which has no `expand --rendering`.
 - **`tokfold bench` counted a repeated result, and a copied transcript, again.** Claude
   Code can write one tool result into a file several times, and a resumed session's file
@@ -173,7 +175,9 @@ Important fixes:
   one gives 40.97%). A `tool_use_id` already measured in the file since the last
   compaction is now skipped and counted, as `repeatedResults` in `--json` and
   "repeated results skipped" in the text, and a request already met in another file
-  costs no result anything. A copied file still adds to the result and token counts.
+  costs no result anything. A copied file still adds to the result and token counts, and
+  a resumed session that went on is charged a new write for what it inherited when its
+  parent's file is read first.
   The 2026-11-26 figures under *Added* were measured before this. `0.0.1` has no `bench`.
 - **`tokfold bench` credited the hook with failed MCP calls.** Claude Code gives the hook
   a tool's result only when the call succeeded (its reference excepts hooks from managed

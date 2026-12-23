@@ -798,7 +798,10 @@ fn a_final_newline_trimmed_or_added_changes_nothing() {
             "#tkfd1 jsonl\n\n#2[\"a\"]\n+[1]\n+[2]\n",
             r#"[{"a":1},{"a":2}]"#,
         ),
-        ("#tkfd1 grid\n\n#2[a]\n+1\n+2\n", r#"[{"a":1},{"a":2}]"#),
+        (
+            "#tkfd1 grid\n\n#2[a]\n+1\n+\"x\"\n",
+            r#"[{"a":1},{"a":"x"}]"#,
+        ),
         (
             &format!("#tkfd1 refs\n{refs}"),
             r#"[{"a":"abcdef"},{"a":"abcdef"}]"#,
@@ -815,6 +818,75 @@ fn a_final_newline_trimmed_or_added_changes_nothing() {
                 continue;
             }
             assert_eq!(ok(text).1, json, "{text:?}");
+        }
+    }
+}
+
+/// A grid row has no closing bracket. One that ends in a number without its newline may
+/// have lost digits too, and the shorter number must not be returned as the value.
+#[test]
+fn a_grid_cut_in_or_after_its_last_number_is_refused() {
+    let refs = format!("#tkfd1 refs\n{REFS}$=[\"abcdef\"]\n\n#2[a,b]\n+\"$0\",1\n+\"$0\",-2507\n");
+    for rendering in ["#tkfd1 grid\n\n#2[a,b]\n+\"x\",1\n+\"y\",-2507\n", &refs] {
+        assert!(ok(rendering).1.ends_with("-2507}]"));
+        assert!(ok(&format!("{rendering}\n")).1.ends_with("-2507}]"));
+        for cut in 1..rendering.len() {
+            let text = &rendering[..rendering.len() - cut];
+            let _ = err(text);
+            if cut <= 4 {
+                assert_eq!(
+                    malformed(text),
+                    (
+                        text.len(),
+                        "the text ends in a number that may have been cut short"
+                    ),
+                    "{text:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A rendering cut anywhere is refused or decodes to the whole document, never to
+/// another value.
+#[test]
+fn a_cut_rendering_never_decodes_to_another_value() {
+    // `N` differs per row, or the column would be a constant kept in the header.
+    for last in [
+        "N",
+        "-1.N",
+        "1eN",
+        "\"n\\nN\"",
+        "[1,N]",
+        "{\"k\":N}",
+        "true",
+        "null",
+    ] {
+        let rows: Vec<String> = (0..12)
+            .map(|i| {
+                let v = last.replace('N', &(20 + i).to_string());
+                format!(r#"{{"id":{i},"name":"name-{i}","state":"open","v":{v}}}"#)
+            })
+            .collect();
+        // The same rows with the last value absent from the final one.
+        let mut sparse = rows.clone();
+        sparse.push(r#"{"id":12,"name":"name-12","state":"open"}"#.to_owned());
+        for input in [
+            format!("[{}]", rows.join(",")),
+            format!("[{}]", sparse.join(",")),
+            rows.join("\n"),
+        ] {
+            for profile in [Profile::Balanced, Profile::Aggressive] {
+                let compressor = Compressor::new(Config::builder().profile(profile).build());
+                let rendering = compressor.compress(input.as_bytes()).unwrap().rendering;
+                assert!(rendering.starts_with("#tkfd1 "), "{rendering}");
+                let whole = compressor.decode(rendering.as_bytes()).unwrap();
+                for end in (0..rendering.len()).filter(|&end| rendering.is_char_boundary(end)) {
+                    if let Ok(cut) = compressor.decode(&rendering.as_bytes()[..end]) {
+                        assert_eq!(cut, whole, "{:?}", &rendering[..end]);
+                    }
+                }
+            }
         }
     }
 }

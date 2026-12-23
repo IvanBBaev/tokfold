@@ -45,7 +45,9 @@
 //! * **Every rendering [`Compressor::compress`](crate::Compressor::compress) writes
 //!   decodes** to JSON semantically equal to its input (for JSON Lines, to the records
 //!   array), under the same [`Config`](crate::Config) limits. It still does when the
-//!   newline a rendering ends in was trimmed, or when one was added after its end.
+//!   newline a rendering ends in was trimmed, or when one was added after its end. One
+//!   trimmed text is refused: a `grid` or `refs` rendering whose last cell is a number,
+//!   because it looks the same as one that lost digits too.
 //! * **Every other text is an error or valid JSON within the limits.** The decoder
 //!   never panics, and what it returns always parses under the configured depth — one
 //!   level more for a records array, the level the array itself adds (an array from a
@@ -499,6 +501,7 @@ fn write_blocks<'a, R: Rows<'a>>(
         rows.header(list, list_at)?;
         out.raw("[")?;
         let mut n = 0usize;
+        let mut ending = header;
         while n < count {
             // The empty segment `split` yields after a final newline is the end of the
             // input, not a row: a block cut short there has fewer rows, whichever way
@@ -512,6 +515,7 @@ fn write_blocks<'a, R: Rows<'a>>(
                 out.raw(",")?;
             }
             rows.row(row, row_at, out)?;
+            ending = row;
             n += 1;
         }
         out.raw("]")?;
@@ -519,7 +523,18 @@ fn write_blocks<'a, R: Rows<'a>>(
         // so the rendering ends in a newline, and a caller that trims the text (a shell's
         // `$(…)` does) loses it. The missing line reads as the empty one. A document that
         // still needed its closing brackets is refused when the rebuilt JSON is parsed.
-        let (text_at, text) = take(&mut lines).unwrap_or((end, ""));
+        // A grid row has no closing bracket, so one that ends in a digit may have been cut
+        // inside its last number, and reading it would return a wrong value.
+        let (text_at, text) = match take(&mut lines) {
+            Some(line) => line,
+            None if ending.ends_with(|c: char| c.is_ascii_digit()) => {
+                return Err(malformed(
+                    end,
+                    "the text ends in a number that may have been cut short",
+                ));
+            }
+            None => (end, ""),
+        };
         json_text(text, text_at, out)?;
         count_blocks += 1;
     }

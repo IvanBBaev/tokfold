@@ -64,7 +64,8 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   Lines input the array of its records, each record as the rendering holds it. It is not byte-exact and checks no checksum, since
   a rendering carries none; only the archive gives the original bytes back. The newline
   a rendering ends in may be missing (a shell's `$(…)` trims it) or doubled (`echo`
-  adds one). A text it
+  adds one). It may not be missing after a `grid` or `refs` table whose last cell is a
+  number: that text is refused, since the number may have been cut short. A text it
   cannot decode exits `3` with the reason (`tokfold: cannot decode standard input as
   a rendering: unknown rendering tag "nope"`), and emits nothing.
   What `compress` prints for an input it *rejects* is that input unchanged, not a
@@ -140,8 +141,10 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   row and in the sum for all tools, and not in the `mcp__.*` sum, the servers or the
   hook's share; the report counts them (`failedMcpResults` in `--json`). It then
   prices the results against the bill the transcripts record: each request's usage is
-  taken once over the whole run (`requestId`, else `message.id`), so a copy of a
-  transcript adds results and no cost, cache writes, reads, input and output
+  taken once over the whole run (`requestId`, else `message.id`), so an exact copy of a
+  transcript adds results and no cost (a resumed session that went on is charged a new
+  write for the results it inherited when its parent's file is read first, and files are
+  read in path order), cache writes, reads, input and output
   are weighted 1.25 / 2 / 0.10 / 1 / 5 in base-input units, and a result written once
   and re-read on each later request until the next compaction costs `W + 0.10 × (N −
   1)` per token, where `W` is the bill's blended write multiplier and `N` the number

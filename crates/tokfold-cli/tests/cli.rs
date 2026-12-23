@@ -5844,9 +5844,6 @@ fn bench_json_breaks_the_ratio_down_by_class_server_and_profile() {
     );
 }
 
-/// The text report states its tokenizer and profile beside the numbers, names the
-/// tools, and prints no tool result, no message and no path inside the tree. Nothing is
-/// written into the tree.
 /// A failed MCP call never reaches the hook. Its result is in the tool's row and the
 /// total, out of every figure on the hook's side, and counted in both report forms.
 #[test]
@@ -5897,6 +5894,9 @@ fn bench_leaves_a_failed_mcp_result_out_of_the_hook_side() {
     );
 }
 
+/// The text report states its tokenizer and profile beside the numbers, names the
+/// tools, and prints no tool result, no message and no path inside the tree. Nothing is
+/// written into the tree.
 #[test]
 fn bench_text_states_its_configuration_and_prints_no_content() {
     let dir = bench_dir("bench_text");
