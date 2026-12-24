@@ -22,8 +22,9 @@
 #   deny        -- cargo deny --locked check (supply-chain policy)
 #   package     -- cargo package --workspace --locked
 #   launcher    -- node --test over the npm launcher (see that job)
-#   bench-tools -- node --test over the two benchmark harnesses under bench/,
-#                  then bench/ratio's committed results against a fresh build
+#   bench-tools -- node --test over the benchmark harnesses under bench/,
+#                  then bench/ratio's committed results against a fresh build,
+#                  and bench/cost's limit on how cost per byte grows
 #                  (see that job)
 #   fuzz        -- builds every cargo-fuzz target under fuzz/ on a pinned
 #                  nightly and runs each for 60 seconds, or for 600 seconds
@@ -665,10 +666,10 @@ jobs:
         run: node --test
 
   bench-tools:
-    # `bench/ratio` and `bench/comprehension` produce numbers this repo quotes,
-    # and their own tests ran nowhere but on a developer's machine. The tests
-    # drive both harnesses with fake `tokfold` and `claude` programs kept beside
-    # them, so they build no Rust, call no model and need no `npm install`.
+    # The harnesses under `bench/` produce numbers this repo quotes. Their tests
+    # drive `ratio` and `comprehension` with fake `tokfold` and `claude` programs
+    # kept beside them, and `cost` with a made-up counter, so they build no Rust,
+    # call no model and need no `npm install`.
     #
     # The job then builds tokfold and runs `bench/ratio/bench.mjs --check`, which
     # exits 1 when the numbers differ from the committed `expected.json`. A change
@@ -676,6 +677,10 @@ jobs:
     # `tiktoken` feature: `--check` refuses to compare tokfold's own estimate with
     # the committed `o200k` counts. The comprehension harness calls a model, so
     # only its tests run here.
+    #
+    # Last, `bench/cost/cost.mjs --check` counts instructions under valgrind at two
+    # input sizes and exits 1 when the cost per byte more than doubles. It compares
+    # the build with itself, so a new compiler does not move a committed number.
     #
     # One OS and one Node version, unlike `launcher`: these are repository tools
     # nobody installs, so no `engines` range is promised for them.
@@ -696,7 +701,7 @@ jobs:
       # Globs, so a new `*.test.mjs` file runs by virtue of existing. The fakes
       # in the same directories do not match them.
       - name: Benchmark harness tests (node --test)
-        run: node --test bench/ratio/tests/*.test.mjs bench/comprehension/tests/*.test.mjs
+        run: node --test bench/ratio/tests/*.test.mjs bench/comprehension/tests/*.test.mjs bench/cost/tests/*.test.mjs
 
       - name: Install Rust stable
         run: |
@@ -713,6 +718,16 @@ jobs:
 
       - name: Compare the committed ratios with this build
         run: node bench/ratio/bench.mjs --check
+
+      - name: Install valgrind
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends valgrind
+          valgrind --version
+
+      - name: Check that cost per byte does not double from 100 KB to 800 KB
+        run: node bench/cost/cost.mjs --check
 
   fuzz:
     # Builds every cargo-fuzz target under `fuzz/` and runs each one for

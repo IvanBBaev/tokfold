@@ -37,7 +37,8 @@ The output has no timestamp: the same binary and checkout give the same bytes.
 - **There is no headline number.** An average would only describe the mix of
   documents chosen for the corpus.
 - **There are no latency numbers.** They depend on the machine, so they could not be
-  checked against a committed file.
+  checked against a committed file. [`bench/cost`](../cost/README.md) counts CPU
+  instructions per input byte instead.
 - **Fewer tokens is not better understanding.** `bench/comprehension` tests whether
   models read the renderings.
 

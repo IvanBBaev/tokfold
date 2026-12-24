@@ -996,6 +996,9 @@ Important fixes:
 
 ### Added
 
+- **A cost benchmark, `bench/cost`.** It counts the CPU instructions `compress` and
+  `expand` execute per input byte, on documents of 100 KB and 800 KB. CI runs its
+  `--check`, which fails when a cost per byte more than doubles between the two sizes.
 - **A description of both formats, `crates/tokfold-core/FORMAT.md`.** It covers the
   renderings and the archive, for someone writing a reader in another language.
   `tests/format_doc.rs` reads the examples from the page, compares them with what the

@@ -267,7 +267,9 @@ none does in this corpus.
 There is no headline number: an average would only describe the mix of documents
 chosen. The corpus is synthetic, so its ratios say nothing about your workload;
 `tokfold bench` measures that. `o200k` is a GPT vocabulary, not Claude's. Latency is
-not reported, because it depends on the machine.
+not reported, because it depends on the machine. [`bench/cost/`](bench/cost/README.md)
+counts CPU instructions per input byte instead, and CI fails if that cost more
+than doubles from its 100 KB documents to its 800 KB ones.
 
 ---
 
