@@ -220,8 +220,9 @@ Important fixes:
   asserts on that.
 - **No CI job ran the tests of `bench/ratio` and `bench/comprehension`.** A `bench-tools`
   job in `ci.yml` now runs both suites on Node 22. They use fake `tokfold` and `claude`
-  programs, so the job builds no Rust and calls no model; `bench.mjs --check`, which
-  compares the committed ratios with a real build, stays manual.
+  programs and call no model. The same job then builds `tokfold-cli` with the `tiktoken`
+  feature and runs `bench.mjs --check`, which compares the committed ratios with that
+  build, so a change that moves them fails until `expected.json` is updated.
 - **No gate checked the formatting of the `fuzz/` workspace, and two of its targets
   were not formatted.** `fuzz/` is its own cargo workspace and not a member of the root
   one, so `ci.yml`'s `cargo fmt --all --check` never reaches it. `decode.rs` and

@@ -22,7 +22,8 @@
 #   deny        -- cargo deny --locked check (supply-chain policy)
 #   package     -- cargo package --workspace --locked
 #   launcher    -- node --test over the npm launcher (see that job)
-#   bench-tools -- node --test over the two benchmark harnesses under bench/
+#   bench-tools -- node --test over the two benchmark harnesses under bench/,
+#                  then bench/ratio's committed results against a fresh build
 #                  (see that job)
 #   fuzz        -- builds every cargo-fuzz target under fuzz/ on a pinned
 #                  nightly and runs each for 60 seconds, or for 600 seconds
@@ -124,7 +125,7 @@
 #
 #   grep -n 'cargo ' .github/workflows/ci.yml | grep -v '#' | grep -v 'Cache cargo'
 #
-# which lists 18 invocations today, and again with `| grep -v -- --locked`, which
+# which lists 19 invocations today, and again with `| grep -v -- --locked`, which
 # leaves those six. Two of them are outside the rule: the two `cargo fmt` checks
 # never touch the graph, so they have no graph to lock (the `fuzz/` one passes
 # offline with an empty CARGO_HOME). The other four cannot take
@@ -667,10 +668,14 @@ jobs:
     # `bench/ratio` and `bench/comprehension` produce numbers this repo quotes,
     # and their own tests ran nowhere but on a developer's machine. The tests
     # drive both harnesses with fake `tokfold` and `claude` programs kept beside
-    # them, so this job builds no Rust, calls no model and needs no `npm install`.
+    # them, so they build no Rust, call no model and need no `npm install`.
     #
-    # It does not check the committed ratios: `bench/ratio/bench.mjs --check`
-    # needs a built tokfold and stays a manual step (see its README).
+    # The job then builds tokfold and runs `bench/ratio/bench.mjs --check`, which
+    # exits 1 when the numbers differ from the committed `expected.json`. A change
+    # that moves a ratio has to commit the new numbers with it. The build needs the
+    # `tiktoken` feature: `--check` refuses to compare tokfold's own estimate with
+    # the committed `o200k` counts. The comprehension harness calls a model, so
+    # only its tests run here.
     #
     # One OS and one Node version, unlike `launcher`: these are repository tools
     # nobody installs, so no `engines` range is promised for them.
@@ -692,6 +697,22 @@ jobs:
       # in the same directories do not match them.
       - name: Benchmark harness tests (node --test)
         run: node --test bench/ratio/tests/*.test.mjs bench/comprehension/tests/*.test.mjs
+
+      - name: Install Rust stable
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          rustc --version
+
+      - name: Cache cargo build artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Build tokfold with the o200k tokenizer
+        run: cargo build --release -p tokfold-cli --features tiktoken --locked
+
+      - name: Compare the committed ratios with this build
+        run: node bench/ratio/bench.mjs --check
 
   fuzz:
     # Builds every cargo-fuzz target under `fuzz/` and runs each one for

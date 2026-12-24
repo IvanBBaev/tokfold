@@ -12,6 +12,9 @@ node bench/ratio/bench.mjs            # print the tables, write target/ratio/
 node bench/ratio/bench.mjs --check    # also compare with expected.json; exit 1 on drift
 ```
 
+CI's `bench-tools` job runs the `--check` form on every push and pull request, so a
+change that moves a number has to commit the new `expected.json` with it.
+
 It needs Node 18.3 or later and no packages. `--help` lists every option.
 
 A run writes the following to `--out` (default `target/ratio/`, ignored by git):
