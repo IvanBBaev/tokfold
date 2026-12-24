@@ -432,8 +432,9 @@ impl Server {
     /// every method to it before dispatch, `initialize` included: a handshake carrying
     /// an unsupported revision in `_meta` is answered with `-32022` and never reaches
     /// this function. Nothing sends both fields today — they belong to different eras —
-    /// so the combination is documented rather than special-cased; whether `initialize`
-    /// should be exempt from the modern check is a contract question, not a defect.
+    /// so the combination is documented rather than special-cased. `initialize` is not
+    /// exempt: the client declared a revision this server does not speak, and `-32022`
+    /// with the supported list tells it so before a session exists.
     ///
     /// The fallback is the newest *legacy* revision, not the newest revision outright.
     /// A client that opens with `initialize` has proved it speaks the handshake, and

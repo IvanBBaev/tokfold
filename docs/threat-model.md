@@ -457,7 +457,10 @@ input as a rejected document and clear the stale archive beside it.
   unreleased: `0.0.1` and `0.0.2` leave the mode to the umask, so under `022` they write
   an archive any local user can read.
 - The archive write is not atomic (no temporary file and `rename`). An interrupted
-  overwrite can leave a truncated file where a good archive was. `expand` refuses a
+  overwrite can leave a truncated file where a good archive was. Kept on purpose: a
+  `rename` would replace a symlink or a hard link instead of writing through it, drop the
+  existing file's mode and owner, need write access to the directory and be impossible
+  for `/dev/fd/N`, all to save an archive this run was told to replace. `expand` refuses a
   truncated archive rather than decoding it wrongly, and the offset it names is
   usually the first byte of the field that came up short — but not always, and not
   always where the cut fell either. Measured against a release build of commit
@@ -518,16 +521,15 @@ input as a rejected document and clear the stale archive beside it.
 ## Known limitations and open issues
 
 These are known, measured and **not fixed**. Most are one of two things: a change of
-behaviour on a binary already published, or a wire-contract question for the project
-owner. Two are neither: they are limitations of the runtime the npm launcher sits on,
-no owner decision is pending on either, and both are in *Process and platform*. A
+behaviour on a binary already published, or a wire-contract question. No decision is
+pending on any of them: each was settled by 2026-12-24 as its entry describes. Two are
+neither: they are limitations of the runtime the npm launcher sits on, and both are in
+*Process and platform*. A
 signal Node cannot name arrives as the same `exit(0, null)` Node reports for a clean
 exit, so the launcher has nothing to tell the two apart by; and the Node 18 hang
 reproduces with a plain Node script starting `/bin/sleep` and no tokfold at all.
-Whether either could be worked around was not measured. Until 2026-10-14 this
-paragraph offered the first two as an exhaustive pair and called every entry
-deliberate, which made those two read as held pending an owner decision. They are
-listed so that nobody mistakes any of them for an undiscovered defect.
+Whether either could be worked around was not measured. They are listed so that nobody
+mistakes any of them for an undiscovered defect.
 
 ### MCP transport and protocol
 
@@ -602,9 +604,8 @@ listed so that nobody mistakes any of them for an undiscovered defect.
   naming the modern revision there would promise handshake semantics the server does
   not implement. What `params._meta` selects is the revision the *per-request*
   checks run under, and that check does fire — a `ping` declaring `1999-01-01` in
-  `_meta` was answered `-32022` (measured). Whether
-  `initialize` should be held to the modern check is an open contract question
-  (rustdoc of `Server::initialize` in `server.rs`).
+  `_meta` was answered `-32022` (measured). `initialize` is held to that check too, on
+  purpose (rustdoc of `Server::initialize` in `server.rs`).
 
 ### Engine and output
 
@@ -619,7 +620,8 @@ listed so that nobody mistakes any of them for an undiscovered defect.
   real tokenizer, which no change to the frame addresses; `tokfold stats --tokenizer`
   and `tokfold hook --tokenizer` measure it.
 - **F6.** E2 can hoist a `never_compress`-protected key, and the E5 grid a protected
-  key or constant value (see *Semantic integrity*).
+  key or constant value (see *Semantic integrity*). Kept on purpose: the copies are
+  byte-identical (`never_compress` module docs).
 - **E2 shape interning by hash** (see *Semantic integrity*).
 - **Forged archives** decode successfully (see *Integrity of reconstruction*).
 
@@ -666,7 +668,9 @@ listed so that nobody mistakes any of them for an undiscovered defect.
   30-second bound in two of three runs, where Node 20 and 22 passed all 76. It
   reproduces with a plain Node script starting `/bin/sleep` and no tokfold at all.
   Node 18 is this package's `engines` floor, and the only Node 18 CI leg is Linux
-  (`.github/workflows/ci.yml`), so CI cannot see it. Whether the published `0.0.1`
+  (`.github/workflows/ci.yml`), so CI cannot see it. The floor stays at 18: raising it
+  would warn or stop every Node 18 user, Linux included, for a hang seen only on macOS
+  after a signal death. Whether the published `0.0.1`
   launcher hangs too was not measured.
 
 ## Where this document can go stale

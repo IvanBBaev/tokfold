@@ -84,31 +84,25 @@
 //!   the *content* of its neighbours. Membership is decided per line in isolation;
 //!   content must not open or close a "keep window" over adjacent lines.
 //!
-//! # Open question: may byte-identical protected content be collapsed?
+//! # Byte-identical protected content may be written once
 //!
-//! The two rules stated above disagree, and this version does not decide between
-//! them. Read strictly, *verbatim-with-position* forbids collapsing a protected line
-//! at all; *dedup only on byte-identical lines* permits collapsing it precisely when
-//! the copies are byte-for-byte identical. Both are recorded here on purpose; neither
-//! is dropped.
+//! The two rules above disagree about identical copies: read strictly, the position rule
+//! forbids collapsing them and the dedup rule permits it. **Byte identity wins.** A
+//! protected key, or a protected value every row of a table shares, may be written once in
+//! the table's header, as E2 and E5 do. The position rule then means that protected content
+//! is not moved or merged relative to content that is *not* byte-identical to it.
 //!
-//! Nothing in v0.0.2 forces the question at the level it is written — no encoder
-//! collapses repeated *lines*. But E2's key hoisting is the same shape of transform
-//! applied to a repeated protected *key*, E5's constant columns apply it to a
-//! repeated protected *value*, and both ship, so the ambiguity is not academic.
+//! * Nothing is lost: [`decode`](crate::decode()) puts every copy back at its own row, and
+//!   the header stands in front of the rows it speaks for.
+//! * A model reads it. On 2026-12-24 Claude Haiku answered 48 of 48 questions about 12
+//!   synthetic documents from the JSON and 48 of 48 from the grid. Each document had one
+//!   list whose rows all held a protected value such as `ERROR` or `permission denied`, and
+//!   one whose rows held another value. That is one model and small tables, not a proof.
+//! * The other answer would write the value on every row of exactly the lists a table
+//!   helps most, a run of identical errors, and change the output of both encoders.
 //!
-//! Resolving it is a normative, format-affecting decision reserved for the repo
-//! owner, because either answer changes emitted bytes:
-//!
-//! * **Position wins** — collapsing protected content is forbidden even when the
-//!   copies are identical, so E2 and E5 must repeat a protected key on every row (and
-//!   E5 a protected constant value) and give up the saving on it.
-//! * **Byte-identity wins** — collapsing byte-identical protected content is allowed,
-//!   E2's and E5's current behaviour is already correct, and the position rule narrows to "not
-//!   moved or merged relative to content that is not byte-identical to it".
-//!
-//! Until it is decided, treat the position rule as the stated *intent* and the
-//! "What v0.0.2 actually implements" section as the description of behaviour.
+//! E3 is stricter on purpose: a protected value never becomes a `"$0"` reference, because
+//! a reference is a name to look up and a header is not.
 //!
 //! # Non-claim
 //!

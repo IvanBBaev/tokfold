@@ -31,9 +31,8 @@
 //! the table header instead of being repeated on every plain row. A protected string
 //! occurring among those hoisted *keys* is therefore written once, at the header,
 //! rather than at each element's position; deviating rows are self-describing and
-//! still spell out their own keys. Whether the verbatim-with-position rule ought to
-//! forbid that is an open, format-affecting question recorded in
-//! [`never_compress`](crate::never_compress) and deliberately not settled here.
+//! still spell out their own keys. [`never_compress`](crate::never_compress) allows that,
+//! because the copies are byte-identical, and says why.
 //!
 //! # Body grammar (what [`render`] returns; the caller adds the `tbl` sentinel)
 //!

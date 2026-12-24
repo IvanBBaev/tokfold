@@ -58,6 +58,8 @@ only timezone in which the release timestamps can be checked against anything.
   out as the argument and is then shown the archive too. The replies are unchanged.
 - The open questions about the MCP replies are settled as they are: the error codes for
   "too large", `compressed: true` for JSON with nothing to save, and no `outputSchema`.
+- The `never_compress` rules now say that identical protected values may be written once,
+  in a table's header. The encoders already did that; no output changes.
 
 ### Fixed
 

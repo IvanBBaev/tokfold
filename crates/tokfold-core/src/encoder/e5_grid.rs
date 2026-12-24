@@ -35,9 +35,8 @@
 //! reordering. E5 moves more than E2 does, though. A constant column's value is
 //! written once, in the header, instead of at each row, and a flattened key is
 //! written once, as a path segment. A protected string among those values or keys
-//! therefore appears once, at the header. The verbatim-with-position question E2's
-//! docs record for hoisted keys applies here to constant values too, and is not
-//! settled here either. `never_compress` is a fidelity safeguard; nothing in this
+//! therefore appears once, at the header. `never_compress` allows that, because the
+//! copies are byte-identical, and says why. It is a fidelity safeguard; nothing in this
 //! module treats it as anything else.
 //!
 //! # Body grammar (what [`render`] returns; the caller adds the `grid` sentinel)
