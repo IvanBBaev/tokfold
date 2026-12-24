@@ -37,6 +37,13 @@ description says this too; it is a limitation of the current wire shape, not a b
 such a client. `tokfold_decompress` is unaffected: it puts the restored text in both
 blocks.
 
+**Do not have a model call `tokfold_compress` to save tokens.** The tools are for a program
+that builds prompts. A model has to write the whole text out as the argument, and Claude
+Code 2.1.357 then shows it `structuredContent`, archive included, instead of `content`: on
+2026-12-24 a 318-byte text came back to the model as 938 characters. In Claude Code use
+[`tokfold hook`](../tokfold-cli/README.md#using-it-as-a-claude-code-hook), which replaces a
+tool's result before the model sees it.
+
 ## Quickstart
 
 The server is **experimental**: unhardened, unaudited, and outside the reversibility
@@ -190,8 +197,8 @@ header columns as bare names and its rows as bare cells, in `content` and in
 reply 3 shrinks from 527 to 518 bytes and reply 4 from 1 502 to 1 434. Replies 1
 and 2 differ, beyond the version, only in the `instructions` text, the `tokfold_compress` description and the
 `profile` argument's description (which both `tokfold_compress` and `tokfold_estimate`
-carry), all reworded since that release. The first reply's line is 1 089 bytes longer
-(761 → 1 850) and the second 110 (2 411 → 2 521); the `profile` rewording is the same
+carry), all reworded since that release. The first reply's line is 1 300 bytes longer
+(761 → 2 061) and the second 110 (2 411 → 2 521); the `profile` rewording is the same
 75 bytes wide as the text it replaced, so it changes the second line's bytes without
 changing its width.
 
@@ -226,9 +233,9 @@ and 4. On 2026-12-23 the seven lines were replayed through a debug build of comm
 arm64: 761, 2 411, 527, 1 502, 921 and 386 bytes against 1 655, 2 521, 522, 1 436, 921
 and 386, and the decoded replies differing in the strings and `stats` fields named above
 and nowhere else. That run predates the sentences in the `instructions` text about
-`tokfold_decompress` refusing an archive, which take the first line from 1 655 to 1 850
-bytes, and the new estimator, which takes the third from 522 to 518 and the fourth from
-1 436 to 1 434; `tests/quickstart.rs` pins the width of every line. The
+`tokfold_decompress` refusing an archive and about who the tools are for, which take the
+first line from 1 655 to 1 850 and then to 2 061 bytes, and the new estimator, which takes
+the third from 522 to 518 and the fourth from 1 436 to 1 434; `tests/quickstart.rs` pins the width of every line. The
 other four platform packages were not run, and for them this is reasoning rather than
 measurement. No reply text here is platform-conditional:
 `tokfold-core` carries no `cfg(unix)`, `cfg(windows)` or `cfg(target_os)` in its source
@@ -269,7 +276,8 @@ newest handshake-era version it serves.
   larger call is answered with the JSON-RPC error `-32602` rather than a
   `compressed: false` result. JSON with nothing to save comes back with
   `compressed: true`, encoder `passthrough`, and the input verbatim as its
-  `rendering`, with no sentinel line.
+  `rendering`, with no sentinel line: `compressed` says that the engine took the input
+  and an archive exists, and `stats.encoder` whether anything was saved.
 - **`tokfold_decompress`** — argument `archive`, the base64 string from
   `tokfold_compress`. Returns the original text in both `content` and
   `structuredContent.text`. A failure is a tool error (`isError: true`) carrying
@@ -343,10 +351,12 @@ newest handshake-era version it serves.
 - **One request at a time.** Requests are answered in order, each reply written
   before the next line is read.
 - **Experimental** means: no security review has been done, the wire shape may
-  change between releases, the reversibility guarantees of `tokfold-core` do not
-  extend to the server, and several protocol-contract questions are open (for
-  example, which error code a "too large" refusal should carry). Nothing here is
-  production-ready.
+  change between releases, and the reversibility guarantees of `tokfold-core` do not
+  extend to the server. Nothing here is production-ready. The label stays until someone
+  outside the project has reviewed the server's security.
+- **Codes for size.** A line over the limit is refused with `-32600` and a reply over it
+  with `-32602`, as in `0.0.1`. MCP defines no code for "too large"; the message names the
+  limit.
 
 ### 6. Troubleshooting
 

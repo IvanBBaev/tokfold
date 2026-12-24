@@ -300,7 +300,9 @@ impl Response {
 ///
 /// The specification partitions the implementation-defined range against new codes:
 /// `-32000`..`-32019` is grandfathered and `-32020`..`-32099` belongs to the
-/// specification itself, so this has to be one of the base JSON-RPC codes.
+/// specification itself. It does allow a private code outside `-32768`..`-32000`, but no
+/// client would know what one means, and `0.0.1` clients already see this code. So it is
+/// one of the base JSON-RPC codes.
 /// [`INVALID_PARAMS`](crate::protocol::error_code::INVALID_PARAMS) is the one that is
 /// true: the envelope was valid, the method exists, and nothing inside the server went
 /// wrong — what cannot be served is the *size of what the parameters asked for*. It is

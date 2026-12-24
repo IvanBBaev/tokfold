@@ -1632,6 +1632,11 @@ fn warn(args: fmt::Arguments<'_>) {
 
 /// Write `bytes` to `path`, replacing any existing file.
 ///
+/// On Unix a file this creates is asked for mode `0600`, which the umask can only narrow:
+/// the bytes are the input's own, and the input may be a file only its owner can read. An
+/// existing file keeps its mode, so a caller that wants to share the archive creates the
+/// file, or changes its mode, once.
+///
 /// A path that already exists and is neither a regular file nor a directory is refused
 /// before anything is opened, which is the same classification — and the same reason —
 /// that [`inspect_archive_slot`] applies on the rejected path. Opening a FIFO for
@@ -1662,14 +1667,14 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
         }
     }
     let context = || format!("writing archive to {}", path.display());
-    let mut file = open_for_writing(
-        path,
-        fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true),
-    )
-    .with_context(context)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = open_for_writing(path, &options).with_context(context)?;
     // An open that truncates does not always empty the file. On macOS `/dev/fd/N`
     // (and `/dev/stdout`, `/dev/stderr`) duplicates the descriptor instead of opening
     // the file: the truncation is ignored and the descriptor's offset and append mode
@@ -2140,7 +2145,8 @@ struct CompressArgs {
     /// encoded, not obfuscated -- so it is exactly as sensitive as the input it came
     /// from, and larger than it by exactly that header: the saving is in tokens, on
     /// stdout, never on disk. Choose its path with the care you would give the
-    /// input's own.
+    /// input's own. On Unix a new archive is readable by its owner only (mode 0600); an
+    /// existing file keeps its mode.
     #[arg(long, value_name = "PATH")]
     archive: Option<PathBuf>,
 

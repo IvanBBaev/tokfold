@@ -127,7 +127,7 @@ has been published or measured (checked 2026-12-24).
   the suite binary through `std::env::current_exe()`. Two of those four names are
   bare, so `std::process::Command` searches `PATH` for them at run time, and the
   two spellings of the shell are not interchangeable. Under `PATH=/nonexistent` the
-  suite binary fails `a_new_archives_mode_is_what_the_umask_leaves` with a
+  suite binary fails `a_new_archive_is_its_owners_alone_and_an_existing_one_keeps_its_mode` with a
   `NotFound` panic and exits `101`, while
   `a_short_file_behind_a_read_only_descriptor_is_reported_like_a_long_one`, which
   spawns `/bin/sh`, passes unchanged; the two `mkfifo` tests take a third course and
@@ -462,17 +462,15 @@ has been published or measured (checked 2026-12-24).
   that path resolves to*: both the write and the deletion of a stale archive follow a
   symlink at that path to its target. tokfold does open one other file of its own, the
   `--input` path, and only reads it (*What the CLI reads*).
-  - It opens the path with `write`, `create` and `truncate`, and sets no permissions,
-    so a new archive gets your process umask's default mode. Measured on macOS: under
-    umask `022` a new archive is `0644`, which other local users can read; under
-    umask `077` it is `0600`.
+  - On Unix a new archive is asked for mode `0600`, which the umask can only narrow, so
+    other local users cannot read it. This is unreleased: `0.0.1` and `0.0.2` leave the
+    mode to the umask, and under `022` that is `0644`. On Windows nothing is set.
   - An existing file keeps its mode when it is overwritten: a file at `0666` stayed
-    `0666` under umask `077`.
-  - If the archive must be private, set a restrictive umask (`umask 077`) or create
-    the file with the mode you want before the first run. The same applies to a file
-    you redirect standard output into, which gets the same mode from the same umask:
-    measured under `022`, `077` and `000`, both files came out `0644`, `0600` and
-    `0666`.
+    `0666` under umask `077`. To share an archive, create the file with the mode you want
+    before the first run, or change it afterwards.
+  - A file you redirect standard output into gets its mode from your shell's umask:
+    measured under `022`, `077` and `000`, it came out `0644`, `0600` and `0666`. If it
+    must be private, set `umask 077` first.
 - **One deletion.** When `compress` rejects its input and passes it through, it
   deletes a previous archive at the `--archive` path, so that a stale archive cannot
   be mistaken for this run's. It does this only if the path is a regular file that
@@ -844,26 +842,11 @@ It locates the native binary for your platform and runs it.
 Each statement above about what the code *does* names the code that makes it true,
 the measurement that showed it, or a section of this document that names one of those
 — the same rule the header states, and it is worth stating twice only if both say the
-same thing. Until 2026-10-10 this one dropped the "or the measurement" half, which
-made it the stricter of two rules the document gave for itself, and under it the two
-archive-mode bullets under *What the CLI writes* read as violations: `write_file` sets
-no permissions, so no crate's `src` holds `0644`, `0600` or `0666` —
-`grep -rnE '0o?(644|600|666)' crates/*/src` returns nothing, and the control that the
-glob reaches anything at all is `MAGIC`, which it finds in three files — and only the
-measurement beside them does. A change to a named place can falsify a sentence here.
+same thing. A change to a named place can falsify a sentence here.
 
-Two sentences of this section were false from the day `166873f` wrote them,
-2026-10-10. One said a `git grep` found none of the three "in any crate's `src` or
-`tests`". The same glob run over `crates/*/tests` returns six lines, all in
-`crates/tokfold-cli/tests/cli.rs`: the literals `0o644`, `0o600` and `0o666` inside
-`a_new_archives_mode_is_what_the_umask_leaves`, and the bare spelling this document
-uses in that test's own rustdoc. Either spelling alone misses the other, which is how
-the sweep came back empty. The other sentence said only the network ban on
-dependencies is checked mechanically, three commits after `6d6659e` added that test,
-which pins all three archive figures inside `cargo test --workspace`. What holds of
-the ban is narrower: it is the one statement above marked **enforced** and the one
+The network ban on dependencies is the one statement above marked **enforced** and the one
 with a gate that exists for it — `deny.toml`'s `[bans]` list, run by the `deny` job in
-`.github/workflows/ci.yml` — while the umask figures are pinned by a test answering
+`.github/workflows/ci.yml` — while the archive modes are pinned by a test answering
 for a claim in [`threat-model.md`](threat-model.md), not for this file. No check
 anywhere compares a sentence here with the fact behind it, because nothing in the
 build reads this document: `git grep 'privacy\.md' -- crates .github fuzz Cargo.toml`

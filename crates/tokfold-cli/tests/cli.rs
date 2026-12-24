@@ -4997,50 +4997,21 @@ fn a_symlink_aimed_at_a_fifo_is_refused_by_the_write_path() {
     );
 }
 
-/// A new archive's mode is whatever the umask leaves, and an overwrite keeps the
-/// file's own — a permissions claim `docs/threat-model.md` makes and nothing held.
+/// A new archive is asked for mode `0600` whatever the input's mode is, and an overwrite
+/// keeps the file's own: *Archive path handling* in `docs/threat-model.md`.
 ///
-/// `write_file` passes no mode to `OpenOptions`, so `create` applies the process
-/// umask. The threat model's *Archive path handling* section gives three figures for
-/// that and calls the result the user's responsibility; no test asserted any of them,
-/// and no test in this file reads a produced file's mode at all — the eight
-/// `set_permissions` calls here all *write* a mode on a fixture. Driving it needs a
-/// umask, which std cannot set, so each pass runs under `sh -c 'umask N; …'` rather
-/// than taking a dependency for it. Measured 2026-10-10 against `cargo build
-/// --release --workspace --all-features` (SHA-1 `ca2cfc4a…`, which commit `166873f`
-/// builds — measured 2026-10-14): `022` gives `0644`,
-/// `077` gives `0600`, and `000` gives `0666` — world-*writable*, the member the
-/// bullet did not name — while an overwrite re-applies nothing, so a pre-existing
-/// `0666` file stays `0666` even under `077`.
-///
-/// The input is narrowed to `0600` first, so the `022` pass exhibits the case the
-/// threat model describes: a `0600` document copied verbatim into a `0644` archive
-/// is the whole of what *another local user on the same machine* (A6) reaches
-/// there. Until 2026-10-15 the input kept whatever this suite's umask gave it,
-/// which under the usual `022` is the `0644` the first pass already expects of the
-/// archive, so no pass widened anything and that case was absent from the file.
-/// What refutes a *copied* mode is not the narrowing and held without it: three
-/// umasks give three archive modes while the input's own mode never moves, and a
-/// copy would give one mode for all three. No single pass refutes it -- under `077`
-/// the archive's `0600` equals the narrowed input's mode -- so that assertion is
-/// over the set, and the narrowing is what makes the per-pass figures a claim about
-/// the input too. `cfg(unix)` because `PermissionsExt` does not compile off Unix, and
-/// a umask and an octal mode are POSIX notions in any case.
+/// std cannot set a umask, so each pass runs under `sh -c 'umask N; …'`. `cfg(unix)`
+/// because `PermissionsExt` does not compile off Unix.
 #[cfg(unix)]
 #[test]
-fn a_new_archives_mode_is_what_the_umask_leaves() {
+fn a_new_archive_is_its_owners_alone_and_an_existing_one_keeps_its_mode() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = scratch_dir("archive_umask");
     let input = dir.join("good.json");
     fs::write(&input, COMPRESSIBLE_JSON).expect("write the compressible input");
-    // The archive's mode comes from the umask and not from the input's, and narrowing
-    // the input is what makes the figures below say so. Left at what this suite's own
-    // umask gives, the input is `0644` under the usual `022` -- the mode the first pass
-    // already expects of the archive -- so no pass would exhibit the widening the
-    // threat model describes.
-    fs::set_permissions(&input, fs::Permissions::from_mode(0o600))
-        .expect("narrow the input the archive must not copy");
+    // Wider than the archive must be, so that a copied mode would show.
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o644)).expect("widen the input");
 
     let quote = |path: &Path| {
         let text = path_str(path).to_string();
@@ -5074,8 +5045,13 @@ fn a_new_archives_mode_is_what_the_umask_leaves() {
             & 0o777
     };
 
-    let mut observed = Vec::new();
-    for (umask, expected) in [("022", 0o644), ("077", 0o600), ("000", 0o666)] {
+    // The umask can only narrow the mode asked for: `277` leaves the owner no write bit.
+    for (umask, expected) in [
+        ("022", 0o600),
+        ("077", 0o600),
+        ("000", 0o600),
+        ("277", 0o400),
+    ] {
         let archive = dir.join(format!("u{umask}.tkfd"));
         let out = drive(umask, &archive);
         assert!(
@@ -5083,30 +5059,8 @@ fn a_new_archives_mode_is_what_the_umask_leaves() {
             "umask {umask}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_eq!(
-            mode_of(&archive),
-            expected,
-            "a new archive under umask {umask} carries the mode the umask leaves"
-        );
-        assert_eq!(
-            mode_of(&input),
-            0o600,
-            "umask {umask}: the pass must leave the input's own mode alone, or the \
-             comparison below says nothing"
-        );
-        observed.push(mode_of(&archive));
+        assert_eq!(mode_of(&archive), expected, "umask {umask}");
     }
-    // The archive's mode is the umask's and not the input's. Per pass that is not
-    // visible -- under `077` the archive's `0600` is the narrowed input's mode as well
-    // -- so the claim lives in the set: a copied mode would be one value for all three
-    // passes, and these are three, while the input never moved off `0600`.
-    observed.sort_unstable();
-    observed.dedup();
-    assert_eq!(
-        (observed.len(), mode_of(&input)),
-        (3, 0o600),
-        "three umasks must give three archive modes while the input keeps its own"
-    );
 
     let existing = dir.join("existing.tkfd");
     fs::write(&existing, b"").expect("create the file the pass will overwrite");

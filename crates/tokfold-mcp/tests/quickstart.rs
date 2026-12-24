@@ -274,7 +274,7 @@ fn the_quoted_replies_anchor_only_part_of_what_they_quote() {
     // coverage this file provides can never shrink unnoticed. The `tools/list` reply is
     // the one to look at -- the widest reply is the least anchored, at 205 bytes of 2521.
     const COVERAGE: [(usize, usize, usize); 6] = [
-        (3, 214, 1850),
+        (3, 214, 2061),
         (5, 205, 2521),
         (2, 443, 518),
         (6, 287, 1434),
@@ -313,11 +313,11 @@ fn the_quoted_replies_anchor_only_part_of_what_they_quote() {
         anchored_total += held;
         actual_total += actual;
     }
-    assert_eq!((anchored_total, actual_total), (1670, 7630));
+    assert_eq!((anchored_total, actual_total), (1670, 7841));
     // The rows that reach the loop inside `matches_trimmed`, rather than only its prefix
     // and suffix check. Derived here so that no comment has to carry the count.
     assert_eq!(past_the_loop, 4, "quotes with more than two pieces");
-    // Stated as the inequality rather than as "21.9%", so that the assertion says what it
+    // Stated as the inequality rather than as "21.3%", so that the assertion says what it
     // means when a row moves: under a quarter of what the server emits in reply is held
     // down. It is the replies' share and not the file's -- the session block is served
     // line by line and the rendering block is compared whole.

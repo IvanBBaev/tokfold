@@ -521,7 +521,9 @@ unaudited. It shipped in `0.0.1` in that state and is unchanged in that respect 
 rather than held back — hardening is a milestone still owed, not one either version passed.
 Reserved but **not implemented** in v0.0.2: Hugging Face tokenizer
 backends, language bindings, and the MCP *proxy* shape — an upstream connection and a
-content-addressed archive store, which needs its own threat model.
+content-addressed archive store, which needs its own threat model. None of the three is
+planned: `tokfold hook` covers the proxy's main use in Claude Code, the CLI can be called
+from any language, and Claude's own tokenizer is not published for a backend to load.
 
 Both formats, the rendering and the archive, are described in
 [`FORMAT.md`](crates/tokfold-core/FORMAT.md).

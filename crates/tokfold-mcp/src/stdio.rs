@@ -137,10 +137,10 @@ pub fn serve<R: BufRead, W: Write>(
                 // object that turned out to be invalid. The near neighbour is
                 // inconsistent with it too — the parser's node budget also abandons a
                 // message part-way, and that surfaces as `PARSE_ERROR`. JSON-RPC has
-                // no code for "too large" and the `-32000` range is closed to this
-                // server, so either refusal has to borrow one. Which to borrow is a
-                // wire-contract question and is open; until it is settled the message
-                // names the real limit, so a client is not left reading the code alone.
+                // no code for "too large", the `-32000` range is closed to this server, and
+                // a private code outside it would mean nothing to a client. This one is
+                // kept because `0.0.1` clients already see it, and the message names the
+                // real limit, so a client is not left reading the code alone.
                 let error = ErrorObject::new(
                     error_code::INVALID_REQUEST,
                     format!("message exceeds the {MAX_LINE_BYTES} byte limit"),

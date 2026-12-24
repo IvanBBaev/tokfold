@@ -73,6 +73,8 @@
 //! that names the file it was saved to. An embedded text resource and a resource link
 //! arrive as text blocks that open with `[Resource from …]` and `[Resource link: …]`, so
 //! the engine refuses them as not JSON and they stand, even when the resource is JSON.
+//! That is kept: a resource is a document the model may go on to edit or quote, and
+//! finding the JSON would mean parsing a line whose format is Claude Code's to change.
 //!
 //! An exact tokenizer is loaded only once a non-passthrough rendering exists to be
 //! priced, and a hook that cannot load one — a build without the `tiktoken` feature,

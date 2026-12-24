@@ -295,7 +295,9 @@ Claude Code 2.1.355 on 2026-12-23: an array of content blocks, or, when
 the server returned `structuredContent`, a string holding that value's JSON text. Text
 blocks arrive as the server sent them. An image is followed by a text block naming the
 file Claude Code saved it to, and an embedded text resource arrives as a text block that
-opens with `[Resource from …]`; neither of those texts is JSON, so both are left alone. In
+opens with `[Resource from …]`; neither of those texts is JSON, so both are left alone, even
+when the resource itself is JSON: a resource is a document the model may go on to edit or
+quote, and the line in front of it is Claude Code's own format, which can change. In
 one such session a result of prose, a table, an image and a second table reached the model
 with only the two tables changed, and it answered the same questions as without the hook,
 correctly both times. A tool error does
@@ -529,7 +531,9 @@ as sensitive as the input it came from, so choose its path with the same care yo
 would choose one for the input itself. It is not smaller than the input either: it
 is the input plus a header of 43 to 46 bytes, so `--archive` puts the input's own
 size on disk once more rather than saving anything there. The saving is in tokens,
-on stdout.
+on stdout. On Unix a new archive is readable by its owner only (mode `0600`), and an
+existing file keeps its mode. This is unreleased: `0.0.2` leaves the mode of a new
+archive to the umask.
 
 ## The `--archive` path belongs to tokfold
 

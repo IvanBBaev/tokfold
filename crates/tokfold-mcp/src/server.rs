@@ -50,6 +50,9 @@ for JSON-shaped payloads — tool results, API responses, logs — where repeate
 and whitespace dominate. Embed the returned `rendering` in context and keep the \
 `archive`; `tokfold_decompress` recovers the original bytes exactly. Call \
 `tokfold_estimate` first to tell whether compressing is worth it. \
+These tools are for a program that builds prompts. A model gains nothing by calling \
+`tokfold_compress` on text it already holds: it has to write the text out again, and \
+some clients show it the archive as well. \
 Input that reaches the engine is never dropped silently: input it declines (not JSON or JSON Lines, nested too \
 deep) comes back unchanged with `compressed: false` and a `reasonCode`, \
 JSON with nothing to save comes back verbatim as the `rendering` of a \

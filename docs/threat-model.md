@@ -341,7 +341,7 @@ What the code does, and does not do, about it:
 |---|---|
 | A dependency opens a network connection | **Partly.** `deny.toml` bans a fixed list of *named crates* — HTTP, RPC and WebSocket stacks, socket wrappers and DNS resolvers — from the whole workspace graph, evaluated with `all-features = true`, and denies tokio's `net` feature. CI runs `cargo deny --locked check` on every push to `main` and every pull request (the `deny` job in `.github/workflows/ci.yml`). Only crates.io is an allowed source. Read "socket primitives" as that list and not as the capability: `deny.toml`'s own comment exempts `libc` and `nix` deliberately, as the substrate of ordinary non-network crates, and `libc 0.2.186` is in the default graph through `sha2 → cpufeatures`. The raw socket syscalls are therefore reachable from the graph, and this gate does not see them; what answers that is the *First-party code opens a network connection* row and `nm -u` on the binary. |
 | First-party code opens a network connection | **Held by review, not by the build.** `std::net` is part of the standard library and cannot be banned (`deny.toml`, header comment; `crates/tokfold-mcp/src/lib.rs`, module docs). No `std::net`, `TcpStream`, `UdpSocket` or process spawn exists in the non-test sources today; the test sources do spawn (`/bin/sh`, `sh`, `mkfifo`, the binary under test and — through `std::env::current_exe()` — two further copies of the suite binary, all in `crates/tokfold-cli/tests/cli.rs`; the two bare names are resolved through `PATH`) and are not compiled into a released binary. A macOS arm64 release build of commit `166873f` (`cargo build --release -p tokfold-cli`, SHA-1 `834c01f2…`, default features — that package selection is the one `release.yml` ships. The package selection is *not* what moves the hash, though: `cargo build --release --workspace` with default features is byte-identical to that `-p tokfold-cli` build, `834c01f2…` at 1 261 712 bytes (measured 2026-10-10). The feature set moves it, and `--all-features` moves two features at once — core's `tiktoken` and its unimplemented `hf` — so `--workspace --all-features` gives `ca2cfc4a…` while `tiktoken` alone gives `a65170a2…`, the same 1 263 392 bytes as each other and different bytes. It is not the shipped *build*: `release.yml` adds `--target aarch64-apple-darwin --locked` and the `strip`/`crt-static` `--config` pair, which on that commit give `2a17afd0…` at 1 002 896 bytes. Every symbol count in this row is identical across that axis — 2 645 total, 83 undefined, 440 `tokfold` names unstripped and 83 / 82 / 0 stripped, with or without `--target`) imports no `socket`, `connect`, `bind`, `listen`, `getaddrinfo`, `sendto`, `fork`, `execv` or `posix_spawn` symbol; so does the published `tokfold-darwin-arm64` `0.0.1` binary (`bin/tokfold` SHA-1 `8e2ed283…`). The measurement is `nm -u <binary>` filtered for those names **as whole symbols, with `execv` and `posix_spawn` matched by prefix** (`grep -E '^_?(socket|connect|getaddrinfo|sendto|bind|listen|fork)(\$.*)?$|^_(execv|posix_spawn)'`, which is empty for both). The prefix is load-bearing rather than cosmetic: a binary that really does spawn imports `_execvp` and `_posix_spawnp`, and imports neither `_execv` nor `_posix_spawn` at all, so anchoring on the whole names alone sees one of the eleven process-spawn symbols this workspace's own `cli` integration-test binary imports — `_fork`, missing `_execvp`, `_posix_spawnp`, three `_posix_spawn_file_actions_*` and five `_posix_spawnattr_*` — where the spelling above sees all eleven (measured 2026-10-14, macOS Darwin 27.0.0 arm64; locate that binary with `cargo test -p tokfold-cli --test cli --no-run --message-format=json` and read the `executable` field, because a `target/debug/deps/cli-*` glob also matches stale builds). Filtering for the nine names as bare substrings is *not* empty either, because `bind` matches dyld's own `dyld_stub_binder`, so an unanchored re-run contradicts this row's "imports no `bind`" claim without finding anything a caller could use. Against unfiltered lists of 83 and 76 undefined symbols respectively, so the filter had something to reject. **Of the two binaries this row's symbol counts come from, only the published one is stripped** — not because a local build cannot be, but because nothing in the repository strips one by default: the workspace `Cargo.toml` declares no `[profile.release]` table, and `release.yml` passes `--config 'profile.release.strip="symbols"'` as a one-off so that a developer's build keeps its backtrace symbols. `nm` lists 77 symbols for the published binary — 76 undefined, 1 defined, none naming `tokfold` — against 2,645 for the commit-`166873f` build, of which 2,562 are defined and 440 are mangled Rust names containing `tokfold`. For the published binary this measurement therefore says what it *imports* and not what it contains; for the commit-`166873f` build that limit is the measurement's, not the binary's. Stripping moves the undefined count too, so 83 against 76 spans two variables at once: the same commit built with that override lists 82 undefined symbols, the one it drops being `__tlv_bootstrap`. The other four platform binaries were not measured. |
-| The archive leaks through file permissions | **Open.** See *Archive path handling*. |
+| The archive leaks through file permissions | **Held on Unix for a file tokfold creates** (`0600`); an existing file keeps its mode, and Windows is not covered. See *Archive path handling*. |
 | Diagnostics leak content | Read this per crate and then per binary, because the two differ. **Crates:** `tokfold-core` writes to neither stream; `tokfold-mcp` writes nothing to standard error and to standard output only the protocol replies of `serve_stdio`. The derivation is `grep -rn 'eprint!\|eprintln!\|stderr()\|io::stderr\|Stderr' crates/tokfold-mcp/src`, which matches nothing; the same pattern plus `print!\|println!\|stdout()` matches nothing in `crates/tokfold-core/src`. Grepping the bare word `stderr` in `crates/tokfold-mcp/src` instead is *not* empty — it finds two module-doc lines, in `lib.rs` and `stdio.rs`, one of which states the rule that diagnostics belong on stderr; in `crates/tokfold-core/src` even the bare word matches nothing (measured 2026-10-03). Name the directory: this sentence read as a claim about `crates/tokfold-core/src`, the one it was written next to, where the count is zero. So match the macros and the handle, not the word. **The `tokfold` binary running `mcp`** does write one line to standard error, but the CLI does it, not the crate: `cmd_mcp` in `crates/tokfold-cli/src/main.rs` prints `EXPERIMENTAL_NOTICE` — a constant in `crates/tokfold-mcp/src/lib.rs` — before the loop starts. Measured with the input closed: standard error held exactly that one line and nothing else, so no content passes through it. The CLI's own diagnostics go to standard error through one function (`warn` in `main.rs`) and do quote paths and sizes. Some MCP error messages echo client-supplied text back to that same client, such as `unknown tool: <name>` in `tools.rs`. |
 
 ### Archive path handling (CLI)
@@ -397,9 +397,8 @@ sensitive as the archive — measured on macOS arm64 against `cargo build --rele
 1,551-byte input round-tripped through `compress --archive a.tkfd` and `expand >
 restored.json` left `restored.json` equal to the input byte for byte, at `0644` under
 umask `022`. Its mode is the shell's: under `022`, `077` and `000` it came out `0644`,
-`0600` and `0666`, the same three figures as the archive, so *The archive leaks through
-file permissions* reads the same way for this file — except that nothing in tokfold
-could set it. `ensure_output_is_not_the_input` refuses a run whose standard output is
+`0600` and `0666`. The `0600` tokfold asks for on a new archive does not reach this file:
+the shell creates it, and nothing in tokfold could set its mode. `ensure_output_is_not_the_input` refuses a run whose standard output is
 the file it reads, first thing in all four commands (`cmd_compress`, `cmd_expand`,
 `cmd_stats`, `cmd_mcp`) and Unix-only like the other descriptor guards; its rustdoc
 states what the refusal saves. With `>>` the input survives (measured: exit `2`, the
@@ -446,29 +445,17 @@ input as a rejected document and clear the stale archive beside it.
   output against the input — do not apply on Windows**. What remains there is the
   `--input`/`--archive` pair, which `is_same_file` compares by `fs::canonicalize`
   (read from the source; not measured on Windows).
-- **The archive is created with the process umask, not with a restrictive mode.**
-  `write_file` uses `OpenOptions` with `write`, `create` and `truncate` and sets no
-  mode. Measured on macOS against `cargo build --release --workspace --all-features`
-  (SHA-1 `ca2cfc4a…`, the bytes commit `166873f` builds — that hash-to-commit mapping is
-  its own measurement, taken 2026-10-14): under umask `022` a new archive is `0644`,
-  which any local user can read; under `077` it is `0600`; and under `000` it is `0666`,
-  which any local user can also **write** — the member this bullet did not name before
-  the 2026-10-10 re-measurement. Overwriting an existing file re-applies nothing and
-  keeps that file's own mode: a pre-existing `0666` file stayed `0666` under umask
-  `077`. The mode is the umask's and not the input's: re-measured 2026-10-15 with the
-  input narrowed to `0600`, the same three passes still gave `0644`, `0600` and `0666`,
-  so under `022` tokfold writes a world-readable copy of a document only its owner could
-  read, which is what A6 reaches. The archive holds the input verbatim, so on a shared
-  machine the archive's permissions are the user's responsibility. All four figures and
-  that independence are pinned in `crates/tokfold-cli/tests/cli.rs` by
-  `a_new_archives_mode_is_what_the_umask_leaves`, which drives each pass under `sh -c
-  'umask N; …'` because std cannot set a umask and which until 2026-10-15 left the input
-  at whatever the suite's own umask gave -- under the usual `022` that is `0644`, the
-  very mode the first pass expects of the archive, so no pass exhibited a widening and
-  the `0600`-to-`0644` case this bullet describes was absent from it; the three passes
-  refuted a copied mode then as now, because a copy would give one archive mode for all
-  three and they give three; before it, no test in that file read a produced file's mode
-  at all — its eight `set_permissions` calls all write a mode onto a fixture.
+- **A new archive is readable by its owner only, on Unix.** `write_file` asks for mode
+  `0600`, which the umask can only narrow, because the archive holds the input verbatim
+  and the input may be a file only its owner can read. An existing file keeps its own
+  mode: a pre-existing `0666` file stays `0666` under umask `077`, and an archive an
+  earlier release wrote at `0644` stays `0644` until its mode is changed or it is
+  removed. Both halves are pinned in `crates/tokfold-cli/tests/cli.rs` by
+  `a_new_archive_is_its_owners_alone_and_an_existing_one_keeps_its_mode`, which drives
+  each pass under `sh -c 'umask N; …'` because std cannot set a umask. On Windows
+  nothing is set, and a new file gets the access rules of its directory. This is
+  unreleased: `0.0.1` and `0.0.2` leave the mode to the umask, so under `022` they write
+  an archive any local user can read.
 - The archive write is not atomic (no temporary file and `rename`). An interrupted
   overwrite can leave a truncated file where a good archive was. `expand` refuses a
   truncated archive rather than decoding it wrongly, and the offset it names is
@@ -568,7 +555,7 @@ listed so that nobody mistakes any of them for an undiscovered defect.
 - **An oversized reply is refused with `-32602` ("invalid params")** even though the
   parameters were valid (`jsonrpc.rs`, "Why `INVALID_PARAMS`"). An oversized *request*
   is refused with `-32600` instead (`serve` in `stdio.rs`). Which code a "too large"
-  refusal should borrow is open.
+  refusal borrows is settled as these two: see *Limits* in `crates/tokfold-mcp/README.md`.
 - **A refusal the parser produces carries no id, so that one call waits.**
   An id can be echoed only off a line that parsed: `read_id` in
   `crates/tokfold-mcp/src/jsonrpc.rs` takes an already-parsed value, and `recover_id` in
@@ -590,8 +577,15 @@ listed so that nobody mistakes any of them for an undiscovered defect.
 - **A valid-JSON input that saves nothing is reported as compressed.**
   `tokfold_compress` on `{"a":1}` returned `"compressed": true` with encoder
   `passthrough` and, as its rendering, the input itself (in `0.0.1`, the input behind a
-  `⟦tkfd:v1:raw⟧` marker line; both measured).
-- **No `outputSchema`** is declared for the tools. **`serverInfo` is duplicated**:
+  `⟦tkfd:v1:raw⟧` marker line; both measured). Kept: `compressed` says that the engine took
+  the input and an archive exists, and `stats.encoder` says whether anything was saved.
+- **A client can show the model the archive.** Claude Code 2.1.357 hands the model
+  `structuredContent` as JSON text in place of `content` (measured 2026-12-24): a
+  318-byte text came back to the model as 938 characters, the base64 archive among them.
+  Calling `tokfold_compress` there adds tokens; `tokfold hook` is the form that saves them.
+- **No `outputSchema`** is declared for the tools, on purpose: it is optional in the
+  specification, and a client that puts it before the model would pay for it in every
+  session. **`serverInfo` is duplicated**:
   every result carries it in `_meta` (measured on the `ping` replies).
 - **`initialize` never answers `params.protocolVersion` with `-32022`, and it does
   not answer a *supported modern* one with itself either.** It falls back to a
@@ -633,7 +627,8 @@ listed so that nobody mistakes any of them for an undiscovered defect.
 
 - **The descriptor-based same-file guards are Unix-only** (see *Archive path
   handling*).
-- **The archive's mode follows the umask** (see *Archive path handling*).
+- **An existing archive keeps its mode, and on Windows a new one gets the directory's
+  access rules** (see *Archive path handling*).
 - **The npm launcher cannot always reproduce a signal death.** Each item below is a
   separate measurement and carries the platform it was made on; none of them is
   known to hold on Windows, which was not measured.
@@ -681,8 +676,8 @@ that holds it, or a section of this document that does. Nine are anchored only t
 section rather than directly: the *Availability* row for a client that stops reading,
 the *Confidentiality* row for file permissions, the *Assets* rows for files at the
 `--archive` path and for the file standard output is redirected to, F6, E2 shape
-interning, forged archives, the Unix-only same-file guards, and the archive's mode
-following the umask. `grep -nE '[Ss]ee \*' docs/threat-model.md` finds those nine, the
+interning, forged archives, the Unix-only same-file guards, and the mode of an existing
+archive. `grep -nE '[Ss]ee \*' docs/threat-model.md` finds those nine, the
 *Availability* row for oversized input, which carries direct anchors as well, and the
 opening paragraph's pointer to this section, which anchors no claim about code: eleven
 lines in all; match `see \*` rather than a section name, because one of the nine wraps

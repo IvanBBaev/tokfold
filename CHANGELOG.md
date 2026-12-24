@@ -48,6 +48,16 @@ only timezone in which the release timestamps can be checked against anything.
 - `tokfold bench` judges each text block of a result on its own, as the hook does, instead of
   joining them, so its numbers for such results change. An encoder entry can be `mixed`,
   with a `null` `encoderId` in `--json`. A repeated result is still skipped as a whole.
+- **A new recovery archive is readable by its owner only, on Unix.** `compress --archive`
+  asks for mode `0600`; the archive holds the input verbatim, and `0.0.2` leaves the mode
+  to the umask, so under the usual `022` every local user can read it. An existing file
+  keeps its mode, so an archive already written at `0644` stays so. A script in which
+  another user reads the archive has to change its mode, or create the file first.
+- The MCP server tells the model that `tokfold_compress` is for programs that build
+  prompts. In Claude Code a model that calls it pays more, not less: it writes the text
+  out as the argument and is then shown the archive too. The replies are unchanged.
+- The open questions about the MCP replies are settled as they are: the error codes for
+  "too large", `compressed: true` for JSON with nothing to save, and no `outputSchema`.
 
 ### Fixed
 

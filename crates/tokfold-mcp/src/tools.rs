@@ -39,8 +39,21 @@
 //! the call's, so a small call measures more (`{"k":"z"}` answers a 121-byte framed call
 //! with 570 bytes, 4.71x), and the ratchet's fixtures are kilobytes wide so that the
 //! envelope cannot move them. The reason
-//! not to do this is the cost and the wire-shape change, which is an owner decision
-//! and not a documentation one — it is not a guard rail already in place.
+//! not to do this is the cost and the wire-shape change — it is not a guard rail already
+//! in place.
+//!
+//! The reverse happens too: a client can put `structuredContent` before the model. Claude
+//! Code 2.1.357 does (measured 2026-12-24), so its model pays for the archive. Leaving the
+//! archive out would not make the call worth it there, since the model has already written
+//! the whole text as the argument, so the shape stays and [`INSTRUCTIONS`] says so.
+//!
+//! [`INSTRUCTIONS`]: crate::server::INSTRUCTIONS
+//!
+//! # No `outputSchema`
+//!
+//! The specification makes it optional. The catalogue can be put before a model in every
+//! session, and a schema for these results, whose fields depend on the outcome, would cost
+//! tokens there and tell a program nothing the README does not.
 //!
 //! A surfaced decompression failure is reported as a tool result with
 //! `isError: true` rather than as a JSON-RPC error. In MCP a JSON-RPC error means the
