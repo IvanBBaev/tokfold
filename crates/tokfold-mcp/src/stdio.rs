@@ -392,44 +392,58 @@ mod tests {
         output.lines().collect()
     }
 
-    /// Fails the read numbered `at` with `Interrupted`, once.
-    struct InterruptedOnce {
+    /// Fails the read numbered `at` with `kind`, once.
+    struct FailsOnce {
         inner: Cursor<Vec<u8>>,
+        kind: io::ErrorKind,
         reads: usize,
         at: usize,
     }
 
-    impl io::Read for InterruptedOnce {
+    impl io::Read for FailsOnce {
         fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
             self.reads += 1;
             if self.reads == self.at {
-                return Err(io::ErrorKind::Interrupted.into());
+                return Err(self.kind.into());
             }
             self.inner.read(buffer)
         }
     }
 
-    #[test]
-    fn an_interrupted_read_inside_an_oversized_line_does_not_end_the_session() {
+    /// Serves an oversized line and a `ping`, failing one read inside the skip.
+    fn session_failing_in_the_skip(kind: io::ErrorKind) -> (io::Result<()>, String) {
         const CHUNK: usize = 1 << 20;
         let mut input = vec![b'a'; MAX_LINE_BYTES + 3 * CHUNK];
         input.extend_from_slice(b"\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
-        let reader = InterruptedOnce {
+        let reader = FailsOnce {
             inner: Cursor::new(input),
+            kind,
             reads: 0,
             // Past the limit, so the read belongs to the skip.
             at: MAX_LINE_BYTES / CHUNK + 2,
         };
         let mut output = Vec::new();
-        serve(
+        let served = serve(
             io::BufReader::with_capacity(CHUNK, reader),
             &mut output,
             &mut Server::new(),
-        )
-        .unwrap();
-        let output = String::from_utf8(output).unwrap();
+        );
+        (served, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn an_interrupted_read_inside_an_oversized_line_does_not_end_the_session() {
+        let (served, output) = session_failing_in_the_skip(io::ErrorKind::Interrupted);
+        served.unwrap();
         assert_eq!(lines(&output).len(), 2, "{output}");
         assert!(output.contains(r#""id":1"#), "{output}");
+    }
+
+    #[test]
+    fn any_other_read_error_inside_an_oversized_line_ends_the_session() {
+        let (served, output) = session_failing_in_the_skip(io::ErrorKind::ConnectionReset);
+        assert_eq!(served.unwrap_err().kind(), io::ErrorKind::ConnectionReset);
+        assert_eq!(output, "");
     }
 
     #[test]

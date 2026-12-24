@@ -301,6 +301,12 @@ fn every_malformed_reason_is_reported_where_it_was_found() {
             "the legacy frame line is not closed",
         ),
         ("#tkfd1 tbl\n[1]", 11, "the body holds no block"),
+        // The empty last line is let through only after a block.
+        (
+            "#tkfd1 tbl\n[1]\n",
+            15,
+            "a block header does not open with #",
+        ),
         (
             "#tkfd1 tbl\n\n#3[\"a\"]\n+[1]",
             24,

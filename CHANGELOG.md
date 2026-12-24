@@ -5455,6 +5455,48 @@ documentation a previous fix falsified.
   code, no behaviour and no format change.
 
 ### Tests
+- **The code changed from `27804aa` to `fd88f1c` is mutation-tested.** cargo-mutants 27.1.0
+  (`--all-features`, `--in-diff` over that range, on 2026-12-24) generated 241 mutants in
+  the three crates: 209 caught, 17 unviable, 4 missed and 11 timed out. The machine was
+  loaded, so each of those fifteen was then judged on its own. Of the last 67, all in
+  `tokfold-mcp`, only that crate's tests were run, and of the 21 in `estimator.rs` only
+  the unit tests of `tokfold-core`.
+  - Eight were gaps in the tests. Each test below passes on the code and fails under
+    its mutant:
+    - `>` to `>=` in `Server::handle_line`: no handshake answer was exactly as long as
+      the limit. `a_handshake_whose_answer_is_exactly_the_limit_stands`.
+    - `<` to `<=` in `BatchFrame::demote_widest`: no held answer was as wide as its own
+      refusal. `a_held_answer_is_not_replaced_by_a_refusal_of_its_own_width`.
+    - the `Interrupted` guard of `skip_to_newline` to `true`: no read failed for good
+      inside an oversized line.
+      `any_other_read_error_inside_an_oversized_line_ends_the_session`.
+    - `>` to `>=` in `trim` in `json.rs`: no vector had spare capacity of exactly an
+      eighth. `spare_capacity_is_given_back_only_past_an_eighth_of_the_length`.
+    - `>` to `>=` in `plan_grid`: no header had paths as long as the document.
+      `header_paths_may_take_as_many_bytes_as_the_document_and_no_more`.
+    - the guard `reencoded.beats(&plain)` in `select_from` to `true`: with no margin, no
+      table was longer than the minified text and shorter than the input.
+      `a_table_longer_than_the_minified_text_loses_without_a_margin`.
+    - `>` to `>=` in `count_blocks > 0` in `write_blocks`: no `tbl` body ended in an empty
+      line without holding a block. A new row in
+      `every_malformed_reason_is_reported_where_it_was_found`.
+    - the guard `from_user` in `bench` to `true`: the test of a result in a record that is
+      not the user's did not look at the count of repeated ones.
+      `a_copy_of_a_result_in_another_record_is_not_counted` now does.
+  - Five are caught. Three of them never end: `>` to `<` and to `>=` in
+    `BatchFrame::make_room`, where a member is put back unchanged for ever, and
+    `run_limit` returning `0`. The other two, `>` to `==` and `<=` to `>` in `make_room`,
+    had failed a test before the time ran out.
+  - Two are equivalent. `<` to `<=` in `clears_reencoding_margin` differs only when the
+    estimates are equal, and a saving of zero does not reach a margin above zero. The
+    default `reencoding_margin` replaced by `0` already returns `0`.
+
+  cargo-mutants does not mutate constants or functions named `new`, so 15 more were
+  applied by hand, and all are caught: the starting values in `BatchFrame::new`, the id in
+  `Rejection::new`, and `REENCODING_MARGIN_TOKENS`, `REENCODING_MARGIN_DIVISOR`, `MAX_RUN`
+  and `MAX_LABEL_CHARS` each one higher and one lower. `a_run_is_cut_after_exactly_the_limit`
+  was added for `run_limit`, which it calls directly. For that, `MAX_RUN` and `run_limit`
+  became visible to the rest of their file. No behaviour changes.
 - **The candidate report, `hook --log` and `--print-config`'s quoting are
   mutation-tested.** The audit covered the code from `b60eac1` to `27804aa`:
   `select_from` in `encoder/mod.rs`, `decide`, `Record::to_line` and `append_log` in

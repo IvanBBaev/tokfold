@@ -1882,6 +1882,8 @@ mod tests {
         let row = &tally.tools["mcp__demo__query"];
         assert_eq!(row.results, 1);
         assert_eq!(row.before.total, est("plain text, not JSON"));
+        // Nor is it reported as a repeated one: it is not looked at.
+        assert_eq!(tally.repeated, 0);
         assert_eq!(tally.usage.len(), 2);
     }
 

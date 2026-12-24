@@ -741,7 +741,7 @@ impl Parser<'_> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use super::{MAX_DEPTH, MAX_NODES, Object, Value, parse, parse_bounded};
+    use super::{MAX_DEPTH, MAX_NODES, Object, Value, parse, parse_bounded, trim};
 
     fn roundtrip(text: &str) -> String {
         parse(text).unwrap().to_string()
@@ -758,6 +758,19 @@ mod tests {
         assert_eq!(capacities(&outer), 2);
         let inner: Vec<usize> = outer.as_array().unwrap().iter().map(capacities).collect();
         assert_eq!(inner, [1, 1]);
+    }
+
+    #[test]
+    fn spare_capacity_is_given_back_only_past_an_eighth_of_the_length() {
+        let trimmed = |capacity: usize| {
+            let mut items: Vec<u64> = Vec::with_capacity(capacity);
+            assert_eq!(items.capacity(), capacity);
+            items.extend(0..16);
+            trim(&mut items);
+            items.capacity()
+        };
+        assert_eq!(trimmed(18), 18);
+        assert_eq!(trimmed(19), 16);
     }
 
     #[test]

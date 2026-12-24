@@ -755,6 +755,17 @@ mod tests {
     }
 
     #[test]
+    fn header_paths_may_take_as_many_bytes_as_the_document_and_no_more() {
+        // Three paths `<key>.a`, each with its separator, are 3 * (key + 3) bytes; the
+        // document is key + 29.
+        let doc = |key: usize| format!(r#"[{{"{}":{{"a":0,"b":0,"c":0}}}},{{}}]"#, "K".repeat(key));
+        assert_eq!(doc(10).len(), 3 * (10 + 3));
+        assert_roundtrip(&doc(10));
+        assert_eq!(doc(11).len() + 2, 3 * (11 + 3));
+        assert_eq!(e5(&doc(11)), None);
+    }
+
+    #[test]
     fn a_missing_key_is_a_tilde_in_a_plain_row() {
         let body = assert_roundtrip(r#"[{"a":1,"b":2},{"a":3},{"b":4}]"#);
         assert_eq!(body, "\n#3[a,b]\n+1,2\n+3,~\n+~,4\n");

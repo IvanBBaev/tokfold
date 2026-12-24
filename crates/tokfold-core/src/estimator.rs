@@ -461,14 +461,14 @@ mod exact {
     }
 
     /// The longest run of characters counted as one piece.
-    const MAX_RUN: usize = 1024;
+    pub(super) const MAX_RUN: usize = 1024;
 
     /// Where to cut `text`: after the first run of [`MAX_RUN`] characters that could be
     /// one piece, or at its end.
     ///
     /// The kinds of run are spaces, words and symbols. A character outside ASCII counts
     /// towards both of the last two, because the vocabularies differ on which it is.
-    fn run_limit(text: &str) -> usize {
+    pub(super) fn run_limit(text: &str) -> usize {
         let (mut spaces, mut word, mut symbols) = (0usize, 0usize, 0usize);
         for (at, c) in text.char_indices() {
             let space = c.is_whitespace();
@@ -1072,6 +1072,7 @@ mod tests {
 mod tiktoken_tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+    use super::exact::{MAX_RUN, run_limit};
     use super::{Cl100kEstimator, HeuristicEstimator, O200kEstimator, TokenEstimator, ids};
 
     /// The sentinel's real cost, pinned per tag and tokenizer.
@@ -1408,10 +1409,35 @@ mod tiktoken_tests {
             let tokens = o200k.estimate(&text);
             assert!(tokens > 0 && tokens <= text.len(), "{unit:?}: {tokens}");
         }
-        // A run of the limit is still one piece, and many short ones are never cut.
+        // Many short runs are never cut.
         let words = "word ".repeat(2_000);
         assert_eq!(o200k.estimate(&words), 2_001);
         assert_eq!(o200k.estimate(""), 0);
+    }
+
+    #[test]
+    fn a_run_is_cut_after_exactly_the_limit() {
+        assert_eq!(MAX_RUN, 1024);
+        // Each unit is characters of one kind, or of two that are counted together.
+        for unit in [
+            " ", "\u{3000}", "a", "=", "\u{1}", "\u{e9}", "a\u{e9}", "=\u{e9}", "=\u{1}", "=\n",
+        ] {
+            let run: String = unit.chars().cycle().take(MAX_RUN).collect();
+            let short: String = unit.chars().cycle().take(MAX_RUN - 1).collect();
+            assert_eq!(run_limit(&format!("{run}{unit}")), run.len(), "{unit:?}");
+            assert_eq!(run_limit(&run), run.len(), "{unit:?}");
+            // One character fewer, then one of no kind: the count starts again.
+            let twice = format!("{short}1{short}");
+            assert_eq!(run_limit(&twice), twice.len(), "{unit:?}");
+            let later = format!("{short}1{run}{unit}");
+            assert_eq!(run_limit(&later), short.len() + 1 + run.len(), "{unit:?}");
+        }
+        // These are not counted together, and digits, in pieces of three, are not counted.
+        for unit in ["a=", "a ", "= ", "a\u{3000}", "=\u{3000}", "\u{e9} ", "1"] {
+            let text = unit.repeat(MAX_RUN);
+            assert_eq!(run_limit(&text), text.len(), "{unit:?}");
+        }
+        assert_eq!(run_limit(""), 0);
     }
 
     #[test]

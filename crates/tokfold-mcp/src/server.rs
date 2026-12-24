@@ -881,7 +881,7 @@ mod tests {
         clippy::indexing_slicing
     )]
 
-    use super::{KEY_META, KEY_RESULT_TYPE, MAX_MESSAGE_BYTES, Server};
+    use super::{BatchFrame, KEY_META, KEY_RESULT_TYPE, MAX_MESSAGE_BYTES, Server};
     use crate::json::{Value, parse};
 
     // Nothing but the two `#[cfg(debug_assertions)]` assertions at the end of this module
@@ -892,7 +892,7 @@ mod tests {
     use super::with_envelope;
     #[cfg(debug_assertions)]
     use crate::json::Object;
-    use crate::jsonrpc::{ECHO_ELLIPSIS, MAX_ECHO_BYTES};
+    use crate::jsonrpc::{ECHO_ELLIPSIS, Id, MAX_ECHO_BYTES, member_refusal};
     use crate::protocol::{
         CACHE_SCOPE_PUBLIC, CACHE_TTL_MS, LATEST_LEGACY_VERSION, LATEST_PROTOCOL_VERSION,
         RESULT_TYPE_COMPLETE, SERVER_NAME, SERVER_VERSION, SUPPORTED_PROTOCOL_VERSIONS, error_code,
@@ -1030,6 +1030,17 @@ mod tests {
         assert!(first.contains("frame limit"), "{first}");
         assert_eq!(server.handle_line(line).unwrap(), first);
         assert_eq!(server.protocol_version(), LATEST_PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn a_handshake_whose_answer_is_exactly_the_limit_stands() {
+        let line = r#"{"jsonrpc":"2.0","id":7,"method":"initialize","params":{}}"#;
+        let answer = Server::new().handle_line(line).unwrap();
+        let mut server = Server::new().with_max_message_bytes(answer.len());
+        assert_eq!(server.handle_line(line).unwrap(), answer);
+        assert_eq!(server.protocol_version(), LATEST_LEGACY_VERSION);
+        // So a second one is refused.
+        assert_ne!(server.handle_line(line).unwrap(), answer);
     }
 
     #[test]
@@ -2252,6 +2263,30 @@ mod tests {
     ///
     /// An unknown method is answered in fewer bytes than a refusal takes, so a plan made
     /// before it was needed would refuse members that fit.
+    /// A refusal as wide as the answer frees nothing, so the answer stays.
+    #[test]
+    fn a_held_answer_is_not_replaced_by_a_refusal_of_its_own_width() {
+        const MAX: usize = 500;
+        let long = Some(Id::Str("a".repeat(40)));
+        let short = Some(Id::Int(1));
+        // Every room below has three digits, as this one does.
+        let width = member_refusal(long.clone(), 100, MAX).len();
+        let (first, second) = ("x".repeat(width), "y".repeat(width));
+
+        let mut frame = BatchFrame::new(MAX);
+        assert!(frame.push(first.clone(), long, &[]));
+        assert!(frame.push(second, short.clone(), &[]));
+        // One byte too many: equally wide, the first is tried first and gains nothing.
+        frame.demote_widest(MAX - frame.used + 1, true);
+        assert_eq!(frame.members[0].0, first);
+        assert_eq!(
+            frame.members[1].0,
+            member_refusal(short, width - 1, MAX),
+            "the second has a shorter id, so its refusal is narrower"
+        );
+        assert_eq!(frame.used, 1 + width + 1 + frame.members[1].0.len() + 1);
+    }
+
     #[test]
     fn a_batch_whose_answers_all_fit_is_untouched_at_its_exact_width() {
         let members: Vec<String> = (1..=6)

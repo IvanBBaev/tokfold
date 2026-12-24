@@ -1016,6 +1016,24 @@ mod tests {
         assert_eq!(alone(before - grid + 1), Encoder::Passthrough);
     }
 
+    /// With no margin a re-encoder still has to beat minification, not only the input.
+    #[test]
+    fn a_table_longer_than_the_minified_text_loses_without_a_margin() {
+        let input = format!("[{}{{\"a\":1}},{{\"a\":2}}]", " ".repeat(40));
+        let t = tape_of(&input);
+        let len = |enc| render(enc, &t, &input, &ByteLenEstimator).unwrap().len();
+        let (min, table) = (len(Encoder::E1Minify), len(Encoder::E2Tabular));
+        assert!(min < table && table < input.len(), "{min} {table}");
+        for enabled in [
+            [Encoder::E1Minify, Encoder::E2Tabular],
+            [Encoder::E2Tabular, Encoder::E1Minify],
+        ] {
+            let sel = select(&t, &input, &ByteLenEstimator, &enabled, NO_MARGIN);
+            assert_eq!(sel.encoder, Encoder::E1Minify);
+            assert_eq!(sel.est_tokens_after, min);
+        }
+    }
+
     /// Minification and the JSON Lines encoder are not re-encoders of a document.
     #[test]
     fn the_reencoding_margin_leaves_minify_and_json_lines_alone() {
