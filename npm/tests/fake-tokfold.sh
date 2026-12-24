@@ -50,7 +50,10 @@ hold)
 	if [ -n "${TOKFOLD_FAKE_PIDFILE:-}" ]; then
 		printf '%s\n' "$$" >"$TOKFOLD_FAKE_PIDFILE"
 	fi
-	exec sleep 30
+	# The time must stay well above `WAIT_MS` in `launcher.test.js`: a binary
+	# that ends by itself while a test waits for it to be killed passes for one
+	# the launcher took with it.
+	exec sleep 300
 	;;
 esac
 

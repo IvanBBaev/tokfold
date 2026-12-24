@@ -405,6 +405,13 @@ function alive(pid) {
   }
 }
 
+// How long `waitFor` waits before it fails the test. Only a failing test waits
+// this long, so it is generous: 10 seconds ran out on a machine at load 85-90
+// with nothing wrong in the launcher. It must stay well below the `hold` sleep
+// in `fake-tokfold.sh`. A binary that slept out its time looks the same as one
+// the launcher took with it, so a wait that long would pass an orphan.
+const WAIT_MS = 60_000;
+
 /**
  * Polls until `probe` returns something other than `undefined`, or gives up.
  *
@@ -416,7 +423,7 @@ function alive(pid) {
  * @param {string} what named in the timeout message
  */
 async function waitFor(probe, what) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + WAIT_MS;
 
   for (;;) {
     try {
@@ -432,6 +439,20 @@ async function waitFor(probe, what) {
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
+}
+
+/**
+ * Waits for the launcher's end, and fails if it does not come.
+ *
+ * @param {import("node:child_process").ChildProcess} launcher
+ * @returns {Promise<{code: number | null, sig: string | null}>}
+ */
+async function endOf(launcher) {
+  await waitFor(
+    () => (launcher.exitCode === null && launcher.signalCode === null ? undefined : true),
+    "the launcher to exit",
+  );
+  return { code: launcher.exitCode, sig: launcher.signalCode };
 }
 
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"]) {
@@ -466,11 +487,8 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"]) {
 
       assert.ok(alive(child), "the binary should be running before the signal");
 
-      const ended = new Promise((resolve) => {
-        launcher.on("exit", (code, sig) => resolve({ code, sig }));
-      });
       process.kill(launcher.pid, signal);
-      const result = await ended;
+      const result = await endOf(launcher);
 
       // The launcher still dies of the child's cause of death, not of its own
       // choosing -- the forwarding must not cost the exit-code contract.
@@ -479,7 +497,7 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"]) {
 
       await waitFor(() => (alive(child) ? undefined : true), "the binary to exit");
     } finally {
-      // A failure above must not leave a 30-second sleep on the machine.
+      // A failure above must not leave the held binary on the machine.
       if (child !== undefined && alive(child)) {
         process.kill(child, "SIGKILL");
       }
@@ -509,9 +527,6 @@ test("SIGUSR1 to the launcher alone is relayed and opens no debugger", { skip: S
   launcher.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
-  const ended = new Promise((resolve) => {
-    launcher.on("exit", (code, sig) => resolve({ code, sig }));
-  });
 
   let child;
   try {
@@ -521,7 +536,7 @@ test("SIGUSR1 to the launcher alone is relayed and opens no debugger", { skip: S
     }, "the binary to record its pid");
 
     process.kill(launcher.pid, "SIGUSR1");
-    const result = await ended;
+    const result = await endOf(launcher);
 
     assert.equal(result.sig, "SIGUSR1");
     assert.equal(result.code, null);
@@ -559,9 +574,6 @@ test("a relayed signal the kernel refuses does not end the launcher", { skip: SK
   launcher.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
-  const ended = new Promise((resolve) => {
-    launcher.on("exit", (code, sig) => resolve({ code, sig }));
-  });
 
   let child;
   try {
@@ -571,16 +583,20 @@ test("a relayed signal the kernel refuses does not end the launcher", { skip: SK
     }, "the binary to record its pid");
 
     process.kill(launcher.pid, "SIGTERM");
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    assert.equal(launcher.exitCode, null, "the launcher must outlive a refused relay");
-    assert.ok(alive(child));
     // Without this a launcher that relayed nothing at all would pass: the
     // binary would be alive and the launcher still running for the same reason.
-    assert.match(stderr, /preload: refused kill SIGTERM/);
+    await waitFor(
+      () => (/preload: refused kill SIGTERM/.test(stderr) ? true : undefined),
+      "the relay to be refused",
+    );
+    assert.ok(alive(child), "the binary must outlive a refused relay");
 
+    // Whether the launcher outlived the refusal is read from how it ends. The
+    // preload emits the `error` event in the same call that wrote the line
+    // above, so a launcher that treats it as a failure to start has exited `1`
+    // before it can see the binary die of the signal below.
     process.kill(child, "SIGTERM");
-    const result = await ended;
+    const result = await endOf(launcher);
 
     assert.equal(result.sig, "SIGTERM");
     assert.equal(result.code, null);
