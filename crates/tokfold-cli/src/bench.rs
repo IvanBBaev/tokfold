@@ -1087,7 +1087,7 @@ impl Bill {
             units: usage.units(m),
             write_multiplier: usage.write_multiplier(m),
             mean_later_requests: (total.before.total > 0)
-                .then(|| total.before.turns as f64 / total.before.total as f64),
+                .then_some(total.before.turns as f64 / total.before.total as f64),
         }
     }
 
@@ -1219,7 +1219,7 @@ fn percent(x: Option<f64>) -> String {
 /// `part` over `whole`, `None` when `whole` is zero.
 #[allow(clippy::cast_precision_loss)]
 fn fraction(part: u64, whole: u64) -> Option<f64> {
-    (whole > 0).then(|| part as f64 / whole as f64)
+    (whole > 0).then_some(part as f64 / whole as f64)
 }
 
 /// A name from a transcript as a table prints it: escaped, and cut after
