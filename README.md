@@ -505,6 +505,9 @@ Reserved but **not implemented** in v0.0.2: Hugging Face tokenizer
 backends, language bindings, and the MCP *proxy* shape — an upstream connection and a
 content-addressed archive store, which needs its own threat model.
 
+Both formats, the rendering and the archive, are described in
+[`FORMAT.md`](crates/tokfold-core/FORMAT.md).
+
 New in v0.0.2 — the `0.0.1` packages on npm have none of it (the
 [CHANGELOG](CHANGELOG.md)'s `0.0.2` section has each in full):
 

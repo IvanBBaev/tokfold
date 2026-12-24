@@ -56,6 +56,7 @@ cargo +1.85 test --workspace --all-features --target-dir target/msrv
 
 - Every rendering has to decode to the values it was made from, and an archive has to
   give back the input byte for byte. Add a test with an input that reaches your change.
+- [FORMAT.md](crates/tokfold-core/FORMAT.md) describes both formats; keep it true.
 - Old renderings and archives have to keep decoding. The files in
   `crates/tokfold-core/tests/golden/` are fixed: add new ones, never edit old ones.
 - The committed benchmark results will move. Build with the real tokenizer, look at

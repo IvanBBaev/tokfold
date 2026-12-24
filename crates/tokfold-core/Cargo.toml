@@ -26,6 +26,7 @@ include = [
     "src/**/*",
     "tests/**/*",
     "README.md",
+    "FORMAT.md",
     "LICENSE-MIT",
     "LICENSE-APACHE",
     "Cargo.toml",
