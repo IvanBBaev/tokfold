@@ -10,66 +10,6 @@ release, without a deprecation window.
 Every date here is **UTC**, which is what the npm registry reports and therefore the
 only timezone in which the release timestamps can be checked against anything.
 
-## [Unreleased]
-
-### Added
-
-- `TokenEstimator` gains a provided method, `framing_margin`: how many tokens below the
-  input a rendering must be estimated to be kept, whichever encoder wrote it. It is 0
-  unless an estimator sets it, so existing estimators compile and behave as before. The
-  built-in estimate sets 3.
-
-### Changed
-
-- **The built-in token estimate follows real tokenizers more closely.** It charges a run of
-  punctuation as a whole, counts digits separately, and counts a space before a number.
-  Estimated token counts are lower for most JSON. The gain is mostly for JSON with spaces
-  after `:` and `,`, such as Python's `json.dumps` writes, which `conservative` now also
-  minifies. Other JSON gains little or nothing.
-- **A rendering must be estimated at least 3 tokens below the input**, minified JSON and
-  JSON Lines included. On an object of a few dozen bytes the sentinel line can cost more
-  than the removed spaces save, and such objects otherwise came back a few real tokens
-  longer now and then. That is now rarer, not impossible. `stats --explain` shows the
-  refusal as `under the margin`.
-- A table, grid or value dictionary must be estimated at least 3 tokens plus 2% below the
-  minified text (was 16 tokens plus 5%).
-- When two renderings have the same estimate, the one with fewer bytes wins, then the
-  lower encoder id. `0.0.2` goes straight to the lower id.
-- The same input can therefore come back in another form than from `0.0.2`. Archives do not
-  change, and existing archives and renderings still decode.
-- **`tokfold hook` handles MCP results of several content blocks.** Each text block is judged
-  on its own text and replaced in place when its rendering is cheaper; images, other blocks
-  and other fields are kept as they were. `0.0.2` left every such result alone. The blocks
-  of one event share the engine's 16 MiB input limit.
-- `tokfold hook --log` lines have two new last keys, `texts` and `outcomeTexts`. For a result
-  of several texts the numbers are sums over the texts that got the logged outcome, and
-  `encoder` can be `mixed`. `not_a_string` no longer covers a result of several blocks that
-  has a non-empty text.
-- `tokfold bench` judges each text block of a result on its own, as the hook does, instead of
-  joining them, so its numbers for such results change. An encoder entry can be `mixed`,
-  with a `null` `encoderId` in `--json`. A repeated result is still skipped as a whole.
-- **A new recovery archive is readable by its owner only, on Unix.** `compress --archive`
-  asks for mode `0600`; the archive holds the input verbatim, and `0.0.2` leaves the mode
-  to the umask, so under the usual `022` every local user can read it. An existing file
-  keeps its mode, so an archive already written at `0644` stays so. A script in which
-  another user reads the archive has to change its mode, or create the file first.
-- The MCP server tells the model that `tokfold_compress` is for programs that build
-  prompts. In Claude Code a model that calls it pays more, not less: it writes the text
-  out as the argument and is then shown the archive too. The replies are unchanged.
-- The open questions about the MCP replies are settled as they are: the error codes for
-  "too large", `compressed: true` for JSON with nothing to save, and no `outputSchema`.
-- The `never_compress` rules now say that identical protected values may be written once,
-  in a table's header. The encoders already did that; no output changes.
-
-### Fixed
-
-- **`tokfold bench` charged a resumed session a second write for what it inherited.** Its
-  file starts with its parent's records, and when the parent's file was read first, every
-  inherited result was charged a new cache write. The saving was overstated, and the same
-  transcripts gave another figure in another file order. Inherited results that a request
-  of the parent already wrote are now charged cache reads only, in either order. `0.0.2`
-  charges the second write.
-
 ## [0.0.2] - 2026-12-23
 
 Prepared, and **not yet on npm**: `npm i -g tokfold` installs `0.0.1` (checked 2026-12-24).
@@ -89,7 +29,7 @@ details.
 New:
 
 - `tokfold hook`: a Claude Code `PostToolUse` hook that shows the model the rendering
-  of an MCP tool's result when that is shorter in bytes. `tokfold hook --print-config` prints the
+  of an MCP tool's result, text block by text block, when that is shorter in bytes. `tokfold hook --print-config` prints the
   settings to install it; `--log PATH` records what each run did, without the content.
 - `tokfold bench <PATH>`: what that hook would save on your own Claude Code transcripts.
 - `tokfold expand --rendering` rebuilds the JSON from a rendering alone. It is
@@ -105,8 +45,10 @@ Changes that can break a caller:
 - Renderings open with `#tkfd1 <tag>` instead of `⟦tkfd:v1:<tag>⟧`, and a passthrough
   rendering is the input itself with no marker line. The same input can also come back
   in another form: `grid` competes now, and a table that saves little is no longer used,
-  so a small or sparse document may be minified or passed through. Archives did not change: every `0.0.1`
-  archive still expands.
+  so a small or sparse document may be minified or passed through. Token estimates are
+  lower for most JSON. Archives did not change: every `0.0.1` archive still expands.
+- On Unix a new `--archive` file is readable by its owner only (`0600`), where `0.0.1`
+  leaves the mode to the umask. An existing file keeps its mode.
 - `compress --archive PATH` deletes a file at `PATH` that opens with the `TKFD` archive
   magic when the input is rejected, so that a stale archive cannot pass for this run's.
   If it cannot inspect or clear the path, it exits `2` and prints nothing, where `0.0.1`
@@ -136,11 +78,17 @@ Important fixes:
 
 ### Fixed
 
+- **`tokfold bench` charged a resumed session a second write for what it inherited.** Its
+  file starts with its parent's records, and when the parent's file was read first, every
+  inherited result was charged a new cache write. The saving was overstated, and the same
+  transcripts gave another figure in another file order. Inherited results that a request
+  of the parent already wrote are now charged cache reads only, in either order. Introduced
+  after `0.0.1`, never released.
 - **`tokfold hook` acts on ordinary MCP results.** Claude Code 2.1.355 hands a hook an
   MCP result as an array of content blocks, and as a string only when the server returned
   `structuredContent`. The hook accepted only the string, so it left every other MCP
   result alone. It now also replaces the text of a result that is exactly one text block,
-  and replies in the same form. Results of several blocks are left alone. Introduced
+  and replies in the same form; *Changed* has results of several blocks. Introduced
   after `0.0.1`, never released: `0.0.1` has no `hook`.
 - **`tokfold bench` no longer counts a result twice.** Claude Code 2.1.355 can also write
   sent messages to the transcript as `api-request-blob` records, and `bench` counted the
@@ -150,12 +98,13 @@ Important fixes:
   counts every punctuation character as a token, while `cl100k` and `o200k` merge `","`
   or `"},{"` into one, so it overstated what a table saves. In `bench/ratio`, sparse
   records cost 7.6% more `o200k` tokens under `balanced` and a two-row list 10.5% more.
-  The tabular, grid and value dictionary encoders must now be estimated at least 16
-  tokens plus 5% below the minified text. Neither document grows any more, and on 1 080
-  other synthetic documents the tokens lost to such renderings fell from 1 742 to 485
-  while the total saving rose. A rendering can still cost more than its input. Small or
+  The tabular, grid and value dictionary encoders must now be estimated some way below
+  the minified text: 16 tokens plus 5% when this was fixed, and 3 tokens plus 2% with the
+  estimate described under *Changed*. With the first pair neither document grew any more,
+  and on 1 080 other synthetic documents the tokens lost to such renderings fell from
+  1 742 to 485 while the total saving rose. A rendering can still cost more than its input. Small or
   sparse documents that `0.0.1` renders as a table may now be minified or passed through.
-  Estimates, archives and `conservative` do not change. `TokenEstimator` gains a provided
+  Archives do not change. `TokenEstimator` gains a provided
   method, `reencoding_margin`, which is 0 unless an estimator sets it, and
   `stats --explain` shows the refusal as `under the margin`.
 - **An MCP batch is no longer abandoned while an answer it already holds can be
@@ -875,6 +824,42 @@ Important fixes:
 
 ### Changed
 
+- **The built-in token estimate follows real tokenizers more closely.** It charges a run of
+  punctuation as a whole, counts digits separately, and counts a space before a number.
+  Estimated token counts are lower for most JSON. The gain is mostly for JSON with spaces
+  after `:` and `,`, such as Python's `json.dumps` writes, which `conservative` now also
+  minifies. Other JSON gains little or nothing.
+- **A rendering must be estimated at least 3 tokens below the input**, minified JSON and
+  JSON Lines included. On an object of a few dozen bytes the sentinel line can cost more
+  than the removed spaces save, and such objects otherwise came back a few real tokens
+  longer now and then. That is now rarer, not impossible. `stats --explain` shows the
+  refusal as `under the margin`.
+- A table, grid or value dictionary must be estimated at least 3 tokens plus 2% below the
+  minified text. `0.0.1` takes any lower estimate.
+- When two renderings have the same estimate, the one with fewer bytes wins, then the
+  lower encoder id.
+- **`tokfold hook` handles MCP results of several content blocks.** Each text block is judged
+  on its own text and replaced in place when its rendering is cheaper; images, other blocks
+  and other fields are kept as they were. The blocks
+  of one event share the engine's 16 MiB input limit.
+- `tokfold hook --log` lines end with two keys, `texts` and `outcomeTexts`. For a result
+  of several texts the numbers are sums over the texts that got the logged outcome, and
+  `encoder` can be `mixed`.
+- `tokfold bench` judges each text block of a result on its own, as the hook does.
+  An encoder entry can be `mixed`,
+  with a `null` `encoderId` in `--json`. A repeated result is still skipped as a whole.
+- **A new recovery archive is readable by its owner only, on Unix.** `compress --archive`
+  asks for mode `0600`; the archive holds the input verbatim, and `0.0.1` leaves the mode
+  to the umask, so under the usual `022` every local user can read it. An existing file
+  keeps its mode, so an archive already written at `0644` stays so. A script in which
+  another user reads the archive has to change its mode, or create the file first.
+- The MCP server tells the model that `tokfold_compress` is for programs that build
+  prompts. In Claude Code a model that calls it pays more, not less: it writes the text
+  out as the argument and is then shown the archive too. The replies are unchanged.
+- The open questions about the MCP replies are settled as they are: the error codes for
+  "too large", `compressed: true` for JSON with nothing to save, and no `outputSchema`.
+- The `never_compress` rules now say that identical protected values may be written once,
+  in a table's header. The encoders already did that; no output changes.
 - **The rendering sentinel is now `#tkfd1 <tag>`, and a passthrough rendering is the
   input itself.** `0.0.1` opened every rendering with a `⟦tkfd:v1:<tag>⟧` line, a
   passthrough one included (`⟦tkfd:v1:raw⟧`). The two brackets are three `cl100k` and
@@ -1054,6 +1039,10 @@ Important fixes:
 
 ### Added
 
+- `TokenEstimator` gains a provided method, `framing_margin`: how many tokens below the
+  input a rendering must be estimated to be kept, whichever encoder wrote it. It is 0
+  unless an estimator sets it, so existing estimators compile and behave as before. The
+  built-in estimate sets 3.
 - **A cost benchmark, `bench/cost`.** It counts the CPU instructions `compress` and
   `expand` execute per input byte, on documents of 100 KB and 800 KB. CI runs its
   `--check`, which fails when a cost per byte more than doubles between the two sizes.

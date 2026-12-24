@@ -67,8 +67,7 @@ input and, when a text in an MCP tool's result compresses to something shorter i
 prints a reply that makes Claude Code show the model the rendering instead of that text.
 A result of several content blocks is handled text by text; images and texts that do not
 get shorter stay as they were. In every other case it prints nothing and the result
-stays as it was. Handling several blocks is newer than `0.0.2`, which acts only on a result
-that is one text and leaves the others alone.
+stays as it was.
 A built-in tool's result (Bash, Read) arrives in another shape and is always left alone. To install it, run
 
 ```

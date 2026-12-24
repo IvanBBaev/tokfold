@@ -68,7 +68,7 @@ const FIXTURES: &[(&str, &str)] = &[
 /// derived from the legacy body.
 const GRID_FIXTURES: &[&str] = &["table.json", "unicode-table.json"];
 
-/// The inputs whose winning encoder became E1 when the heuristic was recalibrated after
+/// The inputs whose winning encoder became E1 when the heuristic was recalibrated for
 /// `0.0.2`, with their fresh rendering.
 const NOW_MINIFIED: &[&str] = &["whitespace-escapes.json", "unicode-table.json"];
 

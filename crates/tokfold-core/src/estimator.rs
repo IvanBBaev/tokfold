@@ -296,7 +296,7 @@ impl HeuristicEstimator {
     /// [`ConfigBuilder::min_saving_bps`](crate::ConfigBuilder::min_saving_bps), in basis
     /// points: **600 bps = 6.00 percentage points**.
     ///
-    /// It is the aggregate over-claim measured for the cost model of `0.0.2` and earlier.
+    /// It is the aggregate over-claim measured for the cost model of `0.0.1`.
     /// The current model over-claims less, and the value is kept because callers may
     /// already pass it. On the JSON documents of `bench/ratio` that the default profile
     /// compresses, the current model claims a 35.2% saving where `o200k` counts 33.8%, an

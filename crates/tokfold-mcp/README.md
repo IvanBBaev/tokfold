@@ -167,8 +167,7 @@ they read:
 The rendering of the fourth reply, unescaped, is what an agent puts in its context
 instead of the 290-byte original — 211 bytes, and 73 tokens against 88 by the
 built-in estimator (`tokenizerId` `0`, an arithmetic approximation rather than a
-real model tokenizer). The estimator is newer than `0.0.2`, whose replies give 115 tokens
-against 174 for the same rendering:
+real model tokenizer):
 
 <!-- quickstart-rendering -->
 ```text
@@ -185,7 +184,7 @@ The archive in that reply is the one the fifth request sends back, and the text 
 fifth reply returns is byte-for-byte the original input. Every reply names the
 server's version in its `_meta`, so none is byte-identical to what `0.0.1` answers;
 replies 5 and 6 differ from it in that string alone. Replies 3
-and 4 differ further, for two changes made in `0.0.2` and one made after it: the rendering
+and 4 differ further, for three changes made in `0.0.2`: the rendering
 sentinel changed from `⟦tkfd:v1:<tag>⟧` to `#tkfd1 <tag>`, this document is now rendered
 by the grid encoder (`encoder` `grid`, `encoderId` `5`) where `0.0.1` chose the tabular one
 (`tabular`, `2`), and the built-in estimator now charges punctuation, digits and spaces
@@ -229,7 +228,7 @@ differing in the same three strings and replies 3 and 4 in exactly the sentinel 
 the four `stats` fields of the sentinel change, and nowhere else — true of that
 working tree, which predates the grid encoder, and no longer of this one for replies 3
 and 4. On 2026-12-23 the seven lines were replayed through a debug build of commit
-`81c7681`, the source of the `0.0.1` binaries, and one of the `0.0.2` tree, on macOS
+`81c7681`, the source of the `0.0.1` binaries, and one of the `0.0.2` tree of that day, on macOS
 arm64: 761, 2 411, 527, 1 502, 921 and 386 bytes against 1 655, 2 521, 522, 1 436, 921
 and 386, and the decoded replies differing in the strings and `stats` fields named above
 and nowhere else. That run predates the sentences in the `instructions` text about

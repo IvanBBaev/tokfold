@@ -26,14 +26,14 @@ build of 0.0.2, macOS on Apple silicon, 2026-12-24, lowest of three runs:
 
 | Operation | 100 KB | 800 KB |
 |---|---:|---:|
-| `compress --profile balanced` | 245 to 877 | 230 to 871 |
-| `compress --profile aggressive` | 246 to 1511 | 230 to 1508 |
-| `expand --rendering` | 28 to 78 | 29 to 61 |
-| `expand` of an archive | 31 to 40 | 32 to 36 |
+| `compress --profile balanced` | 220 to 827 | 218 to 816 |
+| `compress --profile aggressive` | 223 to 1400 | 219 to 1387 |
+| `expand --rendering` | 27 to 59 | 26 to 58 |
+| `expand` of an archive | 33 to 35 | 32 to 34 |
 
 Each range covers the six documents. The most expensive is `distinct`, records that each
 hold a different 64-character string. Starting the process (`tokfold --version`) took
-about 15 million instructions, which is more than `expand` spends on 100 KB.
+about 18 million instructions, which is more than `expand` spends on 100 KB.
 
 ## What the numbers do not say
 

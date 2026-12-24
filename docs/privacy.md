@@ -463,7 +463,7 @@ has been published or measured (checked 2026-12-24).
   symlink at that path to its target. tokfold does open one other file of its own, the
   `--input` path, and only reads it (*What the CLI reads*).
   - On Unix a new archive is asked for mode `0600`, which the umask can only narrow, so
-    other local users cannot read it. This is unreleased: `0.0.1` and `0.0.2` leave the
+    other local users cannot read it. `0.0.1` leaves the
     mode to the umask, and under `022` that is `0644`. On Windows nothing is set.
   - An existing file keeps its mode when it is overwritten: a file at `0666` stayed
     `0666` under umask `077`. To share an archive, create the file with the mode you want

@@ -19,11 +19,8 @@ against the code, so a sentence here can describe code that `main` does not cont
 unaudited** (`crates/tokfold-mcp/src/lib.rs`, `EXPERIMENTAL_NOTICE`), and nothing
 here changes that status.
 
-This document describes `0.0.2` and the tree it was built from, not `0.0.1`; `main` can
-be ahead of what npm installs. Of the unreleased changes, listed in the CHANGELOG, one
-changes what is described here: the hook's handling of a result of several content
-blocks (*Claude Code hook* below). `0.0.2` acts only on a string or on exactly one text
-block. The published `0.0.1` platform
+This document describes `0.0.2`, the version in this repository, not `0.0.1`, which is
+what npm installs (checked 2026-12-24). The published `0.0.1` platform
 binaries (registry `gitHead` `81c7681`; `git diff 81c7681 87fb332 -- crates` is empty)
 predate the archive-path protections described under *Archive path handling*:
 `clear_stale_archive`, `ensure_archive_is_not_the_input`,
@@ -453,9 +450,9 @@ input as a rejected document and clear the stale archive beside it.
   removed. Both halves are pinned in `crates/tokfold-cli/tests/cli.rs` by
   `a_new_archive_is_its_owners_alone_and_an_existing_one_keeps_its_mode`, which drives
   each pass under `sh -c 'umask N; …'` because std cannot set a umask. On Windows
-  nothing is set, and a new file gets the access rules of its directory. This is
-  unreleased: `0.0.1` and `0.0.2` leave the mode to the umask, so under `022` they write
-  an archive any local user can read.
+  nothing is set, and a new file gets the access rules of its directory. `0.0.1`
+  leaves the mode to the umask, so under `022` it writes an archive any local user can
+  read.
 - The archive write is not atomic (no temporary file and `rename`). An interrupted
   overwrite can leave a truncated file where a good archive was. Kept on purpose: a
   `rename` would replace a symlink or a hard link instead of writing through it, drop the

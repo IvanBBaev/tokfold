@@ -36,11 +36,6 @@ for the command line.
   `tokfold hook`, `tokfold bench`, `stats --json`, `stats --tokenizer`,
   `stats --explain` and `expand --rendering` are new in `0.0.2`; an installed `0.0.1`
   has none of them — see [Command line](#command-line).
-- **`main` is ahead of npm.** This file describes the source it sits beside. Three things
-  in it are unreleased and not in `0.0.2`: the token estimate and the margins that
-  choose an encoder, `tokfold hook` on results of several content blocks, and `tokfold
-  bench` judging each block alone. The [CHANGELOG](CHANGELOG.md)'s `Unreleased` section
-  has them; where `0.0.2` differs, the text below says how.
 - The one badge above is the CI badge, and it is narrower than it looks. The
   workflow in `.github/workflows/ci.yml` really does run on every pull request and
   on every push to `main`, and pushes to other branches run nothing — open a pull
@@ -308,8 +303,7 @@ own, is replaced by its rendering when the engine accepts that text, an encoder 
 passthrough wins, and the rendering is cheaper than the text. The hook then prints a
 `hookSpecificOutput` object whose `updatedToolOutput` is the result in the form it had,
 with those texts replaced and every other block, such as an image, unchanged and in its
-place, and Claude Code shows the model that instead. (Unreleased: `0.0.2` acts only on a
-string or on exactly one text block, and leaves every result of several blocks alone.)
+place, and Claude Code shows the model that instead.
 When no text is replaced it prints nothing and the model sees the original. A passthrough rendering is the input
 itself, so there is nothing to forward. A built-in tool's
 result arrives as an object and is left alone, so in practice the hook acts on MCP
@@ -360,8 +354,7 @@ costs the call nothing.
 without the hook: with it, a transcript holds the renderings and the saving does not show. For each tool name, `bench`
 reports the main-chain tool results, their tokens before and after compression with
 `--profile`, the ratio and how many results the hook's default byte rule would
-replace, judging each text block of a result on its own as the hook does (unreleased;
-`0.0.2` joins a result's text blocks and judges them as one), with sums
+replace, judging each text block of a result on its own as the hook does, with sums
 for all tools and for the hook's `mcp__.*` matcher. The second sum leaves out failed MCP
 calls, which do not reach the hook, and the report counts them. It then prices those results
 against the bill the transcripts record — each request's usage counted once — and
@@ -441,11 +434,6 @@ candidate:          e2-tabular (id 2): lost, est 32 tokens, 64 bytes
 candidate:          e5-grid (id 5): won, est 32 tokens, 53 bytes
 ```
 
-The margins, the estimates and the choice between equal ones are unreleased. `0.0.2` has no
-3-token minimum, asks 16 tokens plus 5% of a table, breaks a tie by the lower encoder id,
-and estimates higher: for this input it prints 73, 49 and 38 tokens and `not a win` for
-`e1-minify`.
-
 With `--json` the same list is a `candidates` array, the line's last key. The estimates
 are always the heuristic ones the encoder was chosen by, whatever `--tokenizer` names.
 For the library, the same list is `Stats::candidates`.
@@ -480,8 +468,6 @@ exact. Every other rendering opens with a one-line `#tkfd1 <tag>` sentinel (`min
 when the estimate of its whole rendering, sentinel included, is at least 3 tokens lower
 than the input's. A table, grid or value dictionary must also be estimated at least 3 tokens
 plus 2% below the minified text, because the default estimate can overstate what they save.
-(Unreleased: in `0.0.2` any lower estimate is enough, and a table, grid or value
-dictionary needs 16 tokens plus 5%.)
 A `refs` rendering, which only the `Aggressive` profile offers, follows its sentinel with
 a line explaining the legend, the legend of repeated string values as one JSON array
 (`$=[…]`), and the body that refers to its entries as `"$0"`, `"$1"`, … — a grid, or

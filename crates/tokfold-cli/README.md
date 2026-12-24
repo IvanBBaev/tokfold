@@ -25,12 +25,6 @@ platform (`tokfold-darwin-arm64`, `tokfold-darwin-x64`, `tokfold-linux-x64-gnu`,
 install pulls down only the binary matching the machine. All six are published at
 `0.0.1` with npm provenance attestations.
 
-**This file is ahead of that release.** It describes the source it sits beside. Unreleased,
-and so not in `0.0.2`: the token estimate and the margins behind `stats` and `--explain`,
-the hook's handling of results of several content blocks, the log's `texts` and
-`outcomeTexts`, and `bench` judging each block alone. The sections below say what `0.0.2`
-does instead.
-
 **Not on crates.io.** That publication is still on hold, so `cargo install
 tokfold-cli` does not work, and there is no crates.io page and no docs.rs page yet.
 The `documentation` field in `Cargo.toml` already points at
@@ -119,9 +113,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   (refused by the do-no-harm gate: estimated at least as many tokens as the input),
   `under the margin` (refused too: estimated less than 3 tokens below the input, or a
   table, grid or value dictionary not estimated at least 3 tokens plus 2% below the
-  minified text; `0.0.2` has no 3-token minimum and asks 16 tokens plus 5% of a table),
+  minified text),
   `lost` (cleared the gate; another encoder was preferred, with a lower estimate or an
-  equal one and fewer bytes, where `0.0.2` prefers the lower encoder id) or `won`. A JSON Lines input
+  equal one and fewer bytes) or `won`. A JSON Lines input
   under `conservative` is offered nothing and gets one `candidates:         none
   offered` row. With `--json` the line gains a last key, `candidates`, an array of
   `{"encoder", "encoderId", "verdict", "estTokens", "bytes"}` with the MCP encoder
@@ -168,8 +162,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   tokens before sum to the row's. A result of several texts is in the class of the text
   that got furthest, its rendering tokens count the texts left alone as they are, and an
   encoder entry named `mixed`, with a `null` `encoderId` in `--json`, holds the results
-  whose texts were won by different encoders. (`0.0.2` joins a result's texts and judges
-  them as one, and has no `mixed`.) The results the hook reaches are rolled up by server (the text
+  whose texts were won by different encoders. The results the hook reaches are rolled up by server (the text
   between `mcp__` and the next `__`, or all of the rest), with the number of each
   server's tools that have one and its classes; the servers sum to the `mcp__.*` row. And every result is compressed
   under all three profiles, each reported with its replacements, tokens after, ratio
@@ -287,8 +280,7 @@ block's `annotations` — keeps its value and its place. The texts are never joi
 there is no second rule for the result as a whole: every replaced block is cheaper, so
 the result is. Together, one event's blocks hand the engine at most 16 MiB of text, the
 most it accepts in one; blocks are taken in order and one that no longer fits is left
-alone. This is unreleased: `0.0.2` acts only on a string or an array of exactly one text
-block, and leaves every other result alone.
+alone.
 
 An MCP tool's result reaches a hook in one of two forms, measured in real sessions of
 Claude Code 2.1.355 on 2026-12-23: an array of content blocks, or, when
@@ -357,7 +349,6 @@ how many got that outcome, and every number is the sum over those `outcomeTexts`
 alone. So on a `replaced` line before minus after is what the replacement saved, and the
 size of the texts left alone is not in it. `encoder` is the one that won all of them, or
 `mixed`. For a single text both counts are `1`; where nothing was judged they are `null`.
-`0.0.2` writes neither key, and logs a result of several blocks as `not_a_string`.
 
 The tool name is the only text from the event in the line; the result and the rendering
 are never written. A new log is created with mode `0600` on Unix. A log that cannot be
@@ -532,7 +523,7 @@ would choose one for the input itself. It is not smaller than the input either: 
 is the input plus a header of 43 to 46 bytes, so `--archive` puts the input's own
 size on disk once more rather than saving anything there. The saving is in tokens,
 on stdout. On Unix a new archive is readable by its owner only (mode `0600`), and an
-existing file keeps its mode. This is unreleased: `0.0.2` leaves the mode of a new
+existing file keeps its mode. `0.0.1` leaves the mode of a new
 archive to the umask.
 
 ## The `--archive` path belongs to tokfold
