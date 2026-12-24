@@ -28,12 +28,14 @@ for the command line.
   None declares `libc`, so on musl Linux (Alpine) the glibc build is pulled down
   and the launcher then refuses it; on a platform with no package (Windows on
   `arm64`, for one) nothing is pulled down. All six are
-  published at `0.0.2` with npm provenance attestations. See `npm/README.md` for
+  published at `0.0.1` with npm provenance attestations; `0.0.2` is the version in this
+  repository and is **not on npm yet** (checked 2026-12-24; `npm view tokfold version`
+  prints what is). See `npm/README.md` for
   why the launcher is published last, and for why the Windows package is
   `tokfold-windows-x64` rather than the `win32` name Node itself uses.
   `tokfold hook`, `tokfold bench`, `stats --json`, `stats --tokenizer`,
-  `stats --explain` and `expand --rendering` are new in `0.0.2`; an installed `0.0.1`
-  has none of them — see [Command line](#command-line).
+  `stats --explain` and `expand --rendering` are new in `0.0.2`; the `0.0.1`
+  that npm installs today has none of them — see [Command line](#command-line).
 - The one badge above is the CI badge, and it is narrower than it looks. The
   workflow in `.github/workflows/ci.yml` really does run on every pull request and
   on every push to `main`, and pushes to other branches run nothing — open a pull
@@ -279,7 +281,8 @@ added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept 
 then, is described under [Shape of the API](#shape-of-the-api-current-unstable).
 
 **New in `0.0.2`.** `tokfold hook`, `tokfold bench`, `stats --json`,
-`stats --tokenizer`, `stats --explain` and `expand --rendering` need `0.0.2` or later.
+`stats --tokenizer`, `stats --explain` and `expand --rendering` need `0.0.2` or later,
+which until its npm release means a build from this repository.
 The `0.0.1` binary on npm refuses each of them as a usage error and exits `2` (`unrecognized subcommand` /
 `unexpected argument`) — measured on the registry's `tokfold-darwin-arm64` build.
 `tokfold --version` says which one you have. To build the CLI from this repository
@@ -333,7 +336,7 @@ prints the `settings.json` fragment that installs it for every MCP tool (event
 `--tokenizer` when they were given values other than their defaults, and by `--log`
 when it was given); merge it into
 `~/.claude/settings.json` or a project's `.claude/settings.json`. The command is
-looked up on `PATH`, so it must resolve to `0.0.2` or later: the npm `0.0.1`
+looked up on `PATH`, so it must resolve to `0.0.2` or later — for now a build from this repository: the npm `0.0.1`
 binary has no `hook` and exits `2` on it. `--profile` selects the encoders as it does for `compress`
 (default `balanced`). `--matcher 'mcp__<server>__.*'` prints the fragment for one
 server instead, so each server can be given its own `--profile`. `--log PATH` makes the
@@ -496,8 +499,8 @@ with the feature on. `tokfold-core` pins the two halves in
 `tokfold_decompress` and `tokfold_estimate`. That is the whole catalogue:
 `tools::NAMES` in `tokfold-mcp`, whose length and order the unit test
 `the_catalogue_lists_every_tool_in_a_fixed_order` pins. The server is unhardened and
-unaudited. It shipped in `0.0.1` in that state and does again in `0.0.2`, labelled
-rather than held back — hardening is a milestone still owed, not one either release passed.
+unaudited. It shipped in `0.0.1` in that state and is unchanged in that respect in `0.0.2`, labelled
+rather than held back — hardening is a milestone still owed, not one either version passed.
 Reserved but **not implemented** in v0.0.2: Hugging Face tokenizer
 backends, language bindings, and the MCP *proxy* shape — an upstream connection and a
 content-addressed archive store, which needs its own threat model.

@@ -112,7 +112,7 @@ pub struct Flags {
     /// [`Compressor::decompress`](crate::Compressor::decompress), rejects any
     /// non-default flags with [`DecompressError::Corrupt`] and returns no bytes, so
     /// an archive from a future build that sets this bit is hard-rejected by every
-    /// reader released so far (v0.0.1 and v0.0.2). The reserved bit buys wire space, not compatibility:
+    /// reader written so far (v0.0.1 and v0.0.2). The reserved bit buys wire space, not compatibility:
     /// shipping the sidecar mode still requires a coordinated format change.
     pub has_sidecar: bool,
     /// Bit 1: reserved for a future segmented layout in which a size-limited

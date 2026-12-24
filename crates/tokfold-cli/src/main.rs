@@ -29,8 +29,8 @@
 //! * `mcp` — serve the engine as Model Context Protocol tools over stdio. It prints
 //!   the crate's experimental notice to stderr before serving anything: the server
 //!   sits in the secrets path and has never been through a hardening audit. It
-//!   shipped in the 0.0.1 and 0.0.2 npm releases in exactly that state — labelled experimental
-//!   at every layer a user can meet (the stderr notice, the subcommand's help text,
+//!   shipped in the 0.0.1 npm release, and is in 0.0.2, in exactly that state — labelled
+//!   experimental at every layer a user can meet (the stderr notice, the subcommand's help text,
 //!   the README, and this paragraph) rather than held back until it is hardened.
 //! * `hook` — act as a Claude Code `PostToolUse` hook: replace an MCP tool's result
 //!   with its rendering when an encoder shrinks it, and otherwise print nothing. Once

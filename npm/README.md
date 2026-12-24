@@ -245,8 +245,8 @@ That is one manual run, not a gate. A later
 run for the same version rebuilds and smoke-tests that target, which verifies the
 *source* at that commit, but the skip means it does not republish it: the bytes a user
 of that version downloads stay the ones from the first run. Replacing them costs a
-version number, and `0.0.2` is the first version built with the test in place: the
-binary the publish job packs is the one the build job executed. It is written down here rather than quietly fixed, because "verified" and
+version number, and `0.0.2`, not published yet, will be the first version built with the test in place: the
+binary the publish job packs will be the one the build job executed. It is written down here rather than quietly fixed, because "verified" and
 "verified for these exact bytes" are different claims and only the second one is
 worth much. `darwin-x64` at `0.0.1` was likewise unexecuted in CI, though that one
 has since been run by hand under Rosetta 2 and round-trips correctly.
@@ -316,6 +316,11 @@ Publishing also runs with `--ignore-scripts`, and a verify-job step fails the ru
 any of the six manifests grows a `scripts` block. Either half alone would do today;
 both exist so that editing one away does not silently ship code that runs on every
 user's machine at install time.
+
+After a release, the sentences that say `0.0.2` is not on npm become false. Each carries
+the date it was checked, so `git grep 'checked 2026-12-24'` lists the paragraphs to
+reread. The supported-versions table in `SECURITY.md` and the sentence above about the
+first version built with the arm64 test in place change with them.
 
 ### Why the Windows package is `windows-x64` and not `win32-x64`
 

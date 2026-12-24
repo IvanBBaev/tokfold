@@ -14,11 +14,13 @@ only timezone in which the release timestamps can be checked against anything.
 
 ## [0.0.2] - 2026-12-23
 
-Released on **npm** only, like `0.0.1`: `npm i -g tokfold`. Nothing is on crates.io.
+Prepared, and **not yet on npm**: `npm i -g tokfold` installs `0.0.1` (checked 2026-12-24).
+The date above is the day the version was set, not a release date. It is meant for npm
+only, like `0.0.1`; nothing is on crates.io.
 Most behaviour changes here describe a difference from what an installed `0.0.1`
 does; an entry that fixes a defect introduced after `0.0.1` and never
 released says so, and names what `0.0.1` does in the same case. The entries were
-written before this version went out, so "unreleased" in one of them means "not in
+written before any release of this version, so "unreleased" in one of them means "not in
 `0.0.1`", and "today" or "now" means the day it was written.
 
 ### Highlights

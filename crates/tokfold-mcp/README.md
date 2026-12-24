@@ -11,7 +11,8 @@ stdio transport, so an agent can shrink a large tool result before it enters the
 prompt and recover the original bytes afterwards.
 
 The server is reached through the `mcp` subcommand of the `tokfold` binary. That
-binary ships on npm at `0.0.2` — `npm i -g tokfold` — and `tokfold mcp` is then
+binary is on npm — `npm i -g tokfold`, which installs `0.0.1` until `0.0.2`, the version
+this README describes, is published (checked 2026-12-24) — and `tokfold mcp` is then
 your MCP client's command; [Quickstart](#quickstart) walks through installing it,
 connecting a client and a first session. This crate itself is **not on crates.io**:
 there is no `cargo add tokfold-mcp`, no `cargo install tokfold` and no docs.rs page,
@@ -44,7 +45,7 @@ visible to it; do not route production secrets through it.
 
 ### 1. Install
 
-From the npm registry, which carries prebuilt binaries for macOS (arm64, x64), Linux
+From the npm registry, which carries prebuilt `0.0.1` binaries for macOS (arm64, x64), Linux
 glibc (x64, arm64) and Windows x64:
 
 ```sh
@@ -69,8 +70,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 ```
 
 A source build of this repository reports version `0.0.2` — `tokfold --version`
-and the server's `serverInfo` alike — so the version string does not tell a source
-build from the npm release.
+and the server's `serverInfo` alike. The npm package reports `0.0.1` until `0.0.2` is
+published; from then on the version string does not tell a source build from the npm
+release.
 
 ### 2. Connect a client
 
@@ -363,8 +365,8 @@ newest handshake-era version it serves.
 - **A hand-written client hangs.** It is writing a burst of requests before
   reading any reply; read stdout concurrently (see
   [What the transport expects of a client](#what-the-transport-expects-of-a-client)).
-- **Which binary is running?** The version string reads `0.0.2` for the release
-  and for a source build alike, so it cannot tell them apart. `which tokfold` shows
+- **Which binary is running?** The version string is the one in `Cargo.toml`, so it
+  tells `0.0.1` from `0.0.2`, but not two builds of one version from each other. `which tokfold` shows
   which one your `PATH` resolves; configuring the client with an absolute path
   removes the question.
 
@@ -462,7 +464,7 @@ large answer there can cost the whole batch.)
 
 **Not hardened.** The server sits in the secrets path — a transcript passed through it
 is fully visible to it — and the audit that would make that acceptable has not been
-done. Shipping did not wait for it: the `0.0.1` and `0.0.2` npm releases carry this server
+done. Shipping did not wait for it: the `0.0.1` npm release carries this server, as `0.0.2` does,
 in that state, labelled experimental, and `tokfold mcp` prints that warning to stderr on
 start-up. So being released is not evidence of being reviewed. Nothing here is
 production-ready or audited, and nothing here is covered by the reversibility

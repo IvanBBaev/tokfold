@@ -14,7 +14,9 @@ will change without deprecation windows.
 
 This crate is **not on crates.io**: there is no `cargo add tokfold-core` and no
 docs.rs page, so using it as a library means building from this repository. What
-ships at `0.0.2` is the `tokfold` command-line binary, on npm.
+is distributed is the `tokfold` command-line binary, on npm, where the published version
+is `0.0.1`; `0.0.2`, which this README describes, is not published yet
+(checked 2026-12-24).
 
 At v0.0.2 every recovery archive is a passthrough blob: a `TKFD` header of 43 to 46
 bytes (47 for an original of 2^28 bytes or more, which needs a raised

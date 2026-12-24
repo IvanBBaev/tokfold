@@ -15,9 +15,9 @@
 //!
 //! This crate is **not hardened**. It sits in the secrets path — a transcript passed
 //! through it is fully visible to it — and the audit that would make that acceptable
-//! has not been done. Shipping did not wait for it: the `0.0.1` and `0.0.2` npm
-//! releases carry this server in that state, so release is not evidence of review. What
-//! they do carry is the warning. [`EXPERIMENTAL_NOTICE`] holds it in text; the
+//! has not been done. Shipping did not wait for it: the `0.0.1` npm release
+//! carries this server in that state, as `0.0.2` does, so release is not evidence of
+//! review. What they do carry is the warning. [`EXPERIMENTAL_NOTICE`] holds it in text; the
 //! `tokfold mcp` subcommand prints it to stderr on start-up, and an embedder calling
 //! [`Server`] directly is expected to surface it too.
 //!

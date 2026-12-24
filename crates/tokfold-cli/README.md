@@ -10,7 +10,10 @@ the single `tokfold` binary; the engine lives in
 **v0.0.2 — skeleton under active development.** The command line is unstable and
 will change without deprecation windows.
 
-**On npm.** The binary is published as the `tokfold` package at `0.0.2`:
+**On npm.** The binary is published as the `tokfold` package. npm has `0.0.1`.
+This README describes `0.0.2`, which is not published yet (checked 2026-12-24;
+`npm view tokfold version` prints what is) and for now means a build from this
+repository. To install the published version:
 
 ```sh
 npm i -g tokfold
@@ -20,7 +23,7 @@ The launcher package carries no binary of its own; it declares one package per
 platform (`tokfold-darwin-arm64`, `tokfold-darwin-x64`, `tokfold-linux-x64-gnu`,
 `tokfold-linux-arm64-gnu`, `tokfold-windows-x64`) as optional dependencies, so an
 install pulls down only the binary matching the machine. All six are published at
-`0.0.2` with npm provenance attestations.
+`0.0.1` with npm provenance attestations.
 
 **Not on crates.io.** That publication is still on hold, so `cargo install
 tokfold-cli` does not work, and there is no crates.io page and no docs.rs page yet.
@@ -123,7 +126,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   JSON-RPC message per line, until the client closes the stream. A warning goes to
   stderr first: the server is unhardened, unaudited, and not covered by the
   reversibility guarantees. Do not use it with production secrets. It went out in
-  the `0.0.1` and `0.0.2` npm releases in exactly that state — labelled experimental at every
+  the `0.0.1` npm release, and is in `0.0.2`, in exactly that state — labelled experimental at every
   layer a user can meet rather than withheld — so treat "experimental" as a current
   description, not a plan.
 - `tokfold hook` — a Claude Code `PostToolUse` hook; see *Using it as a Claude Code

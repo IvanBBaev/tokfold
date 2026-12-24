@@ -55,8 +55,8 @@ tree**" and *Token counting* measured "on this tree"; at `181ec00` that tree bui
 This document describes `0.0.2`. The npm `0.0.1` CLI predates some of it: it has no
 `hook` and no `bench`, no stale-archive deletion and no same-file guards (see
 [`threat-model.md`](threat-model.md), the paragraph on `0.0.1`). Where a measurement
-below names a published binary, that is the `0.0.1` one; the `0.0.2` binaries were built
-after these measurements and were not measured.
+below names a published binary, that is the `0.0.1` one; no `0.0.2` binary
+has been published or measured (checked 2026-12-24).
 
 ## Summary
 
