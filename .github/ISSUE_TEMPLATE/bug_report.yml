@@ -1,0 +1,49 @@
+name: Bug report
+description: Something tokfold did wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Remove tokens, names and internal URLs from what you paste.
+        For a suspected security problem, follow [SECURITY.md](https://github.com/IvanBBaev/tokfold/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest input that shows it, and the exact command or API call.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      options:
+        - Command line
+        - Claude Code hook (tokfold hook)
+        - MCP server (tokfold mcp)
+        - Rust API (tokfold-core)
+        - npm install or launcher
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `tokfold --version`, and whether it came from npm or from a commit you built.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: macOS 15, arm64
+    validations:
+      required: true

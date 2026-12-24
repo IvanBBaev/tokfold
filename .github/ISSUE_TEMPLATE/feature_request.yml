@@ -1,0 +1,22 @@
+name: Feature request
+description: Something tokfold should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The kind of data, where it comes from and which client or library you use it with.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should tokfold do?
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample input
+      description: Optional. This issue is public, so make the values up and keep the structure.

@@ -524,6 +524,14 @@ described above. This is a skeleton; treat every part of it as subject to change
 
 ---
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the build and test commands and what a change to
+an encoder needs. Report a suspected vulnerability as [SECURITY.md](SECURITY.md) says,
+not in a normal issue.
+
+---
+
 ## Licence
 
 Dual-licensed under either of

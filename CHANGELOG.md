@@ -996,6 +996,8 @@ Important fixes:
 
 ### Added
 
+- **`CONTRIBUTING.md`, issue forms and a pull request template.** The first has the
+  build and test commands and what a change to an encoder or a decoder needs.
 - **A ratio benchmark, `bench/ratio/`.** A versioned synthetic corpus of 25 documents and
   a dependency-free Node script that reports bytes and tokens before and after, per
   document and profile, with losses, passthroughs and declined inputs shown. `--check`

@@ -1,0 +1,7 @@
+# Blank issues stay enabled: SECURITY.md asks reporters to open an issue with a title
+# and an empty body, which a required form field would refuse.
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/IvanBBaev/tokfold/blob/main/SECURITY.md
+    about: Read this first. Do not describe the problem in a public issue.
