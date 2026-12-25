@@ -824,6 +824,11 @@ Important fixes:
 
 ### Changed
 
+- `release.yml` publishes to npm through trusted publishing (GitHub OIDC) instead of a
+  stored token. It reads package ownership from the public registry before the first
+  upload, and a dry run reports for each unpublished package whether npm accepts the
+  workflow. `npm/README.md` lists the settings each package needs on npmjs.com. This path
+  has not published a version yet.
 - **The built-in token estimate follows real tokenizers more closely.** It charges a run of
   punctuation as a whole, counts digits separately, and counts a space before a number.
   Estimated token counts are lower for most JSON. The gain is mostly for JSON with spaces

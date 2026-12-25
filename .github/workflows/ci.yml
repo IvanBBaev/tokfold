@@ -81,8 +81,9 @@
 # Nothing in *this* workflow authenticates to, or publishes on, any package
 # registry, and nothing here should ever be given a credential that would let it.
 # Publication lives in `release.yml`, which is `workflow_dispatch`-only and
-# publishes to npm alone; it is the only workflow holding a registry token, and
-# no push, tag, merge or schedule can start it.
+# publishes to npm alone; it is the only workflow that can authenticate to a
+# registry (its `publish` job alone has `id-token: write`), and no push, tag,
+# merge or schedule can start it.
 #
 # TO BE APPLIED in branch protection -- this is a to-do, not a description of the
 # current setup: `main` is NOT protected today (no ruleset, no required checks),
@@ -579,8 +580,8 @@ jobs:
           # runner's default Node would let an optional-chaining assignment, a
           # `structuredClone` or any other newer builtin land in the launcher
           # and break exactly the users the floor was written for -- with CI
-          # green. 18 is the floor the package claims; 22 is the version
-          # `release.yml` publishes from.
+          # green. 18 is the floor the package claims; 22 is a newer major.
+          # `release.yml` packs and publishes on 24, which no leg here runs.
           - leg: linux-node18
             os: ubuntu-latest
             node: "18"
@@ -606,8 +607,8 @@ jobs:
           # on the win32 platform table in this same block says "a Linux or
           # macOS host" and `packaging.test.js` itself says "that one platform".
           #
-          # One Node version rather than two, and 22 because that is what
-          # `release.yml` publishes from. The engines floor is a promise about
+          # One Node version rather than two, and 22 to match the newer of the
+          # Linux legs. The engines floor is a promise about
           # the JavaScript the launcher uses, and that is the same JavaScript on
           # every OS -- the Linux legs already hold that line. What is being
           # bought here is the platform branch, not a second version sweep.
@@ -643,9 +644,8 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node }}
-          # No `registry-url`, deliberately, unlike the publish job in
-          # release.yml: this job never talks to a registry, so it has no reason
-          # to be handed an .npmrc that knows where one is.
+          # No `registry-url`, deliberately: this job never talks to a registry,
+          # so it has no reason to be handed an .npmrc that knows where one is.
 
       # Run from inside the directory with no path argument. Naming the
       # directory depends on the Node version: `node --test npm/tests` ran all

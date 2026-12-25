@@ -22,7 +22,8 @@
 #      or `release:` trigger, and adding one would defeat everything below.
 #   2. `dry_run` defaults to **true**. Running the workflow with the form's
 #      defaults uploads nothing; it builds all five binaries and runs
-#      `npm publish --dry-run`, which prints each tarball's contents.
+#      `npm publish --dry-run` (`npm pack --dry-run` for a version that is
+#      already published), which prints each tarball's contents.
 #   3. `confirm` must be typed as the exact string `PUBLISH`. A boolean alone is
 #      one mis-click; a boolean plus a typed word is not.
 #   4. The version in the form must equal the version in `Cargo.toml` and in all
@@ -298,7 +299,7 @@ jobs:
 
       - name: No lifecycle scripts under npm/
         # npm runs a package's lifecycle scripts on publish -- in the publish
-        # job, with the release token in the environment -- and again on every
+        # job, which can mint an OIDC token npm accepts -- and again on every
         # user's machine at install time. None of the six manifests declares
         # any, and `npm publish --ignore-scripts` in the publish job means one
         # appearing would not run *here*; this step is the other half, so one
@@ -605,9 +606,12 @@ jobs:
     name: publish
     needs: build
     runs-on: ubuntu-latest
-    # The only job that mints an OIDC token. npm provenance exchanges it for a
-    # signed attestation tying each tarball to this workflow, this commit and
-    # this runner; nothing else in this file has a use for it. A job-level block
+    # The only job that mints an OIDC token, and it is used twice. It is the
+    # login: npm trusted publishing exchanges it for a short-lived publish token,
+    # so no npm token is stored in this repository. And it signs the provenance
+    # attestation tying each tarball to this workflow, this commit and this
+    # runner. npm checks the repository and this file's NAME, so renaming
+    # `release.yml` breaks publishing until npm is told. A job-level block
     # replaces the workflow default rather than adding to it, which is why
     # `contents: read` is restated -- without it the checkout below cannot read
     # the repository.
@@ -623,11 +627,40 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
-          # Writes an .npmrc pointing at the public registry and reading the
-          # token from NODE_AUTH_TOKEN, so the token never appears in a command
-          # line where it could reach a process listing or a log.
-          registry-url: "https://registry.npmjs.org"
+          # 24 for the npm it bundles. Trusted publishing needs npm 11.5.1, and
+          # Node 22.24.0 still ships npm 10.9.9.
+          node-version: "24"
+          # No `registry-url`, deliberately. It writes an .npmrc holding a
+          # placeholder token, and npm falls back to a configured token when the
+          # OIDC exchange fails: the placeholder would be sent, and the error
+          # would be about a bad token. With none, npm says ENEEDAUTH.
+
+      - name: npm supports trusted publishing
+        # An older npm does not know the exchange exists and would fail at the
+        # first upload with an error about logging in. The floors are the ones in
+        # https://docs.npmjs.com/trusted-publishers.
+        run: |
+          set -euo pipefail
+          NPM_VERSION="$(npm --version)" node --input-type=commonjs -e '
+            const atLeast = (have, floor) => {
+              const a = have.split("-")[0].split(".").map(Number);
+              const b = floor.split(".").map(Number);
+              for (let i = 0; i < 3; i += 1) {
+                if (a[i] !== b[i]) return a[i] > b[i];
+              }
+              return true;
+            };
+            let bad = false;
+            for (const [tool, have, floor] of [
+              ["npm", process.env.NPM_VERSION, "11.5.1"],
+              ["Node", process.versions.node, "22.14.0"],
+            ]) {
+              const ok = atLeast(have, floor);
+              console.log((ok ? "" : "::error::") + tool + " " + have + ", trusted publishing needs " + floor + " or newer");
+              if (!ok) bad = true;
+            }
+            if (bad) process.exit(1);
+          '
 
       - name: Download every binary
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -709,8 +742,8 @@ jobs:
         # before anything leaves the runner, and the only one that exercises
         # the shipped launcher". Checking does not stop here, it stops being a
         # step of its own: the "Publish" step that follows refuses a VERSION
-        # that is not a literal x.y.z before any upload at all, and asks the
-        # registry who owns each name before that package's own upload. And the
+        # that is not a literal x.y.z, and asks the registry who maintains each
+        # name, before any upload at all. And the
         # `verify` job's "Launcher parses and maps every platform" does
         # exercise the shipped launcher -- it runs `node --check` over both of
         # its files and then imports `lib/resolve.js` to read the platform
@@ -771,231 +804,221 @@ jobs:
 
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run }}
           VERSION: ${{ inputs.version }}
+          # The npm account that must be the sole maintainer of all six packages.
+          # A public username, readable in the registry's own metadata.
+          EXPECTED_MAINTAINER: ivanbaev
         run: |
           set -euo pipefail
 
-          # Everything after the @ in `npm view "pkg@$VERSION"` is parsed as a
-          # semver RANGE, never as a literal. `pkg@` and `pkg@^4.0.0` both
-          # resolve, and so does a one- or two-component `pkg@1`, which means
-          # "newest 1.x" -- so a version of the wrong shape silently turns the
-          # lookups below into questions about a different release. The
-          # "Versions agree" job already rejects anything that is not the
-          # version in the tree, but that is a different job: a guard sitting
-          # away from the code it guards is one refactor from being gone, and
-          # the code it guards here is the code that decides whether to upload.
-          #
-          # Prerelease suffixes are refused rather than parsed. Nothing in this
-          # repository has ever shipped one, and accepting them means reasoning
-          # about npm's range grammar again -- do that deliberately, not by
-          # loosening a regex.
+          # The "Versions agree" job already rejects a version that is not the one
+          # in the tree. It is a different job, and this is the code that decides
+          # whether to upload, so the shape is checked again here. Prerelease
+          # suffixes are refused: `npm publish` treats them differently (it wants
+          # an explicit `--tag`), and nothing below handles that.
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::VERSION must be a literal x.y.z release, not a range or a prerelease; got '$VERSION'."
             exit 1
           fi
 
           # The tally is what the Summary step reports, rather than what it
-          # assumes. A run in which every package took the "already published by
-          # us" branch is a legitimate green run that uploaded nothing, and
-          # saying "Published" there is how a release that did not happen gets
-          # recorded as one.
+          # assumes. A run in which every package was already published is a
+          # legitimate green run that uploaded nothing, and saying "Published"
+          # there is how a release that did not happen gets recorded as one.
           tally="${RUNNER_TEMP}/publish-tally"
+          verdicts="${RUNNER_TEMP}/registry-verdicts"
           : > "$tally"
 
-          # Provenance is only meaningful on a real upload -- it signs a tarball
-          # that is actually being stored -- so a dry run omits the flag rather
-          # than asking the registry to attest to something it will never see.
-          #
-          # `--ignore-scripts` because publishing executes the package's own
-          # lifecycle scripts, in this job, with the release token in the
-          # environment. The verify job proves none of the six manifests has a
-          # `scripts` block, so this flag changes nothing today. That is the
-          # point of it: it is the half that still holds if the other half is
-          # ever edited away.
-          flags="--access public --ignore-scripts"
           if [ "$DRY_RUN" = "true" ]; then
-            flags="$flags --dry-run"
             echo "DRY RUN -- nothing will be uploaded."
           else
-            flags="$flags --provenance"
             echo "PUBLISHING $VERSION for real."
           fi
 
-          # Which account this run is authenticated as, resolved once here
-          # rather than six times in the loop. It is half of the skip decision
-          # below, and on a real publish it must exist: a run that cannot say
-          # who it is has no business deciding that a name already belongs to
-          # us, so `set -e` stopping here is the correct outcome.
-          publisher=""
-          if [ "$DRY_RUN" = "true" ]; then
-            # A rehearsal may be started without NPM_TOKEN in scope. That must
-            # not fail the run -- but it does mean the ownership question cannot
-            # be answered, so say so loudly rather than printing a verdict the
-            # run did not actually reach.
-            publisher="$(npm whoami 2>/dev/null || true)"
-            if [ -z "$publisher" ]; then
-              echo "npm whoami found no registry auth -- ownership cannot be checked in this run."
-              echo "The rehearsal below falls back to a bare existence check and says so per package."
-            else
-              echo "Authenticated as: $publisher"
-            fi
-          else
-            # This is also the first command in the whole workflow that uses the
-            # token, so it is where a missing or expired one surfaces -- and what
-            # it prints is an `ENEEDAUTH` or `E401` that names no secret and no
-            # repository. Say which knob to turn before `set -e` ends the run.
-            echo "Resolving the publishing account; this is the first use of NPM_TOKEN."
-            echo "If it fails with ENEEDAUTH or E401, the repository secret NPM_TOKEN is"
-            echo "missing, expired, or not an automation token with publish rights."
-            publisher="$(npm whoami)"
-            echo "Authenticated as: $publisher"
-          fi
+          # ---- What the public registry says, for all six, before any upload ----
+          #
+          # There is no login to ask about: `npm whoami` does not reflect trusted
+          # publishing, because the OIDC token is exchanged per package inside
+          # `npm publish`. So ownership is read from the public registry instead:
+          #
+          #   - the package must exist (a trusted publisher is configured on an
+          #     existing package) and EXPECTED_MAINTAINER must be its only
+          #     maintainer;
+          #   - VERSION is either absent, and gets published, or present, and is
+          #     skipped only if its publisher is that account or a GitHub Actions
+          #     trusted publisher. The registry records the latter as
+          #     `_npmUser.trustedPublisher.id` = "github" with the name "GitHub
+          #     Actions", so comparing the name alone would reject our own
+          #     packages on a re-run.
+          #
+          # The skip exists because six uploads can fail independently and npm
+          # never lets a version be reused: re-running a half-finished release has
+          # to converge instead of failing on the work it already did. "Already
+          # there" is not "already ours", though, and skipping someone else's
+          # upload would report success while `npm i -g tokfold` ran their code.
+          #
+          # What this does not establish: which repository a trusted publisher
+          # belongs to. The public metadata names the provider, not the repository.
+          #
+          # A registry that does not answer stops a real run. Nothing has been
+          # uploaded at this point, so stopping costs a re-run. A dry run reports
+          # "unknown" and goes on to pack.
+          #
+          # Maintainer names only: the same metadata carries email addresses, and
+          # this log is public.
+          node --input-type=commonjs -e '
+            const fs = require("node:fs");
+            const { DRY_RUN, VERSION, EXPECTED_MAINTAINER } = process.env;
+            const files = fs.readdirSync("npm/platforms").sort()
+              .map((d) => "npm/platforms/" + d + "/package.json")
+              .concat("npm/tokfold/package.json");
 
-          # A version already on the registry is treated as done, not as an
-          # error. Publishing six packages is six uploads that can fail
-          # independently -- a network blip or a registry rejection on the
-          # fourth leaves the first three published and unpublishable again,
-          # because npm never lets a version be reused. Without this check the
-          # only way out of a partial release would be to burn a version
-          # number. With it, re-running the workflow converges on the intended
-          # state instead of deadlocking on the work it already did.
-          #
-          # "Already there" is not the same question as "already ours", and only
-          # the second one is safe to skip on. All six names are claimed now, at
-          # 0.0.1 under this account, but not in one batch and not all on one day:
-          # the four Linux and macOS platform packages went out at
-          # 2026-08-27T19:03Z, and tokfold-windows-x64 followed at
-          # 2026-08-29T22:54:14Z with the launcher 3.3 seconds behind it. Those
-          # timestamps are worth re-deriving rather than trusting from here --
-          # `curl -s https://registry.npmjs.org/<name>` answers with a `time`
-          # object -- because a date in a comment rots and the registry does not.
-          # Either way the version this was written against is no longer the
-          # exposure, and the check is not about 0.0.1. Every version after it is
-          # an unclaimed coordinate on a public name, and a squatter who gets to
-          # `<name>@0.0.2` first would otherwise turn this into a workflow that
-          # reports success having uploaded nothing, while `npm i -g tokfold` runs
-          # their code.
-          # Hence `_npmUser.name`: equal to us means done, anything else -- a
-          # different account, or a registry that will not say -- means stop,
-          # because whatever is under that name at that version is not ours and
-          # never becomes ours by continuing.
-          #
-          # A lookup that fails for any other reason (network, registry outage,
-          # rate limit) exits non-zero too and therefore lands on "publish",
-          # where npm itself rejects a duplicate version. That direction is the
-          # safe one: the cost of trying is an error, the cost of wrongly
-          # skipping is a release that silently did not happen.
+            async function packument(name) {
+              let problem = "";
+              for (let attempt = 1; attempt <= 3; attempt += 1) {
+                if (attempt > 1) await new Promise((done) => setTimeout(done, 5000));
+                try {
+                  const answer = await fetch("https://registry.npmjs.org/" + name, {
+                    headers: { "cache-control": "no-cache" },
+                    signal: AbortSignal.timeout(30000),
+                  });
+                  if (answer.status === 404) return { missing: true };
+                  if (answer.ok) return { body: await answer.json() };
+                  problem = "HTTP " + answer.status;
+                } catch (error) {
+                  problem = String(error.cause ? error.cause.message : error.message);
+                }
+              }
+              return { problem };
+            }
 
-          # `npm view` answers two different questions with the same exit code.
-          # `E404` is a real answer -- that name at that version is not on the
-          # registry -- while a timeout, a 5xx or a rate limit is no answer at
-          # all, and both come back as 1. Separating them is worth the code
-          # because they deserve opposite treatment: E404 is final and must not
-          # be retried, and everything else is worth asking again before falling
-          # through to a publish that will fail the run and take every package
-          # after it down too.
-          #
-          # Exit 0 prints the publisher (possibly empty). Exit 1 is "not on the
-          # registry". Exit 2 is "the registry did not answer".
-          lookup_owner() {
-            local name="$1" attempt=1 errors out
-            errors="$(mktemp)"
-            while :; do
-              if out="$(npm view "$name@$VERSION" _npmUser.name 2>"$errors")"; then
-                rm -f "$errors"
-                printf '%s' "$out"
-                return 0
-              fi
-              if grep -q 'E404' "$errors"; then
-                rm -f "$errors"
-                return 1
-              fi
-              if [ "$attempt" -ge 3 ]; then
-                echo "npm view $name@$VERSION failed $attempt times:" >&2
-                cat "$errors" >&2
-                rm -f "$errors"
-                return 2
-              fi
-              attempt=$((attempt + 1))
-              sleep 5
-            done
+            // Returns [verdict, detail]; the verdict is absent, ours, unknown or stop.
+            function judge(found) {
+              if (found.problem) {
+                return [DRY_RUN === "true" ? "unknown" : "stop",
+                  "the registry did not answer after 3 tries: " + found.problem];
+              }
+              if (found.missing) {
+                return ["stop", "the package is not on the registry, so it cannot have a trusted publisher"];
+              }
+              const names = (found.body.maintainers || []).map((m) => m.name);
+              if (names.length !== 1 || names[0] !== EXPECTED_MAINTAINER) {
+                return ["stop", "maintainers are [" + names.join(", ") + "], expected only " + EXPECTED_MAINTAINER];
+              }
+              const versions = found.body.versions || {};
+              if (!Object.hasOwn(versions, VERSION)) {
+                return ["absent", VERSION + " is not on the registry"];
+              }
+              const user = versions[VERSION]._npmUser;
+              if (!user) {
+                return ["stop", VERSION + " is on the registry, which reports no publisher for it"];
+              }
+              if (user.trustedPublisher && user.trustedPublisher.id === "github") {
+                return ["ours", VERSION + " was already published by a GitHub Actions trusted publisher"];
+              }
+              if (!user.trustedPublisher && user.name === EXPECTED_MAINTAINER) {
+                return ["ours", VERSION + " was already published by " + user.name];
+              }
+              return ["stop", VERSION + " is on the registry, published by " + user.name];
+            }
+
+            (async () => {
+              let stopped = false;
+              const lines = [];
+              for (const file of files) {
+                const { name } = JSON.parse(fs.readFileSync(file, "utf8"));
+                const [verdict, detail] = judge(await packument(name));
+                if (verdict === "stop") stopped = true;
+                console.log((verdict === "stop" ? "::error::" : "") + name + ": " + detail);
+                lines.push(name + " " + verdict);
+              }
+              if (stopped) {
+                console.log("::error::Stopping before any upload.");
+                process.exit(1);
+              }
+              fs.writeFileSync(process.argv[1], lines.join("\n") + "\n");
+            })();
+          ' "$verdicts"
+
+          # Runs npm with verbose logging into $log and shows everything except
+          # the verbose noise. npm reports the outcome of the token exchange at
+          # that level only, and when the exchange fails it carries on without a
+          # token, so by default the reason for a failure is never printed.
+          log="${RUNNER_TEMP}/npm-publish.log"
+          run_npm() {
+            local dir="$1" code=0
+            shift
+            ( cd "$dir" && npm "$@" --loglevel verbose ) 2> "$log" || code=$?
+            grep -vE '^npm (verbose|http)' "$log" >&2 || true
+            return "$code"
+          }
+          exchange_message() {
+            grep -E '^npm verbose oidc ' "$log" | tail -n 1 | sed 's/^npm verbose oidc //' || true
           }
 
+          # `--ignore-scripts` because publishing executes the package's own
+          # lifecycle scripts, in the one job that can mint an OIDC token. The
+          # verify job proves none of the six manifests has a `scripts` block, so
+          # this flag changes nothing today. That is the point of it: it is the
+          # half that still holds if the other half is ever edited away.
           publish_one() {
-            local dir="$1" name owner skip=no reason="" found=0
+            local dir="$1" name verdict message
             name="$(node -p "require('./$dir/package.json').name")"
+            verdict="$(sed -n "s/^$name //p" "$verdicts")"
             echo "=== $name ==="
 
-            owner="$(lookup_owner "$name")" || found=$?
-
-            if [ "$found" -eq 2 ]; then
-              # Three failures is not evidence of anything about the name, so
-              # this deliberately does not skip. Publishing is the safe guess:
-              # if the version does exist, npm refuses the upload and the run
-              # fails loudly; if it does not, the release proceeds as intended.
-              echo "the registry did not answer after 3 tries -- attempting the publish anyway"
-            elif [ "$found" -eq 0 ]; then
-              if [ -z "$publisher" ]; then
-                skip=yes
-                reason="already on the registry; publisher NOT verified (no npm auth in this run)"
-              elif [ -z "$owner" ]; then
-                # The registry answered, and the answer contained no publisher.
-                # That is not "someone else owns this" -- it is "this registry
-                # will not say who owns it", which happens with an unpublished
-                # version left as a tombstone, a mirror that strips the field,
-                # or a package whose metadata predates it. Distinguishing the
-                # two changes nothing about what happens next, and everything
-                # about what the person reading the log goes and checks.
-                echo "::error::$name@$VERSION exists on the registry, but it reports no publisher at all."
-                echo "::error::Ownership cannot be established, so it cannot be treated as ours. Stopping the whole release."
-                exit 1
-              elif [ "$owner" = "$publisher" ]; then
-                skip=yes
-                reason="already published by $publisher"
-              else
-                echo "::error::$name@$VERSION is already on the registry, published by '$owner', not by '$publisher'."
-                echo "::error::That name at that version is not under our control. Stopping the whole release."
-                # Not `return 1`: the remaining packages must not be uploaded
-                # either. A release that found someone else holding one of its
-                # names is over, not partially continuable.
-                exit 1
-              fi
-            fi
-
-            # The dry run answers the same question against the same registry
-            # and then packs anyway. Rehearsing the decision is the point --
-            # this is the most fragile code in the file and it used to be
-            # skipped entirely when DRY_RUN was true, which is precisely how it
-            # reached the live registry unexercised -- but packing all six is
-            # what makes a dry run worth running, so the verdict is printed
-            # rather than acted on.
             if [ "$DRY_RUN" = "true" ]; then
-              if [ "$skip" = "yes" ]; then
-                echo "would skip -- $reason"
-              elif [ "$found" -eq 2 ]; then
-                # `found -eq 2` is "the registry never answered", which is the
-                # case the live path prints a warning about and then publishes
-                # through anyway. Reporting that as "is not on the registry"
-                # turns an absence of evidence into a positive claim about the
-                # registry, in the one output a person reads to decide whether
-                # the real run is safe to start.
-                echo "would publish -- the registry did not answer, so whether $name@$VERSION exists is unknown"
-              else
-                echo "would publish -- $name@$VERSION was not found on the registry"
+              if [ "$verdict" != "absent" ]; then
+                # `npm publish --dry-run` fails on a version that is already
+                # published, so these are packed without it.
+                if [ "$verdict" = "ours" ]; then
+                  echo "would skip -- already published. Packing it anyway; trusted publishing NOT tried."
+                else
+                  echo "unknown -- the registry did not answer. Packing only; trusted publishing NOT tried."
+                fi
+                run_npm "$dir" pack --dry-run --ignore-scripts
+                return 0
               fi
-            elif [ "$skip" = "yes" ]; then
-              echo "skipping -- $reason"
-              echo "skipped $name" >> "$tally"
+              echo "would publish"
+              run_npm "$dir" publish --access public --ignore-scripts --dry-run
+              # npm exchanges the OIDC token in a dry run too, and exits 0 whether
+              # or not that worked. A refusal is a warning and not a failure, so
+              # that packing can be rehearsed before npm is configured.
+              message="$(exchange_message)"
+              if [[ "$message" == "Successfully retrieved"* ]]; then
+                echo "trusted publishing: npm accepted this workflow for $name"
+                echo "exchanged $name" >> "$tally"
+              else
+                echo "::warning::trusted publishing: no token for $name -- ${message:-npm gave no reason}"
+                echo "refused $name" >> "$tally"
+              fi
               return 0
             fi
 
-            # shellcheck disable=SC2086
-            ( cd "$dir" && npm publish $flags )
-            if [ "$DRY_RUN" != "true" ]; then
-              echo "uploaded $name" >> "$tally"
+            if [ "$verdict" = "ours" ]; then
+              echo "skipping -- already published"
+              echo "skipped $name" >> "$tally"
+              return 0
             fi
+            if [ "$verdict" != "absent" ]; then
+              echo "::error::no usable registry verdict for $name (got '$verdict'). Stopping."
+              exit 1
+            fi
+
+            # npm turns provenance on by itself under trusted publishing, but if
+            # that fails it only says so in the verbose log. Asked for explicitly,
+            # it is a condition of the upload.
+            if ! run_npm "$dir" publish --access public --ignore-scripts --provenance; then
+              message="$(exchange_message)"
+              echo "::error::npm publish failed for $name. Token exchange: ${message:-npm gave no reason}"
+              echo "If the exchange failed, or npm says ENEEDAUTH or E404, check the trusted publisher"
+              echo "of $name on npmjs.com against the table in npm/README.md, under Publishing."
+              echo "Once it is fixed, run this workflow again with the same version: packages"
+              echo "that were already uploaded are skipped."
+              exit 1
+            fi
+            echo "uploaded $name" >> "$tally"
           }
 
           # Order matters. The launcher's optionalDependencies name versions that
@@ -1018,9 +1041,13 @@ jobs:
           tally="${RUNNER_TEMP}/publish-tally"
           uploaded=0
           skipped=0
+          exchanged=0
+          refused=0
           if [ -f "$tally" ]; then
             uploaded="$(grep -c '^uploaded ' "$tally" || true)"
             skipped="$(grep -c '^skipped ' "$tally" || true)"
+            exchanged="$(grep -c '^exchanged ' "$tally" || true)"
+            refused="$(grep -c '^refused ' "$tally" || true)"
           fi
           {
             if [ "$DRY_RUN" = "true" ]; then
@@ -1028,6 +1055,11 @@ jobs:
               echo ""
               echo "Nothing was uploaded. All five binaries built, staged and packed, and the"
               echo "launcher passed the end-to-end test including exit codes 2 and 3."
+              echo ""
+              echo "Trusted publishing: npm accepted this workflow for $exchanged packages and gave no"
+              echo "token for $refused. It was not tried for the other $((6 - exchanged - refused)), whose version is"
+              echo "already published or could not be looked up. An accepted exchange is not an"
+              echo "upload: this run does not show that npm would accept the publish itself."
               echo ""
               echo "To publish for real: run this workflow again with \`dry_run\` unchecked and"
               echo "\`confirm\` set to \`PUBLISH\`."
@@ -1037,7 +1069,7 @@ jobs:
               # that uploaded nothing gets remembered as the run that shipped.
               echo "## Nothing to publish for \`$VERSION\`"
               echo ""
-              echo "All $skipped packages were already on the registry under this account, so"
+              echo "All $skipped packages were already on the registry, published by us, so"
               echo "this run uploaded nothing. What \`npm i -g tokfold@$VERSION\` installs is"
               echo "whatever was published earlier -- **not** the code in this run."
               echo ""
@@ -1050,7 +1082,7 @@ jobs:
               echo '```'
               echo ""
               echo "Uploaded $uploaded of 6 packages; $skipped were already on the registry"
-              echo "under this account. npm versions cannot be reused and unpublish is"
+              echo "from an earlier run of ours. npm versions cannot be reused and unpublish is"
               echo "limited to 72 hours."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

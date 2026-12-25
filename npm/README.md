@@ -290,8 +290,41 @@ See `.github/workflows/release.yml`. It is `workflow_dispatch`-only and defaults
 to a dry run; publishing takes an explicit `dry_run: false` plus a typed
 confirmation. It is never triggered by a push, a tag, or a merge.
 
+### Trusted publishing
+
+The workflow logs in with npm [trusted publishing](https://docs.npmjs.com/trusted-publishers):
+the `publish` job exchanges a GitHub OIDC token for a short-lived npm token, and the
+repository stores no npm token. npm has to be told once, **separately on each of the six
+packages**, under Settings → Trusted Publisher on npmjs.com:
+
+| Field | Value |
+|---|---|
+| Publisher | GitHub Actions |
+| Organization or user | `IvanBBaev` |
+| Repository | `tokfold` |
+| Workflow filename | `release.yml` |
+| Environment name | leave empty |
+| Allowed actions | `npm publish` |
+
+What the npm documentation says about that form (read 2026-12-25), and is easy to miss:
+
+- Direct `npm publish` has to be ticked. A new configuration allows only
+  `npm stage publish` by default.
+- A new configuration expires unless a publish succeeds through it within 2 days, so
+  create all six shortly before the real release. An expired one is deleted and created
+  again.
+- npm does not check the values when they are saved, and the names are case-sensitive. A
+  mistake shows up when publishing, as `ENEEDAUTH` or `E404`.
+
+A dry run exchanges the token for every package whose version is not on npm yet, and
+says per package whether npm accepted it. That is the way to test the form before a
+release. It uploads nothing, so it does not count as the first publish, and it does not
+show that the upload itself would be accepted.
+
+### What a run skips, and what stops it
+
 The publish step **skips any package whose exact version is already on the registry
-and was published by the account this run is authenticated as**, so a run that
+and was published by us**, so a run that
 failed halfway can simply be run again. This is not theoretical tidiness: the first
 real release of `0.0.1` published four platform packages and was then refused on
 the fifth, and npm never lets a version be reused, so without the skip the only way
@@ -305,12 +338,16 @@ four went out on 2026-08-27 and the last two, including `tokfold` itself, on
 an unclaimed coordinate on a public name, and the design publishes the most
 valuable one — `tokfold` itself — last. A bare existence check would turn a
 squatter's upload into a workflow that reports success having uploaded nothing,
-while `npm i -g tokfold` runs their code. So the step compares
-`_npmUser.name` against `npm whoami` and stops the entire release on any other
-answer, including a registry that will not say. A lookup that fails for any other
-reason falls through to publishing, where npm itself rejects a duplicate version —
-the cost of trying is an error, the cost of wrongly skipping is a release that
-silently did not happen.
+while `npm i -g tokfold` runs their code.
+
+There is no login to compare against, because `npm whoami` does not reflect trusted
+publishing. So before the first upload the step reads all six packages from the public
+registry. Each must exist with `ivanbaev` as its only maintainer, and a version that is
+already there counts as ours only if `_npmUser` is that account or a GitHub Actions
+trusted publisher. Anything else stops the entire release with nothing uploaded by that
+run: another maintainer, another publisher, a version with no publisher recorded, or a
+registry that does not answer after three tries. The registry does not say which
+repository a trusted publisher belongs to, so the step cannot check that.
 
 Publishing also runs with `--ignore-scripts`, and a verify-job step fails the run if
 any of the six manifests grows a `scripts` block. Either half alone would do today;
