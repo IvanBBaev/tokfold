@@ -66,7 +66,8 @@ has been published or measured (checked 2026-12-24).
   is in the installed command.
 - It opens two files *to write*, each only when you name it: the `--archive` path and
   the `hook --log` path, which it only appends to — or, when a name is a symlink, the
-  file it resolves to. It opens the one you name with `--input`, where a symlink is
+  file it resolves to. The archive is first written to a temporary file in the same
+  directory and renamed into place (*Caches and temporary files*). It opens the one you name with `--input`, where a symlink is
   followed too, and the transcripts under `bench`'s `PATH`, and only reads them. The
   archive is read as well as written — at most four bytes of it, on the one path that
   clears a stale archive, and on one spelling of that path none at all. Until
@@ -338,9 +339,9 @@ has been published or measured (checked 2026-12-24).
   rendering on standard output nor the archive holds a date. A twelve-row fixture
   compressed with `--archive` gives 323 bytes on stdout and an 831-byte archive, and
   searching both for `20[0-9]{2}-[01][0-9]-[0-3][0-9]` or a ten-digit epoch matches
-  nothing. What is not free of timestamps is the filesystem. `write_file` opens the
-  archive with `create` and `truncate`, so tokfold brings that file into being and the
-  kernel stamps it: the same run left the archive an mtime and a birth time of the
+  nothing. What is not free of timestamps is the filesystem. `write_file` writes the
+  archive to a new file and renames it into place, so tokfold brings that file into
+  being and the kernel stamps it, on an overwrite too: the same run left the archive an mtime and a birth time of the
   second it ran, seventeen seconds after the mtime of the input it read. A *rejected*
   pass leaves a record too, although it writes no archive at all — clearing a stale one
   unlinks it, and that moves the containing directory's mtime (measured 2026-10-14:
@@ -365,7 +366,8 @@ has been published or measured (checked 2026-12-24).
   read-only and reads up to four bytes (the `TKFD` magic) sequentially, from a fresh
   handle — fewer if the file is shorter than the magic, which it answers as a foreign
   file and leaves alone (*Caches and temporary files* lists the measured slots). A
-  successful pass reads nothing there — it truncates the file and writes over it.
+  successful pass reads nothing there — it opens the file for writing to see that it may,
+  and then replaces it.
   Measured against a release build of this tree (`cargo build --release -p tokfold-cli`,
   SHA-1 `637795cf…`, macOS Darwin 27.0.0 arm64, rustc 1.97.0) with a 12-byte
   `TKFD`-prefixed file at mode `0200` — writable, not readable — at the `--archive`
@@ -442,8 +444,10 @@ has been published or measured (checked 2026-12-24).
   umask can only narrow; one that exists
   keeps its mode. Every failure to write it is silent.
 - **The `--archive` path, and nothing else tokfold opens to write** — beside the log
-  above. `write_file` in `main.rs` is the only function that *writes* any other file.
-  Two others open one to write and write nothing: `archive_identity`, which asks the archive path the way the write
+  above. `write_file` in `main.rs` is the only function that *writes* any other file, and it
+  does so through `replace` in `replace.rs`, which writes a temporary file beside the
+  archive and renames it over the path, or through `overwrite_in_place` where a rename
+  cannot do it. Two others open one to write and write nothing: `archive_identity`, which asks the archive path the way the write
   reaches it, and the writability check in `inspect_descriptor_slot`. Both open
   write-only, without `create` and without `truncate`, so neither can bring a file into
   being, change its mode or shorten it, and neither is reached for anything but a
@@ -466,7 +470,9 @@ has been published or measured (checked 2026-12-24).
     other local users cannot read it. `0.0.1` leaves the
     mode to the umask, and under `022` that is `0644`. On Windows nothing is set.
   - An existing file keeps its mode when it is overwritten: a file at `0666` stayed
-    `0666` under umask `077`. To share an archive, create the file with the mode you want
+    `0666` under umask `077`. The replacement is created at `0600` and given the old
+    file's owner, group and mode before any byte is written to it. Access control lists
+    are not copied. To share an archive, create the file with the mode you want
     before the first run, or change it afterwards.
   - A file you redirect standard output into gets its mode from your shell's umask:
     measured under `022`, `077` and `000`, it came out `0644`, `0600` and `0666`. If it
@@ -528,12 +534,19 @@ has been published or measured (checked 2026-12-24).
 
 ### Caches and temporary files
 
-- **None at run time.** The CLI opens no file of its own other than the ones you name —
+- **One temporary file, while an archive is written.** `compress --archive` writes the
+  archive, which holds your input verbatim, to `.tokfold-<16 hex digits>.tmp` in the
+  directory of the file it is to become, and renames it. A write that fails removes it.
+  A process killed before the rename leaves it there, and no later run removes it: if
+  you delete archives to be rid of their contents, look for these too. The digits are
+  random, from the keys the Rust standard library seeds its hash maps with, and appear
+  nowhere else. The system's temporary directory is not used.
+- **No other file, and no cache, at run time.** The CLI opens no other file than the ones you name —
   the `--archive` path, the `--input` path and the `hook --log` path, or, through a
   symlink at any of them, that path's target — and, for `bench`, every regular
   `*.jsonl` file under the `PATH` you name, read-only. The input is only ever read, and
   the log only appended to (*What the CLI writes*). The archive takes four verbs, not the two
-  this bullet used to give it: a successful pass truncates it and writes the archive; a
+  this bullet used to give it: a successful pass opens it for writing and then replaces it; a
   rejected pass opens it and reads **at most** four bytes, the `TKFD` magic (*What the
   CLI reads*); if those four bytes are the magic the file is **deleted** (*What the CLI
   writes*); and on the one spelling routed to `inspect_descriptor_slot` a regular file
@@ -565,7 +578,7 @@ has been published or measured (checked 2026-12-24).
   tokfold's — it is where you asked the output to go — but it is on disk, and on
   `expand` it holds your original bytes verbatim (with `--rendering`, your values
   verbatim in rebuilt JSON).
-- **A `cargo test` run is a different story, and the *None at run time* bullet is
+- **A `cargo test` run is a different story, and the bullets above are
   about the shipped binary.** The workspace's own sources name a temporary directory in two
   places: `std::env::temp_dir`, in the `#[cfg(test)]` module `archive_identity_tests`
   in `crates/tokfold-cli/src/main.rs`, and `env!("CARGO_TARGET_TMPDIR")` — a

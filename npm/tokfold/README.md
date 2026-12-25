@@ -143,6 +143,12 @@ is left and reported whatever it holds, while an archive behind a descriptor the
 can open is refused with exit `2` rather than kept — and so is a file of four bytes or
 more behind a write-only one, which cannot be read to tell.
 
+The archive is written to `.tokfold-<16 hex digits>.tmp` in the same directory and
+renamed into place, so a write that fails or is killed leaves the earlier archive as it
+was. A killed one can leave that temporary file, which holds the input's bytes. An
+existing file that can be written but not replaced, such as one in a directory you
+cannot write to, is rewritten in place instead, and an interrupted write there loses it.
+
 Through this npm wrapper on macOS, only descriptors `0`, `1` and `2` reach the binary:
 Node starts it with every other descriptor closed, so `--input /dev/fd/3` or
 `--archive /dev/fd/3` fails with `Bad file descriptor` and exit `2`. Measured on

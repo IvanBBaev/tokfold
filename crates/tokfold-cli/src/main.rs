@@ -74,6 +74,7 @@ use tokfold_core::{
 
 mod bench;
 mod hook;
+mod replace;
 
 /// Bad usage, an I/O failure, or an input the compressor rejects on `stats`.
 const EXIT_BAD_INPUT: u8 = 2;
@@ -425,7 +426,7 @@ fn cmd_compress(args: &CompressArgs) -> Result<ExitCode> {
 /// Refuse a `compress` that would aim its recovery archive at its own input.
 ///
 /// Both `compress` outcomes can be destructive to the archive path — a successful
-/// pass truncates a regular file there, a rejected one deletes it when it opens with
+/// pass replaces a regular file there, a rejected one deletes it when it opens with
 /// the `TKFD` magic — so pointing it at the source document can destroy the very
 /// bytes the archive exists to recover. The check runs before the input is read and
 /// before anything is written, so the refusal cannot arrive after the damage — and,
@@ -903,8 +904,9 @@ fn removal_is_still_the_inspected_file(target: &Path, identity: Option<(u64, u64
 /// the two paths do not use the same syscalls. It was false in two ways; the path
 /// spelling is now asked the way success asks it, and the permissions remain:
 ///
-/// * **Permissions.** Success is [`write_file`], which `open`s the file for writing
-///   and needs write permission on *the file*. This function needs write permission
+/// * **Permissions.** Success is [`write_file`], which `open`s an existing file for
+///   writing before it replaces it, so it needs write permission on *the file*, and
+///   falls back to rewriting it in place when the directory refuses. This function needs write permission
 ///   on *the directory*. A mode-`444` archive in a writable directory therefore
 ///   survives every successful pass — exit `2`, "Permission denied" — and is deleted
 ///   by the first rejected one, at exit `0`. The mirror runs the other way: an archive
@@ -1115,8 +1117,8 @@ fn inspect_archive_slot(path: &Path) -> Result<ArchiveSlot> {
     }
 
     // Resolve before anything else, so the file that is inspected and the file that is
-    // removed are the same one. The success path opens the path for writing with create
-    // and truncate, which follows symlinks and rewrites the *target*; the target is
+    // removed are the same one. The success path follows symlinks and replaces the
+    // *target*, keeping the links; the target is
     // therefore what a rejected pass has to clear. `fs::remove_file` does not follow
     // the final component, so acting on the typed path would unlink the link and leave
     // the stale archive behind it fully readable — while stderr reported it removed.
@@ -1290,8 +1292,9 @@ fn cmd_expand(args: &ExpandArgs) -> Result<ExitCode> {
         // cause is an archive that was never written — a `compress` that fell back to
         // passthrough, or a redirect that created the file before the writer failed.
         // There is a third cause, and it is the one an operator is most likely to be
-        // staring at: `write_file` truncates before it writes, so
-        // an overwrite that fails partway — a full volume, an `RLIMIT_FSIZE` — leaves a
+        // staring at: where `write_file` cannot replace the file with a rename it
+        // truncates before it writes, as it always did before the rename was added, so an
+        // overwrite that fails partway — a full volume, an `RLIMIT_FSIZE` — leaves a
         // truncated or empty file where a *previously good* archive was. Nothing here
         // can tell those apart after the fact, which is why the message names the size
         // rather than guessing the cause.
@@ -1632,6 +1635,18 @@ fn warn(args: fmt::Arguments<'_>) {
 
 /// Write `bytes` to `path`, replacing any existing file.
 ///
+/// The bytes go to a temporary file in the directory of the file being replaced, which is
+/// then renamed over it ([`replace::replace`]), so a write that fails or is killed before
+/// the rename leaves the earlier archive whole. Symbolic links are followed first: the
+/// link stays and the file at its end is replaced.
+///
+/// Where a rename cannot do it, [`overwrite_in_place`] truncates and rewrites the file
+/// as it did for every file before the rename was added, and a failure there does lose
+/// the earlier archive. That is a descriptor spelling (`/dev/fd/N`), and an existing file
+/// that can be written but not replaced: its directory does not allow it, or its owner,
+/// group or mode cannot be given to a new file. The last two keep a write working that
+/// worked before the rename.
+///
 /// On Unix a file this creates is asked for mode `0600`, which the umask can only narrow:
 /// the bytes are the input's own, and the input may be a file only its owner can read. An
 /// existing file keeps its mode, so a caller that wants to share the archive creates the
@@ -1654,18 +1669,46 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     // is here to reject. The one exception is a descriptor spelling on macOS, which
     // `path_metadata` asks through an open because a `stat` of it is unreliable; that
     // open duplicates the descriptor and cannot block either.
-    match path_metadata(path) {
-        Ok(meta) => ensure!(
-            meta.is_file() || meta.is_dir(),
-            "refusing to write the archive to {}: it is not a regular file",
-            path.display()
-        ),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+    let found = match path_metadata(path) {
+        Ok(meta) => {
+            ensure!(
+                meta.is_file() || meta.is_dir(),
+                "refusing to write the archive to {}: it is not a regular file",
+                path.display()
+            );
+            Some(meta)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => {
             return Err(e)
                 .with_context(|| format!("inspecting the archive path {}", path.display()));
         }
+    };
+    let context = || format!("writing archive to {}", path.display());
+    let existing = match found {
+        // Opening the file, without emptying it, asks whether it may be written. A
+        // rename asks only about the directory, and would replace a read-only archive.
+        Some(meta) if !meta.is_dir() => Some(
+            open_for_writing(path, fs::OpenOptions::new().write(true))
+                .and_then(|file| file.metadata())
+                .with_context(context)?,
+        ),
+        // The open that fails on a directory is the one below.
+        Some(_) => return overwrite_in_place(path, bytes),
+        None => None,
+    };
+    if let Some(target) = replace::rename_target(path) {
+        let outcome = replace::replace(&target, existing.as_ref(), bytes).with_context(context)?;
+        if outcome == replace::Outcome::Replaced {
+            return Ok(());
+        }
     }
+    overwrite_in_place(path, bytes)
+}
+
+/// Truncate the file at `path`, creating it if there is none, and write `bytes` to it.
+/// [`write_file`] says when this is used instead of a rename.
+fn overwrite_in_place(path: &Path, bytes: &[u8]) -> Result<()> {
     let context = || format!("writing archive to {}", path.display());
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -2139,6 +2182,15 @@ struct CompressArgs {
     /// log.json | tokfold compress --archive log.json` is not refused: a successful pass
     /// replaces log.json with its archive, and a rejected one leaves it untouched unless
     /// it opens with the archive magic, in which case it is deleted. Standard error redirected into the archive is not checked.
+    ///
+    /// The archive is written to a temporary file beside its destination,
+    /// .tokfold-<16 hex digits>.tmp, and renamed into place, so a write that fails or is
+    /// killed leaves the earlier archive whole; a killed one can leave the temporary
+    /// file, which holds the input's bytes. A symbolic link is followed and kept.
+    /// Another hard link to the replaced file keeps the old bytes. An existing file that
+    /// can be written but not replaced -- in a directory that is not writable, say -- is
+    /// rewritten in place instead, as is one named by a /dev/fd/N spelling, and an
+    /// interrupted write there loses what the file held.
     ///
     /// What lands there is not a protective wrapper. An archive is a header of 43 to
     /// 46 bytes followed by the original bytes verbatim -- not encrypted, not

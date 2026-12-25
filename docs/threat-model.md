@@ -348,7 +348,7 @@ only the removing half was held, by
 is pinned by
 `a_successful_pass_writes_through_a_symlink_chain_and_keeps_both_links`, which drives
 the chain twice — once with a file already at the end of it, and once with nothing
-there, where `create` decides where the file is born — and reads the original back
+there, where the file is born at the end of the chain — and reads the original back
 through `expand`. `write_file` resolves the link by asking `fs::metadata`, which
 follows symlinks, so a link aimed at something that is not a regular file is refused
 exactly as its target would be: exit `2`, nothing on standard output, and the refusal
@@ -446,11 +446,17 @@ input as a rejected document and clear the stale archive beside it.
   nothing is set, and a new file gets the access rules of its directory. `0.0.1`
   leaves the mode to the umask, so under `022` it writes an archive any local user can
   read.
-- The archive write is not atomic (no temporary file and `rename`). An interrupted
-  overwrite can leave a truncated file where a good archive was. Kept on purpose: a
-  `rename` would replace a symlink or a hard link instead of writing through it, drop the
-  existing file's mode and owner, need write access to the directory and be impossible
-  for `/dev/fd/N`, all to save an archive this run was told to replace. `expand` refuses a
+- The archive is written to a temporary file in the same directory and renamed into
+  place, so a write that fails or is killed leaves the earlier archive as it was
+  (`a_failed_archive_write_leaves_the_earlier_archive_whole`,
+  `a_process_killed_in_the_archive_write_leaves_the_earlier_archive_whole`). A killed
+  process can leave the temporary file, `.tokfold-<16 hex digits>.tmp`, which holds the
+  input verbatim; `create_new` makes it, so a file or link planted at that name is not
+  written through. The write is **not** atomic where a rename cannot do it: an existing
+  file whose directory refuses the rename, or whose owner, group or mode cannot be
+  given to a new file, and a `/dev/fd/N` spelling. Those are rewritten in place, as
+  every archive was before the rename was added, and an interrupted overwrite there can
+  leave a truncated file where a good archive was. `expand` refuses a
   truncated archive rather than decoding it wrongly, and the offset it names is
   usually the first byte of the field that came up short — but not always, and not
   always where the cut fell either. Measured against a release build of commit
@@ -505,8 +511,8 @@ input as a rejected document and clear the stale archive beside it.
   `original_len` field at offset 10 — the field the payload disagrees with — for every
   one of the 1620 cuts inside the payload. That makes it the widest band by far —
   fifty times the next widest, the 32 cuts inside the checksum — so it is where an
-  interrupted write of a large archive lands; the header bands are reachable only by a
-  write that died inside its first 44 bytes.
+  interrupted in-place write of a large archive lands; the header bands are reachable
+  only by a write that died inside its first 44 bytes.
 
 ## Known limitations and open issues
 

@@ -214,7 +214,9 @@ that signal being 25 on macOS. That is the signal's default disposition, and `ex
 preserves an *ignored* one: under a parent that ignores it (`trap '' XFSZ` in a
 shell, or Python's `os.system`, which runs its command with the interpreter's own
 ignored `SIGXFSZ`) the same write fails with `File too large` instead, and tokfold
-reports it and exits `2`, leaving the partly written file behind. A caller that
+reports it and exits `2`. A redirected standard output keeps the part that was
+written either way; what the archive path keeps is under
+[*The `--archive` path belongs to tokfold*](#the---archive-path-belongs-to-tokfold). A caller that
 treats any code outside `0`/`2`/`3` as "tokfold misbehaved" will misread the signal
 death; treat it as what it is, the operating system stopping the process before it
 could report anything.
@@ -531,8 +533,8 @@ archive to the umask.
 `--archive PATH` is written destructively, and how far that goes depends on the
 outcome of the pass:
 
-- A successful pass **overwrites** what is at `PATH` when it can: it opens the file
-  for writing, so it replaces a document of any kind, but it refuses a path that is
+- A successful pass **overwrites** what is at `PATH` when it can: it checks that the
+  file opens for writing and replaces it, a document of any kind, but it refuses a path that is
   not a regular file or a directory, and it fails with exit `2` on a file it lacks
   write permission for. A **directory** is outside that classification on purpose —
   the rejected pass hands one to the open to report the platform's own error instead
@@ -613,12 +615,14 @@ outcome of the pass:
   directory handle — so there the exception buys an access denial that names nothing
   about the path being a directory.
 - Both the overwrite and the deletion follow symlinks to the **target**, because a
-  successful pass writes through the link and it is the target that would go stale.
+  successful pass replaces the file behind the link and it is the target that would go
+  stale.
   A rejected pass therefore clears the archive behind the link and leaves the link
   itself (every link of a chain survives; the warning names the file that went, as
   the one the typed link *resolves to*); it re-checks that the file it is about to unlink is still the one it
   inspected, and refuses rather than deletes if something swapped it in between.
-  That narrows the window, it does not close it: nothing here is atomic. An
+  That narrows the window, it does not close it: the check and the unlink are two
+  steps. An
   inspection that *fails* names both spellings, for the same reason the removal names
   the target: the `stat` after the resolution, the open and the read of the magic are
   each handed the resolved file, so the error reads `inspecting the archive path
@@ -665,8 +669,8 @@ outcome of the pass:
 - **The rejected pass is not contained by the successful one.** It is tempting to
   reason that deleting is safe because a successful pass would have overwritten the
   same path anyway. That is not true, because the two use different system calls with
-  different requirements. Overwriting opens the file and needs write permission on
-  *the file*; deleting needs write permission on *the directory*. So a `chmod 444`
+  different requirements. Overwriting an existing file needs write permission on
+  *the file*, even where a rename would not; deleting needs write permission on *the directory*. So a `chmod 444`
   archive in a writable directory survives every successful pass with exit `2` and is
   deleted by the first rejected one at exit `0` — and, the mirror case, an archive in
   a read-only directory is rewritten in place by a successful pass while a rejected
@@ -677,15 +681,29 @@ outcome of the pass:
   exits and a different document, where this is a loud one that names the file on
   standard error — but if you keep an archive you cannot afford to lose, keep it
   somewhere `--archive` does not point.
-- **The write is not atomic.** A successful pass truncates the path and then writes,
-  so an overwrite that fails partway — a full volume, an `RLIMIT_FSIZE` — leaves a
-  truncated or empty file where the previous run's good archive was, and that archive
-  is not recoverable. `expand` fails closed on the remains (exit `3`, never a
-  best-effort document), so this costs availability rather than correctness, but a
-  slot you overwrite is not a slot you can treat as a backup.
+- **The archive is written beside its destination and renamed into place.** A write
+  that fails partway — a full volume, an `RLIMIT_FSIZE` — or a process killed during it
+  leaves the previous run's archive byte for byte, and leaves no partial archive at a
+  path that had none. A failed write removes its temporary file. A killed process
+  cannot: it can leave `.tokfold-<16 hex digits>.tmp` in the archive's directory, which
+  holds the input's bytes and is as sensitive as the archive. tokfold never cleans up
+  one left by an earlier run; delete it by hand. What follows from replacing the file
+  rather than rewriting it:
+  - the old and the new archive are on disk together until the rename, so an overwrite
+    needs room for both;
+  - the mode is kept, and on Unix the owner and group, but not access control lists or
+    extended attributes;
+  - another hard link to the old archive keeps the old bytes.
+- **Some existing files are still rewritten in place**, and there an interrupted write
+  loses what the file held. That is a file you can write but not replace, or not with
+  the same owner, group and mode — one in a directory you cannot write to, one that
+  belongs to another user — and a file named by a `/dev/fd/N` spelling. tokfold does
+  not say which way it wrote. `expand` fails closed on the remains (exit `3`, never a
+  best-effort document), so this costs availability rather than correctness.
 - **The deletion removes a name, not the file.** A rejected pass unlinks the path it
   was given. A stale archive with a second hard link elsewhere survives under that
-  other name and still verifies, so do not keep hard links to an `--archive` slot.
+  other name and still verifies, and so does one a successful pass replaced, so do not
+  keep hard links to an `--archive` slot.
 - **A successful pass writes only to a regular file.** `--archive /dev/null`,
   `--archive >(gzip > a.gz)` and a named FIFO are refused with exit `2` and nothing
   on standard output — the FIFO would otherwise block until something reads it.

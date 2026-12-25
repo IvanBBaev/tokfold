@@ -2481,7 +2481,7 @@ fn an_inspection_error_names_the_resolved_file_and_not_only_the_typed_path() {
 /// The claim these tests exist to refute was once in the source: deleting a
 /// magic-bearing file is safe because "a successful pass truncates that path anyway".
 /// It is false, because the two paths do not use the same system calls. Success `open`s
-/// the file for writing (`fs::write` in 0.0.1, create and truncate now), and
+/// the file for writing before it replaces it (`fs::write` in 0.0.1), and
 /// therefore needs write permission on *the file*; the reject path is
 /// `fs::remove_file`, which needs write permission on *the directory* and does not care
 /// about the file's own mode. So a read-only archive in a writable directory survives
@@ -3269,8 +3269,8 @@ fn an_archive_path_that_does_not_empty_on_open_is_refused() {
 /// Acting on the typed path therefore deleted the *link*, left the stale archive
 /// fully readable, and printed "removed a stale recovery archive" over the top of it.
 ///
-/// The success path opens the path for writing with create and truncate, which
-/// follows the link and rewrites the target, so the target is what a rejected pass has to clear.
+/// The success path follows the link and replaces the target, keeping the link, so the
+/// target is what a rejected pass has to clear.
 #[test]
 #[cfg(unix)]
 fn a_symlink_at_the_archive_path_clears_the_archive_behind_it() {
@@ -6825,4 +6825,273 @@ fn hook_print_config_refuses_a_relative_log_path_it_cannot_make_absolute() {
         "{}",
         String::from_utf8_lossy(&printed.stdout)
     );
+}
+
+/// The names in `dir`, sorted, so a leftover temporary file is a failed comparison.
+#[cfg(unix)]
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .expect("list the directory")
+        .map(|entry| {
+            let name = entry.expect("read a directory entry").file_name();
+            name.to_string_lossy().into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// The first bytes of an archive of [`large_input`] are written long before the last:
+/// at 1 MiB it is past every file size limit the tests below set.
+#[cfg(unix)]
+fn large_input() -> Vec<u8> {
+    let rows: Vec<String> = (0..20_000)
+        .map(|id| format!(r#"{{"id":{id},"name":"a row with some text","active":true}}"#))
+        .collect();
+    let json = format!("[{}]", rows.join(","));
+    assert!(json.len() > 1 << 20, "the input must exceed the limits");
+    json.into_bytes()
+}
+
+/// Run a `compress` that is allowed to write files of 64 KiB at most (`ulimit -f` counts
+/// 512-byte blocks in `sh`, 1024-byte ones where `sh` is bash outside its POSIX mode).
+/// `before` is a shell command that runs first and decides what the signal does.
+#[cfg(unix)]
+fn compress_under_a_file_size_limit(before: &str, input: &Path, archive: &Path) -> Output {
+    Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            r#"{before}; ulimit -f 64; exec "$0" compress --input "$1" --archive "$2""#
+        ))
+        .arg(env!("CARGO_BIN_EXE_tokfold"))
+        .arg(input)
+        .arg(archive)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run tokfold under a file size limit")
+}
+
+/// An archive write that fails partway leaves the earlier archive byte for byte, removes
+/// its temporary file, exits `2` and emits nothing. `SIGXFSZ` is ignored so the write
+/// returns `EFBIG`. A path with nothing at it, and a dangling symbolic link, are left as
+/// they were too.
+#[test]
+#[cfg(unix)]
+fn a_failed_archive_write_leaves_the_earlier_archive_whole() {
+    let dir = scratch_dir("atomic_failed_write");
+    let store = dir.join("store");
+    fs::create_dir(&store).expect("create the archive directory");
+    let archive = store.join("a.tkfd");
+    seed_real_archive(&dir.join("good.json"), &archive);
+    let before = fs::read(&archive).expect("read the earlier archive");
+    std::os::unix::fs::symlink("absent.tkfd", store.join("dangling.tkfd"))
+        .expect("create a dangling link");
+    let large = dir.join("large.json");
+    fs::write(&large, large_input()).expect("write the large input");
+
+    for name in ["a.tkfd", "new.tkfd", "dangling.tkfd"] {
+        let path = store.join(name);
+        let out = compress_under_a_file_size_limit("trap '' XFSZ", &large, &path);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{name}: {stderr}");
+        assert!(
+            stderr.contains(&format!("writing archive to {}", path.display())),
+            "{name}: the failure must be the archive write's: {stderr}"
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "{name}: no rendering without archive"
+        );
+        assert_eq!(names_in(&store), ["a.tkfd", "dangling.tkfd"], "{name}");
+        assert_eq!(
+            fs::read(&archive).expect("read the archive again"),
+            before,
+            "{name}: the earlier archive must be intact"
+        );
+    }
+}
+
+/// A process killed in the middle of the archive write leaves the earlier archive byte
+/// for byte. Here the kernel kills it, with the default action of `SIGXFSZ`. What it
+/// leaves beside the archive is the temporary file, under the name the docs give.
+#[test]
+#[cfg(unix)]
+fn a_process_killed_in_the_archive_write_leaves_the_earlier_archive_whole() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let dir = scratch_dir("atomic_killed_write");
+    let store = dir.join("store");
+    fs::create_dir(&store).expect("create the archive directory");
+    let archive = store.join("a.tkfd");
+    seed_real_archive(&dir.join("good.json"), &archive);
+    let before = fs::read(&archive).expect("read the earlier archive");
+    let large = dir.join("large.json");
+    fs::write(&large, large_input()).expect("write the large input");
+
+    let out = compress_under_a_file_size_limit("ulimit -c 0", &large, &archive);
+    assert!(
+        out.status.signal().is_some(),
+        "the limit must kill the process: {:?}",
+        out.status
+    );
+    assert_eq!(fs::read(&archive).expect("read the archive again"), before);
+
+    let names = names_in(&store);
+    assert_eq!(
+        names.len(),
+        2,
+        "the archive and one temporary file: {names:?}"
+    );
+    let digits = names[0]
+        .strip_prefix(".tokfold-")
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .unwrap_or_else(|| panic!("not a temporary file's name: {}", names[0]));
+    assert!(
+        digits.len() == 16 && digits.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{digits}"
+    );
+}
+
+/// A successful pass leaves the archive and nothing else beside it, for a new file and
+/// for an overwrite, through a path with a directory and through a bare file name. The
+/// overwrite keeps the mode, and really is a replacement: another hard link to the
+/// earlier archive keeps the earlier bytes.
+#[test]
+#[cfg(unix)]
+fn a_replaced_archive_keeps_its_mode_and_leaves_no_temporary_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = scratch_dir("atomic_success");
+    let archive = dir.join("a.tkfd");
+    seed_real_archive(&dir.join("good.json"), &archive);
+    let earlier = fs::read(&archive).expect("read the earlier archive");
+    fs::hard_link(&archive, dir.join("other.tkfd")).expect("link the archive");
+    fs::write(dir.join("next.json"), large_input()).expect("write the next input");
+
+    for (mode, spelled) in [(0o640, path_str(&archive)), (0o606, "a.tkfd")] {
+        fs::set_permissions(&archive, fs::Permissions::from_mode(mode)).expect("chmod");
+        let out = run_tokfold_in(
+            &dir,
+            &["compress", "--input", "next.json", "--archive", spelled],
+        );
+        assert!(
+            out.status.success(),
+            "{spelled}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let meta = fs::metadata(&archive).expect("stat the new archive");
+        assert_eq!(meta.permissions().mode() & 0o7777, mode, "{spelled}");
+        assert_eq!(
+            names_in(&dir),
+            ["a.tkfd", "good.json", "next.json", "other.tkfd"],
+            "{spelled}"
+        );
+    }
+    let restored = run_tokfold_in(&dir, &["expand", "--input", "a.tkfd"]);
+    assert_eq!(restored.stdout, large_input());
+    assert_eq!(
+        fs::read(dir.join("other.tkfd")).expect("read the other link"),
+        earlier,
+        "the other hard link still names the earlier archive"
+    );
+}
+
+/// A symbolic link at the path is followed and kept: the file at its end is replaced,
+/// with its mode, and the temporary file is made in that file's directory, not the
+/// link's -- here the link's directory is not writable, so one made there would fail.
+#[test]
+#[cfg(unix)]
+fn a_symlink_at_the_archive_path_survives_the_replacement_of_its_target() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = scratch_dir("atomic_symlink");
+    let (links, store) = (dir.join("links"), dir.join("store"));
+    fs::create_dir(&links).expect("create the link directory");
+    fs::create_dir(&store).expect("create the archive directory");
+    let archive = store.join("a.tkfd");
+    seed_real_archive(&dir.join("good.json"), &archive);
+    let earlier = fs::File::open(&archive).expect("hold the earlier archive open");
+    fs::set_permissions(&archive, fs::Permissions::from_mode(0o640)).expect("chmod");
+    let link = links.join("link.tkfd");
+    std::os::unix::fs::symlink("../store/a.tkfd", &link).expect("create the link");
+    fs::write(dir.join("next.json"), large_input()).expect("write the next input");
+
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o555)).expect("chmod");
+    let out = run_tokfold_without_stdin(&[
+        "compress",
+        "--input",
+        path_str(&dir.join("next.json")),
+        "--archive",
+        path_str(&link),
+    ]);
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_link(&link).expect("the link is still a link"),
+        Path::new("../store/a.tkfd")
+    );
+    assert_eq!(names_in(&store), ["a.tkfd"]);
+    let meta = fs::metadata(&archive).expect("stat the new archive");
+    assert_eq!(meta.permissions().mode() & 0o7777, 0o640);
+    assert!(meta.len() > 1 << 20, "the target holds the new archive");
+    assert!(
+        earlier.metadata().expect("stat the earlier archive").len() < 1 << 20,
+        "the earlier file was replaced, not rewritten"
+    );
+}
+
+/// A writable archive in a directory that is not writable cannot be replaced, so it is
+/// rewritten in place, as it was before the archive write used a rename: the same file
+/// holds the new bytes. A new file cannot be made there, which exits `2`.
+#[test]
+#[cfg(unix)]
+fn an_archive_in_a_read_only_directory_is_rewritten_in_place() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let dir = scratch_dir("atomic_fallback");
+    let store = dir.join("store");
+    fs::create_dir(&store).expect("create the archive directory");
+    let archive = store.join("a.tkfd");
+    seed_real_archive(&dir.join("good.json"), &archive);
+    let inode = fs::metadata(&archive).expect("stat the archive").ino();
+    let input = dir.join("next.json");
+    fs::write(&input, large_input()).expect("write the next input");
+
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o555)).expect("chmod");
+    let privileged = fs::write(store.join("probe"), b"").is_ok();
+    let compress = |to: &Path| {
+        run_tokfold_without_stdin(&[
+            "compress",
+            "--input",
+            path_str(&input),
+            "--archive",
+            path_str(to),
+        ])
+    };
+    let overwrite = compress(&archive);
+    let create = compress(&store.join("new.tkfd"));
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o755)).expect("chmod");
+    if privileged {
+        // Root is not refused by the mode, so there is no fallback to observe.
+        return;
+    }
+
+    assert!(
+        overwrite.status.success(),
+        "{}",
+        String::from_utf8_lossy(&overwrite.stderr)
+    );
+    let meta = fs::metadata(&archive).expect("stat the archive again");
+    assert_eq!(meta.ino(), inode, "rewritten, not replaced");
+    let restored = run_tokfold_without_stdin(&["expand", "--input", path_str(&archive)]);
+    assert_eq!(restored.stdout, large_input());
+
+    assert_eq!(create.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&create.stdout), "");
+    assert_eq!(names_in(&store), ["a.tkfd"]);
 }

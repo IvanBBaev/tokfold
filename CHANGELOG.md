@@ -49,6 +49,9 @@ Changes that can break a caller:
   lower for most JSON. Archives did not change: every `0.0.1` archive still expands.
 - On Unix a new `--archive` file is readable by its owner only (`0600`), where `0.0.1`
   leaves the mode to the umask. An existing file keeps its mode.
+- `--archive` replaces an earlier archive through a temporary file and a rename, so a
+  failed write no longer costs it. Another hard link to the old file keeps the old bytes,
+  and access control lists and extended attributes are not carried over.
 - `compress --archive PATH` deletes a file at `PATH` that opens with the `TKFD` archive
   magic when the input is rejected, so that a stale archive cannot pass for this run's.
   If it cannot inspect or clear the path, it exits `2` and prints nothing, where `0.0.1`
@@ -824,6 +827,16 @@ Important fixes:
 
 ### Changed
 
+- **`compress --archive` replaces the archive in one step.** It writes a temporary file,
+  `.tokfold-<16 hex digits>.tmp`, in the archive's directory and renames it into place.
+  A write that fails or is killed now leaves the earlier archive as it was, where `0.0.1`
+  can leave a truncated file. A symbolic link is still followed and kept, and an existing
+  file keeps its mode, owner and group. What is different: another hard link to the old
+  archive keeps the old bytes, access control lists and extended attributes are not
+  carried over, an overwrite needs disk space for both archives, and a killed process can
+  leave the temporary file, which holds the input's bytes. An existing file that can be
+  written but not replaced, such as one in a directory that is not writable, is still
+  rewritten in place, as is a `/dev/fd/N` path.
 - **`tokfold mcp`: `tokfold_decompress` returns an original that fits the frame only
   once.** The reply carries it in `structuredContent.text`, and the text block says so.
   It used to be refused, although `tokfold_compress` had returned the archive. An
