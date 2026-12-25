@@ -8,6 +8,7 @@ export const LARGE = 800_000;
 // LARGE is eight times SMALL, so an operation whose cost is the square of the input
 // has a growth near 8, and one whose cost is proportional to it a growth near 1.
 export const MAX_GROWTH = 2;
+export const LATENCY_SIZES = [10_000, SMALL, LARGE];
 
 const WORDS = ["account", "batch", "cache", "client", "cluster", "config", "cursor", "deploy", "driver", "event"];
 
@@ -80,6 +81,53 @@ export function measureAll(count, archive) {
   }
   const rows = [...cost.values()].map((r) => ({ ...r, growth: r.large.perByte / r.small.perByte }));
   return { startup, rows };
+}
+
+/** The middle sample, or the mean of the middle two. */
+export function median(samples) {
+  const s = [...samples].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/**
+ * Time every operation on every document at each size. `run(args, input)` runs tokfold
+ * and returns `{ ms, stdout }`; `archive` is as in `measureAll`. Returns the median of
+ * starting the process, and per operation and size the lowest and highest median among
+ * the documents.
+ */
+export function measureLatency(run, archive, runs, sizes = LATENCY_SIZES) {
+  const startup = { args: ["--version"], input: "", samples: [] };
+  const cases = [startup];
+  for (const size of sizes) {
+    for (const { text } of buildDocuments(size)) {
+      const add = (operation, args, input) => cases.push({ operation, size, args, input, samples: [] });
+      for (const profile of ["balanced", "aggressive"]) {
+        const args = ["compress", "--profile", profile];
+        add(`compress ${profile}`, args, text);
+        add(`expand --rendering ${profile}`, ["expand", "--rendering"], run(args, text).stdout);
+      }
+      add("expand archive", ["expand"], archive("balanced", text));
+    }
+  }
+  // Every case once per round, so that a busy moment is spread over the cases.
+  for (let i = 0; i < runs; i++) for (const c of cases) c.samples.push(run(c.args, c.input).ms);
+  const rows = new Map();
+  for (const { operation, size, samples } of cases.slice(1)) {
+    const row = rows.get(operation) ?? { operation, sizes: new Map() };
+    const ms = median(samples);
+    const range = row.sizes.get(size) ?? { low: ms, high: ms };
+    row.sizes.set(size, { low: Math.min(range.low, ms), high: Math.max(range.high, ms) });
+    rows.set(operation, row);
+  }
+  return { startup: median(startup.samples), rows: [...rows.values()] };
+}
+
+export function renderLatency({ startup, rows }, runs, sizes = LATENCY_SIZES) {
+  const out = [`Milliseconds of wall-clock time for a whole process, median of ${runs} runs, lowest to highest document. Startup (\`--version\`): ${startup.toFixed(1)} ms, not subtracted.`, "",
+    `| Operation | ${sizes.map((s) => `${s / 1000} KB`).join(" | ")} |`, `|---|${"---:|".repeat(sizes.length)}`];
+  for (const r of rows) out.push(`| ${r.operation} | ${sizes.map((s) => `${r.sizes.get(s).low.toFixed(1)} to ${r.sizes.get(s).high.toFixed(1)}`).join(" | ")} |`);
+  return out.join("\n") + "\n";
 }
 
 /** The rows whose cost per byte grew past the limit. A growth that is no number fails. */

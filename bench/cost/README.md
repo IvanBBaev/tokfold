@@ -2,7 +2,8 @@
 
 Counts the CPU instructions tokfold executes per input byte, for `compress` and
 `expand`, on synthetic documents of about 100 KB and 800 KB. It answers one question:
-does the cost per byte stay flat when the input grows?
+does the cost per byte stay flat when the input grows? With `--latency` it times whole
+processes instead, at about 10 KB, 100 KB and 800 KB.
 
 ## Running it
 
@@ -10,11 +11,13 @@ does the cost per byte stay flat when the input grows?
 cargo build --release -p tokfold-cli
 node bench/cost/cost.mjs            # print the table
 node bench/cost/cost.mjs --check    # also exit 1 if a cost per byte more than doubles
+node bench/cost/cost.mjs --latency  # wall-clock time; run it on a quiet machine
 ```
 
-It needs Node 18.3 or later and an instruction counter: `/usr/bin/time -l` on macOS,
-`valgrind` on Linux. Other systems are not supported. CI's `bench-tools` job runs the
-`--check` form on Linux on every push and pull request.
+It needs Node 18.3 or later and, except with `--latency`, an instruction counter:
+`/usr/bin/time -l` on macOS, `valgrind` on Linux. Counting is not supported on other
+systems. CI's `bench-tools` job runs the `--check` form on Linux on every push and pull
+request.
 
 ## Results
 
@@ -34,8 +37,9 @@ about 15 million instructions, which is more than `expand` spends on 100 KB.
 
 ## What the numbers do not say
 
-- **They are not latency.** Time also depends on the processor, its caches and what else
-  the machine is doing. Instructions are counted because they vary far less with load.
+- **They are not latency.** `--latency` measures that, on your machine; no result of it
+  is recorded here. Time also depends on the processor, its caches and what else the
+  machine is doing. Instructions are counted because they vary far less with load.
 - **They are not comparable across counters.** macOS counts what the processor retired,
   valgrind what it simulated, and the two run different machine code.
 - **A flat cost here is not a proof.** It holds for these shapes at these two sizes. A

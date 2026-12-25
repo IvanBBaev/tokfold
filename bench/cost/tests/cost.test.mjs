@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { LARGE, MAX_GROWTH, SMALL, buildDocuments, measureAll, parseCount, renderReport, tooSteep } from "../lib/cost.mjs";
+import { LARGE, MAX_GROWTH, SMALL, buildDocuments, measureAll, measureLatency, median, parseCount, renderLatency, renderReport, tooSteep } from "../lib/cost.mjs";
 
 const STARTUP = 15_000_000;
 // `cost(bytes)` is what an operation costs beyond startup.
@@ -57,4 +57,23 @@ test("only the operation that grew is reported", () => {
 test("the limit is inclusive and a growth that is no number fails", () => {
   assert.deepEqual(tooSteep([{ growth: MAX_GROWTH }]), []);
   assert.equal(tooSteep([{ growth: MAX_GROWTH + 0.01 }, { growth: NaN }]).length, 2);
+});
+
+test("latency is the median per document, given as the range over documents", () => {
+  assert.equal(median([9, 1, 2]), 2);
+  assert.equal(median([4, 1, 2, 100]), 3);
+  const sizes = [2_000, 10_000];
+  let calls = 0;
+  // Time follows the size; a slow outlier now and then must not reach the table.
+  const run = (args, input) => ({ ms: args[0] === "--version" ? 2 : ++calls % 7 === 0 ? 1e6 : input.length / 1000, stdout: input });
+  const result = measureLatency(run, (_profile, input) => input, 5, sizes);
+  assert.equal(result.startup, 2);
+  assert.equal(result.rows.length, 5);
+  for (const { sizes: measured } of result.rows) {
+    for (const size of sizes) {
+      const lengths = buildDocuments(size).map(({ text }) => text.length / 1000);
+      assert.deepEqual(measured.get(size), { low: Math.min(...lengths), high: Math.max(...lengths) });
+    }
+  }
+  assert.match(renderLatency(result, 5, sizes), /\| Operation \| 2 KB \| 10 KB \|\n\|---\|---:\|---:\|\n\| compress balanced \| 2\.\d to 2\.\d \| 10\.\d to 10\.\d \|/);
 });
