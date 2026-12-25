@@ -321,13 +321,6 @@ What the code does, and does not do, about it:
     keys once, a flattened sub-object's key once as a path segment, and a column
     whose value is the same in every plain row once, as `path=<cell>`. A protected
     key or constant value there is written once rather than per row (same section).
-    E5's key lookup compares the key text, so it has no counterpart of the hash
-    collision below.
-  - E2 interns shapes by a 64-bit `FxHasher` hash and never compares the key text,
-    so two colliding key lists are counted as one shape. The rendering still
-    round-trips, but the header can be a shape that occurs once. The
-    `a_shape_hash_collision_merges_two_shapes_into_one_count` test in
-    `crates/tokfold-core/src/encoder/e2_tabular.rs` pins a colliding pair.
 - **No injection defence.** tokfold is not a prompt-injection filter and does not
   claim to reduce injection risk (`SECURITY.md`). Hostile text in the input reaches
   the rendering, and therefore the model, like any other text.
@@ -619,7 +612,6 @@ mistakes any of them for an undiscovered defect.
 - **F6.** E2 can hoist a `never_compress`-protected key, and the E5 grid a protected
   key or constant value (see *Semantic integrity*). Kept on purpose: the copies are
   byte-identical (`never_compress` module docs).
-- **E2 shape interning by hash** (see *Semantic integrity*).
 - **Forged archives** decode successfully (see *Integrity of reconstruction*).
 
 ### Process and platform

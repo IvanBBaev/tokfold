@@ -52,14 +52,10 @@ class and nothing more.
   outside that policy's view entirely. The property holds by design; only part of
   it is mechanised.
 - **Zero telemetry**, **deterministic output** — the same input bytes under the same
-  configuration produce byte-identical output from one build (bytes, not the same
-  JSON value: the archive keeps the input as written), which is what keeps provider prefix
-  caches hitting. Across targets it is not established: the tabular encoder counts
-  shapes by an `FxHasher` value that differs between 32- and 64-bit targets, so an
-  input whose key lists collide on one and not the other is rendered differently.
-  Every pull request and every push to `main` measures one pinned colliding rendering
-  on `x86_64` Linux (and, reporting only, `aarch64` macOS and `x86_64` Windows);
-  32-bit targets, `sparc64` and `wasm64` are measured nowhere.
+  configuration produce byte-identical output (bytes, not the same JSON value: the
+  archive keeps the input as written), which is what keeps provider prefix caches
+  hitting. CI runs the tests on `x86_64` Linux and, reporting only, on `aarch64` macOS
+  and `x86_64` Windows; on a 32-bit target this is the design, not a measurement.
 - **No ML model.** The default estimator is a pure arithmetic scanner, not a
   learned model: no weights to download, no inference to run, no megabytes of BPE
   data at rest in the default build. (The opt-in `tiktoken` feature embeds exact

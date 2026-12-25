@@ -164,10 +164,9 @@ the whole value tree, not that a model reads it correctly.
   data at rest in the default build. (The opt-in, non-default `tiktoken` feature
   embeds exact GPT BPE tables; see [What is in v0.0.2](#what-is-in-v002--and-what-is-not).)
 - **Deterministic output.** The same input bytes under the same configuration produce
-  byte-identical output, every time, from one build. Across 32- and 64-bit targets
-  that is not established: E2 counts array shapes by an `FxHasher` value, which
-  differs between them (see the "Determinism" section of the `tokfold-core`
-  `compressor` module docs). Bytes, not the same JSON value:
+  byte-identical output, every time. No CI job runs a 32-bit target, so there this is
+  the design rather than a measurement (see the "Determinism" section of the
+  `tokfold-core` `compressor` module docs). Bytes, not the same JSON value:
   the archive keeps the input as written, so reformatting a document changes its
   archive.
 

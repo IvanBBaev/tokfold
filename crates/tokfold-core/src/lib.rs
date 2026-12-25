@@ -31,9 +31,9 @@
 //!
 //! * **Sans-io.** No file, network or clock access anywhere in this crate.
 //! * **Deterministic.** The same input bytes under the same [`Config`] produce
-//!   byte-identical output from one build; across 32- and 64-bit targets it is not
-//!   established (see [`compressor`](mod@crate::compressor)). "The same" means bytes, not the same JSON value:
-//!   the archive holds the input as written, so `{"a":1}` and `{ "a" : 1 }` give two
+//!   byte-identical output; on a 32-bit target that is the design, not a measurement
+//!   (see [`compressor`](mod@crate::compressor)). "The same" means bytes, not the same
+//!   JSON value: the archive holds the input as written, so `{"a":1}` and `{ "a" : 1 }` give two
 //!   archives even where their renderings agree.
 //!   Agent context is prompt-cached by providers; nondeterministic output silently
 //!   invalidates that cache and *costs* money.

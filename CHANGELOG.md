@@ -824,6 +824,16 @@ Important fixes:
 
 ### Changed
 
+- **The table encoder counts array shapes by their keys, not by a hash of them.** `0.0.1`
+  looked a shape up by a 64-bit `FxHasher` value and never compared the keys, so two key
+  lists with the same value counted as one shape. The table could then open with the keys
+  of a shape that occurs once, with every other row written out in full; it still
+  round-tripped. The most frequent key list now heads the table on such an input, and two
+  objects with different keys are no longer taken for a table. Every other input renders
+  as before, and archives do not change. No hash decides what an encoder writes any more,
+  so the caveat that output may differ between 32- and 64-bit targets is gone from the
+  docs; no CI job runs a 32-bit target, and they say that instead.
+
 - `release.yml` publishes to npm through trusted publishing (GitHub OIDC) instead of a
   stored token. It reads package ownership from the public registry before the first
   upload, and a dry run reports for each unpublished package whether npm accepts the

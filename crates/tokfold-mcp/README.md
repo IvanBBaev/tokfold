@@ -240,11 +240,7 @@ measurement. No reply text here is platform-conditional:
 `tokfold-core` carries no `cfg(unix)`, `cfg(windows)` or `cfg(target_os)` in its source
 or its tests, this crate's only such switch picks how `serve_stdio` obtains stdin and
 stdout rather than what any reply contains, and no crate in this workspace declares a
-target-conditional dependency table. And the reason `tokfold-core` does not claim
-identity across targets — `FxHasher`'s table-shape interning, which computes a different
-value on a 32-bit target and through a different multiply on `sparc64` and `wasm64` —
-does not separate the five platform packages: every one of them is a 64-bit target and
-none is either of those two architectures.
+target-conditional dependency table.
 
 The other era needs no handshake: at protocol `2026-07-28` every request carries
 `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`

@@ -101,45 +101,26 @@
 //!
 //! # Determinism
 //!
-//! Shapes are interned in a `BTreeMap<u64, ShapeId>` keyed by a hash of the
-//! ordered key list; the header is the most frequent *hash*, ties broken by first
-//! appearance, and its keys are those of the first element that produced it. The
-//! lookup compares only the hash, never the keys, so two key lists that collide are
-//! counted as one shape. That is not hypothetical: `FxHasher` is a polynomial hash
-//! built for speed, not collision resistance, and a generalized-birthday search
-//! finds colliding pairs of two-key lists in under a minute on a laptop. On such an
-//! input the header can be a shape that occurs once while every other row deviates
-//! from it — the output still round-trips, because rows are matched against the
-//! header by exact key text, but the table is not the one "most frequent shape"
-//! describes. `a_shape_hash_collision_merges_two_shapes_into_one_count` pins one.
+//! Shapes are interned in a `BTreeMap` keyed by the ordered key texts themselves; the
+//! header is the most frequent shape, ties broken by first appearance. `0.0.1` keyed
+//! that map by a 64-bit `FxHasher` value and compared nothing else, so two key lists
+//! that collide were counted as one shape and the header could be a shape that occurs
+//! once. `key_lists_that_collide_under_fxhasher_are_counted_apart` keeps such a pair as
+//! an input.
 //!
 //! `std::collections::HashMap` is avoided on purpose: its per-process random seed
 //! would make iteration order — and thus output — vary between runs and silently
 //! kill the provider's prompt cache. Selection and emission iterate `Vec`s in source
 //! order; a map is never iterated to produce output, so identical input yields
-//! byte-identical output from one build. Across targets that is not established:
-//! `FxHasher` computes a different value on a 32-bit target — where its state is a
-//! 32-bit `usize` and the upper half of the `u64` is always zero, so by the birthday
-//! bound (derived, not measured) one array of about 77 000 distinct shapes has an
-//! even chance of an accidental collision — and through a different multiply on
-//! `sparc64` and `wasm64`,
-//! so an input whose key lists collide on one target and not on another is rendered
-//! differently by the two. What is unmeasured is exactly what
-//! `a_shape_hash_collision_merges_two_shapes_into_one_count` is gated against —
-//! 32-bit targets, `sparc64` and `wasm64`. That test asserts its rendered bytes
-//! literally, so every pull request and every push to `main` measures it on
-//! `x86_64-unknown-linux-gnu` (the three `required: true` legs — `main` is not
-//! protected, so none of them blocks a merge today);
-//! `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` have a leg each, reporting only.
+//! byte-identical output. No hash takes part in the choice of a header, so that choice
+//! does not depend on how a hasher behaves on the target. The one hash map here, from an
+//! array's node index to its plan, is only looked up.
 //!
 //! # When it declines (returns `None`)
 //!
 //! The expected case is that no array qualifies: an array needs ≥ 2 elements, all
-//! objects, with a shared shape — the dominant shape hash must occur ≥ 2 times and
-//! its key list be non-empty. Scalar arrays and single-element arrays never qualify.
-//! That is a count of hashes, not of key lists: two elements whose different key
-//! lists collide qualify, with the first one's keys as the header (see the
-//! determinism note).
+//! objects, with a shared shape — the dominant shape must occur ≥ 2 times and its key
+//! list be non-empty. Scalar arrays and single-element arrays never qualify.
 //!
 //! `None` is not limited to that case, though. The render walk also returns it from
 //! its defensive guards, which are: a node index out of bounds (the walk and each of
@@ -168,11 +149,9 @@
 //! Whether the tabular form is actually shorter than the input is decided afterwards
 //! by [`select`](super::select) under the token estimator, exactly as for E1.
 
-use core::hash::Hasher;
-
 use std::collections::BTreeMap;
 
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::FxHashMap;
 
 use crate::tape::{Node, NodeKind, Span, Tape};
 
@@ -278,16 +257,15 @@ struct TablePlan {
 #[derive(Copy, Clone)]
 struct ShapeId(usize);
 
-/// Accumulated data for one distinct shape hash: how often it occurs and the first
-/// element's ordered key spans (the header candidate if this hash wins). Two key
-/// lists that collide share one accumulator — see the module determinism note.
+/// Accumulated data for one distinct shape: how often it occurs and the first
+/// element's ordered key spans (the header candidate if this shape wins).
 struct ShapeAcc {
     count: u32,
     header_keys: Vec<Span>,
 }
 
 /// One open container during analysis.
-struct AnalyzeFrame {
+struct AnalyzeFrame<'a> {
     is_array: bool,
     start_index: usize,
     /// Ordered key spans (objects only).
@@ -296,14 +274,14 @@ struct AnalyzeFrame {
     all_objects: bool,
     /// Element count (arrays only).
     elem_count: u32,
-    /// Shape interning by ordered-key-list hash (arrays only). Keyed by `u64` on
-    /// purpose: see the module determinism note.
-    shape_ids: BTreeMap<u64, ShapeId>,
+    /// Shape interning by the ordered key texts (arrays only): see the module
+    /// determinism note.
+    shape_ids: BTreeMap<Vec<&'a str>, ShapeId>,
     /// Per-shape accumulators in first-appearance order (arrays only).
     shapes: Vec<ShapeAcc>,
 }
 
-impl AnalyzeFrame {
+impl<'a> AnalyzeFrame<'a> {
     fn object(start_index: usize) -> Self {
         Self {
             is_array: false,
@@ -328,15 +306,20 @@ impl AnalyzeFrame {
         }
     }
 
-    /// Record one element object's shape, interning by the hash of its key list.
-    fn intern(&mut self, hash: u64, keys: &[Span]) {
-        if let Some(&id) = self.shape_ids.get(&hash) {
+    /// Record one element object's shape, interning by the text of its key list. A span
+    /// that does not resolve counts as an empty text, which no key lexeme is; the walk
+    /// that writes the table fails closed on it.
+    fn intern(&mut self, keys: &[Span], input: &'a str) {
+        let shape: Vec<&'a str> = keys
+            .iter()
+            .map(|key| span_str(input, *key).unwrap_or_default())
+            .collect();
+        if let Some(&id) = self.shape_ids.get(&shape) {
             if let Some(acc) = self.shapes.get_mut(id.0) {
                 acc.count = acc.count.saturating_add(1);
             }
         } else {
-            let id = ShapeId(self.shapes.len());
-            self.shape_ids.insert(hash, id);
+            self.shape_ids.insert(shape, ShapeId(self.shapes.len()));
             self.shapes.push(ShapeAcc {
                 count: 1,
                 header_keys: keys.to_vec(),
@@ -349,7 +332,7 @@ impl AnalyzeFrame {
 /// array's `ArrayStart` node index.
 fn analyze(nodes: &[Node], input: &str) -> FxHashMap<usize, TablePlan> {
     let mut plans: FxHashMap<usize, TablePlan> = FxHashMap::default();
-    let mut stack: Vec<AnalyzeFrame> = Vec::new();
+    let mut stack: Vec<AnalyzeFrame<'_>> = Vec::new();
 
     for (i, node) in nodes.iter().enumerate() {
         match node.kind {
@@ -375,8 +358,7 @@ fn analyze(nodes: &[Node], input: &str) -> FxHashMap<usize, TablePlan> {
                 if let Some(parent) = stack.last_mut() {
                     if parent.is_array {
                         parent.elem_count = parent.elem_count.saturating_add(1);
-                        let hash = shape_hash(&done.keys, input);
-                        parent.intern(hash, &done.keys);
+                        parent.intern(&done.keys, input);
                     }
                 }
             }
@@ -400,7 +382,7 @@ fn analyze(nodes: &[Node], input: &str) -> FxHashMap<usize, TablePlan> {
 }
 
 /// Decide whether a closed array qualifies and, if so, build its plan.
-fn finish_array(frame: &AnalyzeFrame, end_index: usize) -> Option<TablePlan> {
+fn finish_array(frame: &AnalyzeFrame<'_>, end_index: usize) -> Option<TablePlan> {
     if !frame.is_array || !frame.all_objects || frame.elem_count < 2 {
         return None;
     }
@@ -416,8 +398,7 @@ fn finish_array(frame: &AnalyzeFrame, end_index: usize) -> Option<TablePlan> {
     }
     let best = best?;
 
-    // Require sharing (≥ 2 elements of one shape hash — not necessarily of one key
-    // list, see the module determinism note) and something to hoist.
+    // Require sharing (≥ 2 elements of one shape) and something to hoist.
     if best.count < 2 || best.header_keys.is_empty() {
         return None;
     }
@@ -426,19 +407,6 @@ fn finish_array(frame: &AnalyzeFrame, end_index: usize) -> Option<TablePlan> {
         end_index,
         header_keys: best.header_keys.clone(),
     })
-}
-
-/// Hash the ordered key list into the shape key. A trailing sentinel byte after each
-/// key keeps `["ab","c"]` distinct from `["a","bc"]`.
-fn shape_hash(keys: &[Span], input: &str) -> u64 {
-    let mut hasher = FxHasher::default();
-    for span in keys {
-        if let Some(text) = span_str(input, *span) {
-            hasher.write(text.as_bytes());
-        }
-        hasher.write_u8(0xff);
-    }
-    hasher.finish()
 }
 
 // ---------------------------------------------------------------------------
@@ -522,8 +490,6 @@ fn emit_row(
 }
 
 /// Whether the element's ordered keys equal the header keys, lexeme for lexeme.
-/// Exact comparison (not the hash) decides plain vs deviating, so a hash collision
-/// can only cost compression, never correctness.
 fn members_match_header(members: &[(Span, usize, usize)], header: &[Span], input: &str) -> bool {
     if members.len() != header.len() {
         return false;
@@ -965,24 +931,13 @@ mod tests {
         assert_eq!(e2(input), None);
     }
 
-    /// Pins what the module determinism note says about a shape-hash collision.
-    /// `["a03c67ad","b03bbddf"]` and `["c004d13f","d009908a"]` are two key lists with
-    /// the same 64-bit `shape_hash` under rustc-hash 2.1.3 on a 64-bit target — found
-    /// by a four-list generalized-birthday search over 2^22 keys per list, which the
-    /// polynomial structure of `FxHasher` makes a matter of seconds. The control
-    /// changes one hex digit of one key. With the collision, the one element of the
-    /// first shape and the six of the second are counted as one shape of seven, and
-    /// the header is the *minority* shape, so every majority row deviates; without it,
-    /// the majority shape heads the table. Both round-trip. The gate is the hasher's:
-    /// `FxHasher` computes a different value on a 32-bit target and through a
-    /// different multiply on `sparc64`/`wasm64`, where these two lists need not
-    /// collide and other lists do.
-    #[cfg(all(
-        target_pointer_width = "64",
-        not(any(target_arch = "sparc64", target_arch = "wasm64"))
-    ))]
+    /// `["a03c67ad","b03bbddf"]` and `["c004d13f","d009908a"]` have the same 64-bit
+    /// `FxHasher` value under rustc-hash 2.1.3 on a 64-bit target, which was the whole
+    /// shape key in `0.0.1`. There the one element of the first shape and the six of the
+    /// second counted as one shape of seven, the header was the minority shape and all
+    /// six majority rows deviated. The control changes one hex digit of one key.
     #[test]
-    fn a_shape_hash_collision_merges_two_shapes_into_one_count() {
+    fn key_lists_that_collide_under_fxhasher_are_counted_apart() {
         let doc = |first: &str| {
             let rows: Vec<String> = (0..6)
                 .map(|i| format!(r#"{{"c004d13f":{i},"d009908a":{i}}}"#))
@@ -996,21 +951,24 @@ mod tests {
             let body = assert_roundtrip(input);
             body.lines().nth(1).unwrap().to_owned()
         };
-        assert_eq!(header(&colliding), r#"#7["a03c67ad","b03bbddf"]"#);
-        assert_eq!(header(&control), r#"#7["c004d13f","d009908a"]"#);
-        assert_eq!(e2(&colliding).unwrap().matches("\n*{").count(), 6);
-        assert_eq!(e2(&control).unwrap().matches("\n*{").count(), 1);
+        for input in [&colliding, &control] {
+            assert_eq!(header(input), r#"#7["c004d13f","d009908a"]"#);
+            assert_eq!(e2(input).unwrap().matches("\n*{").count(), 1);
+        }
 
-        // Two elements, no key list repeated: the control declines, as "the dominant
-        // shape must occur twice" says, and the colliding pair qualifies.
+        // Two elements, no key list repeated: neither pair has a shape that occurs twice.
         let pair = |first: &str| {
             format!(r#"[{{"{first}":1,"b03bbddf":2}},{{"c004d13f":0,"d009908a":0}}]"#)
         };
         assert_eq!(e2(&pair("a03c67ae")), None);
-        assert_eq!(
-            assert_roundtrip(&pair("a03c67ad")),
-            "\n#2[\"a03c67ad\",\"b03bbddf\"]\n+[1,2]\n*{\"c004d13f\":0,\"d009908a\":0}\n"
-        );
+        assert_eq!(e2(&pair("a03c67ad")), None);
+    }
+
+    /// The key texts are compared one by one, so moving a character across a key
+    /// boundary makes another shape.
+    #[test]
+    fn key_lists_with_the_same_concatenation_are_counted_apart() {
+        assert_eq!(e2(r#"[{"ab":1,"c":2},{"a":3,"bc":4}]"#), None);
     }
 
     #[test]
@@ -1128,8 +1086,7 @@ mod tests {
         // header even though a rarer shape opened the array. Here `{a}` is seen first
         // but occurs once, so hoisting it would leave one plain row and three deviating
         // ones — and would in fact decline the array outright, since a header shape must
-        // occur at least twice (its hash must, to be exact: see
-        // `a_shape_hash_collision_merges_two_shapes_into_one_count`).
+        // occur at least twice.
         let input = r#"[{"a":1},{"b":1},{"b":2},{"b":3}]"#;
         let body = assert_roundtrip(input);
         assert_eq!(body, "\n#4[\"b\"]\n*{\"a\":1}\n+[1]\n+[2]\n+[3]\n");
@@ -1172,7 +1129,7 @@ mod tests {
     /// parsed from, which is the only pairing this crate ever passes, but the
     /// signature does not tie the two -- `render(tape, input)` takes them separately.
     /// Handed a tape and an unrelated shorter input, `analyze` still plans a table,
-    /// because `shape_hash` skips a span it cannot resolve instead of failing, and
+    /// because `intern` reads a span it cannot resolve as an empty text, and
     /// the walk then reaches `span_str`, which declines. The document degrades to
     /// passthrough, which is what the guard is for.
     #[test]

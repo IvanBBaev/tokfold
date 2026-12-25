@@ -90,8 +90,8 @@
 //!
 //! # Determinism
 //!
-//! The union is built with a `BTreeMap` keyed by the full key lexeme, so unlike in E2's
-//! shape table no hash collision can merge two keys. Nor can one slow the lookup: the
+//! The union is built with a `BTreeMap` keyed by the full key lexeme, so no hash
+//! collision can merge two keys. Nor can one slow the lookup: the
 //! keys are the input's, and against a hash with a fixed seed an input can make every
 //! one of them collide, which costs the square of their number. The map is only ever probed, never iterated: the column order comes from a
 //! linked list threaded through the union in insertion order, and rows are emitted

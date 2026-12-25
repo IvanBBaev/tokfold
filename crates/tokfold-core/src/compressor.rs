@@ -37,18 +37,13 @@
 //! # Determinism
 //!
 //! The same input bytes under the same [`Config`] yield byte-identical `rendering` and
-//! `archive` on every call of one build — the same bytes, not the same JSON value,
-//! since the archive holds the input as written. Nothing here reads a clock, hashes with a per-process seed,
-//! or iterates a `std` `HashMap`, so the provider's prompt cache stays warm. Across
-//! targets it is not established: E2 counts shapes by an `FxHasher` value, which
-//! differs between 32- and 64-bit targets, so an input whose key lists collide on one
-//! target and not the other gets a different table there — and, where that changes
-//! which encoder wins, a different [`Stats::encoder`]. The archive does not differ:
-//! its header always records `encoder_id = 0`. See the determinism note in
-//! [`encoder`](mod@crate::encoder)'s E2 module: every pull request and every push to
-//! `main` measures one pinned colliding rendering on `x86_64` Linux (and,
-//! reporting only, `aarch64` macOS and `x86_64` Windows); 32-bit targets, `sparc64` and
-//! `wasm64` are measured nowhere.
+//! `archive` on every call — the same bytes, not the same JSON value, since the archive
+//! holds the input as written. Nothing here reads a clock, hashes with a per-process
+//! seed, or iterates a hash map, so the provider's prompt cache stays warm. Nor does a
+//! hash decide anything an encoder writes: in `0.0.1` E2 counted array shapes by an
+//! `FxHasher` value, which differs between 32- and 64-bit targets. CI runs the tests on
+//! `x86_64` Linux and, reporting only, on `aarch64` macOS and `x86_64` Windows; on a
+//! 32-bit target the claim is the design, not a measurement.
 
 use std::sync::Arc;
 
