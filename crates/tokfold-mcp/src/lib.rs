@@ -169,16 +169,18 @@ pub use server::Server;
 /// this cap, which the reader still admits. That request is refused with the id-less
 /// form, a bounded frame its client cannot correlate, so that call alone waits.
 ///
-/// An archive is not a promise that [`tools`] can hand the original back. A compress
-/// reply carries the *rendering* twice and the archive once; a decompress reply carries
-/// the *original* twice. Where the rendering is much shorter than the original, the
-/// first fits this cap and the second does not: `{"issues":[…]}` with 177 771 rows of
+/// A compress reply carries the *rendering* twice and the archive once; a decompress
+/// reply carries the *original* twice. Where the rendering is much shorter than the
+/// original, the first fits this cap and the second does not. The decompress reply then
+/// carries the original once, in `structuredContent.text`, and a note as its `content`:
+/// `{"issues":[…]}` with 177 771 rows of
 /// `{"id":N,"state":"open","title":"ticket"}`, indented by two, is 14 110 590 bytes,
-/// compresses into a 21 792 508-byte reply, and its archive is refused with `-32602`.
-/// One row fewer is answered with 33 554 359 bytes. The archive is intact: base64-decoded,
-/// it is what `tokfold expand` reads. Pinned at a lowered limit by
-/// `an_archive_that_compress_returned_can_be_too_large_for_decompress` in
-/// `tests/session.rs`.
+/// compresses into a 21 792 508-byte reply, and its archive is answered with one copy in
+/// 16 777 510 bytes. One row fewer is answered with both, in 33 554 359 bytes. An original
+/// that does not fit even once is refused with `-32602`; its archive is intact, and
+/// base64-decoded it is what `tokfold expand` reads. Pinned at lowered limits by
+/// `an_original_that_fits_the_limit_once_and_not_twice_comes_back_once` and
+/// `an_original_that_does_not_fit_the_limit_even_once_is_refused` in `tests/session.rs`.
 pub const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Warning shown when the experimental server is started.

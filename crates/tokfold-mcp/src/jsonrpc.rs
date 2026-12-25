@@ -5,6 +5,8 @@
 //! so the dispatcher in [`crate::server`] can work with typed values instead of
 //! re-checking the envelope at every branch.
 
+use core::fmt::{self, Write as _};
+
 use crate::json::{Object, Value};
 
 /// The only protocol version JSON-RPC 2.0 accepts in the `jsonrpc` member.
@@ -359,6 +361,27 @@ pub(crate) fn id_field_width(id: Option<&Id>) -> usize {
     id.map_or(0, |id| {
         r#""id":,"#.len().saturating_add(id.to_value().to_string().len())
     })
+}
+
+/// The width of the frame that answers `id` with `result`, counted without building it.
+pub(crate) fn result_frame_width(id: Option<&Id>, result: &Value) -> usize {
+    /// Counts what is written to it and keeps none of it.
+    struct Width(usize);
+    impl fmt::Write for Width {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0 = self.0.saturating_add(text.len());
+            Ok(())
+        }
+    }
+
+    let envelope = Response::result(id.cloned(), Value::Object(Vec::new()))
+        .into_value()
+        .to_string()
+        .len();
+    let mut width = Width(envelope.saturating_sub("{}".len()));
+    // `Width` never fails, and neither does `Value`'s `Display`.
+    let _ = write!(width, "{result}");
+    width.0
 }
 
 /// Renders `response` through the ladder in [`fit`].

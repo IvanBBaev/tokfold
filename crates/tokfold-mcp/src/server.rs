@@ -32,6 +32,7 @@ use crate::json::{Object, Value, parse};
 use crate::jsonrpc::{
     ErrorObject, Id, Rejection, Request, Response, decode_request, echo, fit_member,
     id_field_width, is_response, member_refusal, oversize_error, read_id, render_bounded,
+    result_frame_width,
 };
 use crate::protocol::{
     CACHE_SCOPE_PUBLIC, CACHE_TTL_MS, LATEST_LEGACY_VERSION, LATEST_PROTOCOL_VERSION,
@@ -61,8 +62,9 @@ default) is an error rather than a truncated answer. That last case is the one t
 expect from `tokfold_compress` for JSON text from roughly 10 MiB upwards, because \
 the reply carries the rendering twice plus a base64 archive, and for declined text \
 from roughly 16 MiB, because it is echoed back twice — both sooner when the text \
-needs JSON escaping. `tokfold_decompress` returns the original twice, so it can \
-refuse an archive that `tokfold_compress` returned; the archive is still good, and \
+needs JSON escaping. `tokfold_decompress` returns the original twice, or once, in \
+`structuredContent.text` with a note as the text block, when two copies do not fit. \
+An original too large even for one copy is refused; its archive is still good, and \
 `tokfold expand` reads it once it is base64-decoded. \
 `tokfold_estimate` still answers there: it reports numbers and never the input. \
 A call whose text holds an unpaired UTF-16 surrogate escape (`\\ud800` alone) never \
@@ -386,7 +388,7 @@ impl Server {
             // legacy client's liveness probe buys nothing.
             method::PING => Ok(with_envelope(Object::new().build())),
             method::TOOLS_LIST => Self::tools_list(request),
-            method::TOOLS_CALL => Self::tools_call(request),
+            method::TOOLS_CALL => self.tools_call(request),
             // `echo` bounds the quoted name: `other` is whatever the peer wrote, and a
             // refusal is not a reason to copy a megabyte of it back out. See
             // [`crate::jsonrpc::echo`].
@@ -505,7 +507,13 @@ impl Server {
     /// JSON-RPC error: the model has to be able to read it and react. A JSON-RPC error
     /// is reserved for a call that was malformed — no name, an unknown name, or
     /// `arguments` that is not an object.
-    fn tools_call(request: &Request) -> Result<Value, ErrorObject> {
+    ///
+    /// A tool may offer a shorter `content` for a reply that is over the limit
+    /// ([`tools::Outcome::short_text`]). It is used when the whole reply, this request's
+    /// id included, is wider than one message may be. The room left in a batch is not
+    /// considered: a member that would fit a frame of its own keeps both copies, and is
+    /// refused like any other member when the array has no room for it.
+    fn tools_call(&self, request: &Request) -> Result<Value, ErrorObject> {
         let name_param = request.param("name");
         let name = name_param.and_then(Value::as_str).ok_or_else(|| {
             ErrorObject::new(
@@ -516,13 +524,25 @@ impl Server {
         let arguments = request.param("arguments");
         let outcome = tools::call(name, arguments)?;
 
-        Ok(with_envelope(
+        let mut result = with_envelope(
             Object::new()
                 .set("content", text_content(&outcome.text))
                 .set("structuredContent", outcome.structured)
                 .set("isError", Value::Bool(outcome.is_error))
                 .build(),
-        ))
+        );
+        if let Some(note) = outcome.short_text {
+            if result_frame_width(request.id.as_ref(), &result) > self.max_message_bytes {
+                if let Value::Object(members) = &mut result {
+                    for (key, value) in members {
+                        if key == "content" {
+                            *value = text_content(note);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -1847,7 +1867,7 @@ mod tests {
     #[test]
     fn one_oversized_member_of_a_batch_is_refused_without_taking_the_others_down() {
         // Enough for two `ping` results and a refusal, not enough for the tool catalogue
-        // (2 521 bytes as a batch member, pinned by
+        // (2 636 bytes as a batch member, pinned by
         // `a_batch_answers_every_member_by_id_once_the_refusals_fit`). The three
         // member widths are measured below and the aggregate is derived from them: two
         // 143-byte answers, a 130-byte refusal and four bytes of framing -- the brackets
@@ -2143,7 +2163,7 @@ mod tests {
             .expect("answered");
         assert_eq!(
             catalogue.len() - 2,
-            2_521,
+            2_636,
             "the tool catalogue as a batch member"
         );
     }

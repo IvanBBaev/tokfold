@@ -824,6 +824,10 @@ Important fixes:
 
 ### Changed
 
+- **`tokfold mcp`: `tokfold_decompress` returns an original that fits the frame only
+  once.** The reply carries it in `structuredContent.text`, and the text block says so.
+  It used to be refused, although `tokfold_compress` had returned the archive. An
+  original that does not fit even once is still refused.
 - **The table encoder counts array shapes by their keys, not by a hash of them.** `0.0.1`
   looked a shape up by a 64-bit `FxHasher` value and never compared the keys, so two key
   lists with the same value counted as one shape. The table could then open with the keys
@@ -833,7 +837,6 @@ Important fixes:
   as before, and archives do not change. No hash decides what an encoder writes any more,
   so the caveat that output may differ between 32- and 64-bit targets is gone from the
   docs; no CI job runs a 32-bit target, and they say that instead.
-
 - `release.yml` publishes to npm through trusted publishing (GitHub OIDC) instead of a
   stored token. It reads package ownership from the public registry before the first
   upload, and a dry run reports for each unpublished package whether npm accepts the
@@ -1551,14 +1554,13 @@ Important fixes:
   npm `package.json` files keep their `homepage`; this change does not touch them.
 
 ### Documentation
-- **`tokfold_decompress` can refuse an archive `tokfold_compress` returned, and nothing
-  said so.** A compress reply carries the rendering twice and a decompress reply the
-  original twice, so a table that compresses well fits the 32 MiB frame on the way out
-  and not on the way back. A 14,110,590-byte indented table did: `-32602`, with no text.
-  The archive is intact, and `tokfold expand` reads it once it is base64-decoded. The MCP
-  instructions, the crate's README, `MAX_MESSAGE_BYTES` and `docs/privacy.md` now say it,
-  and `an_archive_that_compress_returned_can_be_too_large_for_decompress` pins it.
-  Behaviour is unchanged.
+- **What happens to an original too large to return twice is documented.** A compress
+  reply carries the rendering twice and a decompress reply the original twice, so a table
+  that compresses well can fit the 32 MiB frame on the way out and not on the way back. A
+  14,110,590-byte indented table did. The MCP instructions, the tool's description, the
+  crate's README, `MAX_MESSAGE_BYTES` and `docs/privacy.md` now say that such an original
+  comes back once, and that `tokfold expand` reads an archive whose original does not fit
+  even once, after it is base64-decoded.
 - **Statements read back against the code and corrected.** `docs/privacy.md` said
   tokfold keeps no log file and opens one file to write, which `hook --log` made false;
   it left the transcripts `bench` reads out of the files it opens, and described the

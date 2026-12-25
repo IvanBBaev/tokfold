@@ -99,7 +99,16 @@ pub struct Outcome {
     pub structured: Value,
     /// Whether the call failed in a way the model should see and react to.
     pub is_error: bool,
+    /// What `content` says instead of [`Outcome::text`] when the reply is wider than the
+    /// message limit with `text` in it. Set only where `structured` holds all of `text`,
+    /// so nothing is lost by the exchange.
+    pub short_text: Option<&'static str>,
 }
+
+/// The `content` of a decompress reply whose original fits the message limit once and
+/// not twice.
+const ONE_COPY_NOTE: &str = "The original text is in `structuredContent.text` only: \
+     with a second copy here the reply would be over the message limit.";
 
 /// Renders the tool catalogue for `tools/list`.
 #[must_use]
@@ -142,7 +151,9 @@ fn decompress_tool() -> Value {
          `tokfold_compress`. A corrupt or truncated archive is reported as an error \
          with a stable `code`; no partial output is ever returned. An archive restores \
          bytes, and this tool returns them as a JSON string, so one produced elsewhere \
-         over non-UTF-8 data is reported as an error rather than mangled.",
+         over non-UTF-8 data is reported as an error rather than mangled. A text too \
+         large to return in both places comes back in `structuredContent.text` only, \
+         and the text block says so.",
         Object::new()
             .set("type", Value::string("object"))
             .set(
@@ -295,6 +306,7 @@ fn compressed_outcome(artifact: &Artifact, with_payload: bool) -> Outcome {
         text,
         structured,
         is_error: false,
+        short_text: None,
     }
 }
 
@@ -353,6 +365,7 @@ fn passthrough_outcome(text: &str, error: &CompressError, with_payload: bool) ->
         },
         structured,
         is_error: false,
+        short_text: None,
     }
 }
 
@@ -394,6 +407,7 @@ fn run_decompress(arguments: Option<&Value>) -> Result<Outcome, String> {
                     .build(),
                 text,
                 is_error: false,
+                short_text: Some(ONE_COPY_NOTE),
             },
         )),
         Err(error) => Ok(failure(decompress_error_code(&error), &error.to_string())),
@@ -417,6 +431,7 @@ fn failure(code: &str, message: &str) -> Outcome {
             .set("message", Value::string(message))
             .build(),
         is_error: true,
+        short_text: None,
     }
 }
 

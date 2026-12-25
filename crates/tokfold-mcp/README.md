@@ -34,8 +34,9 @@ reads only `content` keeps a compressed rendering it can never decompress** — 
 `structuredContent` is required if the original is ever to be recovered. Reading only
 `content` is spec-conformant and is the common shape for older clients, so the tool
 description says this too; it is a limitation of the current wire shape, not a bug in
-such a client. `tokfold_decompress` is unaffected: it puts the restored text in both
-blocks.
+such a client. `tokfold_decompress` puts the restored text in both blocks, unless two
+copies do not fit [the message limit](#5-limits): then `content` holds a note, and the
+text is in `structuredContent.text` only.
 
 **Do not have a model call `tokfold_compress` to save tokens.** The tools are for a program
 that builds prompts. A model has to write the whole text out as the argument, and Claude
@@ -194,10 +195,11 @@ header columns as bare names and its rows as bare cells, in `content` and in
 (`bytesAfter` 233 → 211) and the new estimates (`estTokensBefore` 174 → 88,
 `estTokensAfter` 136 → 73), with the `byteRatio` and `tokenRatio` derived from them, so
 reply 3 shrinks from 527 to 518 bytes and reply 4 from 1 502 to 1 434. Replies 1
-and 2 differ, beyond the version, only in the `instructions` text, the `tokfold_compress` description and the
+and 2 differ, beyond the version, only in the `instructions` text, the descriptions of
+`tokfold_compress` and `tokfold_decompress`, and the
 `profile` argument's description (which both `tokfold_compress` and `tokfold_estimate`
-carry), all reworded since that release. The first reply's line is 1 300 bytes longer
-(761 → 2 061) and the second 110 (2 411 → 2 521); the `profile` rewording is the same
+carry), all reworded since that release. The first reply's line is 1 386 bytes longer
+(761 → 2 147) and the second 225 (2 411 → 2 636); the `profile` rewording is the same
 75 bytes wide as the text it replaced, so it changes the second line's bytes without
 changing its width.
 
@@ -232,10 +234,11 @@ and 4. On 2026-12-23 the seven lines were replayed through a debug build of comm
 arm64: 761, 2 411, 527, 1 502, 921 and 386 bytes against 1 655, 2 521, 522, 1 436, 921
 and 386, and the decoded replies differing in the strings and `stats` fields named above
 and nowhere else. That run predates the sentences in the `instructions` text about
-`tokfold_decompress` refusing an archive and about who the tools are for, which take the
-first line from 1 655 to 1 850 and then to 2 061 bytes, and the new estimator, which takes
-the third from 522 to 518 and the fourth from 1 436 to 1 434; `tests/quickstart.rs` pins the width of every line. The
-other four platform packages were not run, and for them this is reasoning rather than
+what `tokfold_decompress` does with an original too large to return twice and about who
+the tools are for, which take the first line from 1 655 to 2 147 bytes, the sentence in
+that tool's description, which takes the second from 2 521 to 2 636, and the new
+estimator, which takes the third from 522 to 518 and the fourth from 1 436 to 1 434;
+`tests/quickstart.rs` pins the width of every line. The other four platform packages were not run, and for them this is reasoning rather than
 measurement. No reply text here is platform-conditional:
 `tokfold-core` carries no `cfg(unix)`, `cfg(windows)` or `cfg(target_os)` in its source
 or its tests, this crate's only such switch picks how `serve_stdio` obtains stdin and
@@ -275,7 +278,8 @@ newest handshake-era version it serves.
   and an archive exists, and `stats.encoder` whether anything was saved.
 - **`tokfold_decompress`** — argument `archive`, the base64 string from
   `tokfold_compress`. Returns the original text in both `content` and
-  `structuredContent.text`. A failure is a tool error (`isError: true`) carrying
+  `structuredContent.text`, or in `structuredContent.text` alone, with a note in
+  `content`, when two copies do not fit the [frame](#5-limits). A failure is a tool error (`isError: true`) carrying
   `structuredContent.code`, and no partial text ever comes back with it. Four of the
   codes mean the archive is damaged: `unsupported_version`, `reserved_bits_set`,
   `checksum_mismatch` and `corrupt`. Three do not. `invalid_base64` is decided
@@ -307,11 +311,14 @@ newest handshake-era version it serves.
   and less for text the reply must escape. A run of the control byte `0x01`, which
   JSON spells `\u0001` in both copies, was answered at 2,700,000 bytes (a
   32,400,338-byte reply) and refused at 2,900,000.
-  `tokfold_decompress` has a ceiling of its own, because its reply carries the
-  original twice: an archive `tokfold_compress` returned can be too large for it. A
-  14,110,590-byte indented table compressed into a 21,792,508-byte reply, and its
-  archive was refused with `-32602`. To recover it, base64-decode the archive into a
-  file and run `tokfold expand` on it.
+  `tokfold_decompress` carries the original twice, so its reply can be over the frame
+  for an archive `tokfold_compress` returned. It then carries the original once, in
+  `structuredContent.text`, and a note as its text block: a 14,110,590-byte indented
+  table compressed into a 21,792,508-byte reply, and its archive was answered with
+  16,777,510 bytes. `0.0.1` refuses that archive. In a batch only a reply too large for
+  a frame of its own is shortened; one that is too large for the room the other answers
+  left is refused. An original that does not fit even once is refused with `-32602`. To
+  recover it, base64-decode the archive into a file and run `tokfold expand` on it.
 - **Engine input.** The engine accepts at most 16 MiB of text. `tokfold_estimate`
   reports a larger input as `input_too_large`; `tokfold_compress` given the same
   input answers `-32602` instead, because the unchanged text comes back twice in

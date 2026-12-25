@@ -272,10 +272,10 @@ fn the_quoted_replies_anchor_only_part_of_what_they_quote() {
     // how much of `matches_trimmed` each row exercises. Everything is pinned exactly, and
     // that is the point: a re-trim of a quote or a change in a reply moves a row, so the
     // coverage this file provides can never shrink unnoticed. The `tools/list` reply is
-    // the one to look at -- the widest reply is the least anchored, at 205 bytes of 2521.
+    // the one to look at -- the widest reply is the least anchored, at 205 bytes of 2636.
     const COVERAGE: [(usize, usize, usize); 6] = [
-        (3, 214, 2061),
-        (5, 205, 2521),
+        (3, 214, 2147),
+        (5, 205, 2636),
         (2, 443, 518),
         (6, 287, 1434),
         (4, 210, 921),
@@ -313,7 +313,7 @@ fn the_quoted_replies_anchor_only_part_of_what_they_quote() {
         anchored_total += held;
         actual_total += actual;
     }
-    assert_eq!((anchored_total, actual_total), (1670, 7841));
+    assert_eq!((anchored_total, actual_total), (1670, 8042));
     // The rows that reach the loop inside `matches_trimmed`, rather than only its prefix
     // and suffix check. Derived here so that no comment has to carry the count.
     assert_eq!(past_the_loop, 4, "quotes with more than two pieces");
