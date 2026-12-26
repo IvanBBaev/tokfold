@@ -35,6 +35,13 @@ only timezone in which the release timestamps can be checked against anything.
   The 1 000 is counted with `--tokenizer`, whose name the row carries. In `--json` it is
   the new `distribution` key; every earlier key is unchanged.
 
+### Documentation
+
+- `docs/privacy.md` and `docs/threat-model.md` cover `tokfold report` and `hook
+  --dry-run`: which file `report` opens, which text from it is printed, and that a dry
+  run writes no reply. Their statements on the files the CLI opens, on what reaches
+  standard output and on what the tests start had left both out.
+
 ## [0.0.2] - 2026-12-23
 
 Prepared, and **not yet on npm**: `npm i -g tokfold` installs `0.0.1` (checked 2026-12-24).

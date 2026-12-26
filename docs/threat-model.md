@@ -1,6 +1,6 @@
 # Threat model
 
-This document describes the threats tokfold faces in each of the five ways it can
+This document describes the threats tokfold faces in each of the six ways it can
 be deployed, and names the code that answers each one. Where nothing answers a
 threat, it says so. Its claims were read back against the **working tree**, not
 against a commit, and **not all on the same day** — a measurement here carries its
@@ -20,7 +20,8 @@ unaudited** (`crates/tokfold-mcp/src/lib.rs`, `EXPERIMENTAL_NOTICE`), and nothin
 here changes that status.
 
 This document describes `0.0.2`, the version in this repository, not `0.0.1`, which is
-what npm installs (checked 2026-12-24). The published `0.0.1` platform
+what npm installs (checked 2026-12-24), and two things added after `0.0.2` was prepared:
+`tokfold report` (`44c32dd`) and `hook --dry-run` (`7ad4ed6`). The published `0.0.1` platform
 binaries (registry `gitHead` `81c7681`; `git diff 81c7681 87fb332 -- crates` is empty)
 predate the archive-path protections described under *Archive path handling*:
 `clear_stale_archive`, `ensure_archive_is_not_the_input`,
@@ -125,8 +126,8 @@ or a tool get back what was really there.
   default `--tokenizer heuristic`, strictly fewer tokens under `cl100k` or `o200k` —
   writes one JSON line with the result as `updatedToolOutput`, that text replaced by its
   rendering. Each text block of an array is judged alone, and the line repeats the blocks
-  left alone, images included, from the parsed event. Otherwise it
-  writes nothing. Once its arguments parse it exits `0` in every case but a signal
+  left alone, images included, from the parsed event. Otherwise, and always under
+  `--dry-run`, it writes no reply. Once its arguments parse it exits `0` in every case but a signal
   death: a read error, a parse failure, a write error, an exact tokenizer this build
   lacks (no `tiktoken` feature) and a panic (caught by `catch_unwind` in `run`) all end
   with no reply on standard output, or with a truncated one when the write failed
@@ -148,6 +149,11 @@ or a tool get back what was really there.
   same window `bench` documents. A new file is created `0600` on Unix; an existing
   file's mode and owner are left alone, and a symlink is followed. Every failure is
   silent and leaves the reply and the exit code as they were.
+- **`--dry-run`.** The hook judges the event as it does without the flag and writes no
+  reply (`deliver` in `hook.rs`), so its `--log` line is all the run leaves. Where a
+  reply was due the line says `would_replace`; the other outcomes are the same as
+  without the flag. It is a usage error without `--log`, exit `2`. A log that cannot be
+  written is still silent, so such a run leaves nothing at all.
 - **Trust boundary.** Claude Code writes the event and is trusted for its envelope;
   the `tool_response` text inside it is tool output, so A1 applies to it as it does to
   any input.
@@ -159,7 +165,8 @@ or a tool get back what was really there.
   355 MiB, one 16.5 MB text 1.5 s and 214 MiB. What `read_to_end` and the parsed event
   hold is bounded only by what Claude Code sends, and a reply writes out every block
   again, so a result with large images costs their size once more.
-- **What reaches the model.** The rendering, in place of the text it stands for: the
+- **What reaches the model.** Under `--dry-run`, the original. Otherwise the
+  rendering, in place of the text it stands for: the
   rendering's meaning (*Semantic integrity of the rendering*) is the asset at stake.
   Nothing in this process keeps the original, so the model cannot recover it through
   tokfold.
@@ -192,6 +199,31 @@ or a tool get back what was really there.
   named, and the encoders, the gate and the archive format are those of every other
   subcommand.
 
+### 6. Log report (`tokfold report`)
+
+- **Shape.** One process per invocation (`crates/tokfold-cli/src/report.rs`). It takes
+  one `LOG`, meant to be a file `tokfold hook --log` wrote, reads it line by line, read-only, up to
+  the length it had when it was opened, and prints one report: counts, sums and names.
+  It writes no file and opens no network connection, and reads standard input only if
+  `LOG` names it (`/dev/stdin`).
+- **Trust boundary.** The invoking user is trusted for `LOG`. The names in it are not: a
+  tool name is text from the hook's event, and nothing checks that the hook wrote the
+  file, so an outcome or a key can be any text. The text report escapes and cuts each
+  name with the function `bench` uses (`label`;
+  `a_name_is_escaped_and_cut_in_the_tables_and_whole_in_json`). The JSON form prints
+  names whole, as JSON strings: control characters below U+0020 are escaped, while DEL,
+  U+009B and U+202E were measured to come out as they are (2026-12-26, debug build,
+  macOS), so a name there can still carry characters a terminal acts on.
+- **What it opens.** A `LOG` that does not resolve to a regular file is refused before
+  it is opened, exit `2`, so a FIFO does not block it
+  (`a_fifo_is_refused_without_being_opened`); a symlink is followed, and the file is
+  checked again after its open. The window `bench` has is here too: a regular file
+  replaced by a FIFO between the check and the open blocks that open. The rustdoc of
+  `report.rs` names it; nothing closes it. `LOG` is not compared with standard output,
+  so `report run.log > run.log` finds the log already emptied by the shell.
+- **What it decides.** Nothing. It compresses nothing and prices nothing: its numbers
+  are the ones in the log, and a log someone else can write reports what they wrote.
+
 ## Assets
 
 | Asset | Why it matters |
@@ -201,7 +233,7 @@ or a tool get back what was really there.
 | **The rendering's meaning** | The model acts on the rendering. A rendering that reads differently from the original misleads the agent, even if the archive is intact. |
 | **Availability of the host** | tokfold runs inside, or next to, an agent. A crash, a hang or a runaway allocation takes the agent's tool path down with it. |
 | **Files at the `--archive` path** | `compress` overwrites that path, and can delete it (see *Archive path handling*). |
-| **The file standard output is redirected to** | All six subcommands write there: `expand` the original bytes verbatim (with `--rendering`, the JSON the rendering describes, which is not the original bytes: see `crates/tokfold-cli/README.md`), `compress` the rendering, `mcp` its JSON-RPC replies, `hook` one JSON line carrying the rendering of the tool result it replaced (or nothing, when it leaves the result alone), and `stats` a report whose eight lines carry six numbers and a name-with-id for the encoder and the tokenizer (`format_stats` in `crates/tokfold-cli/src/main.rs`) and, with `--tokenizer cl100k|o200k`, four more carrying three numbers and the exact tokenizer's name-with-id (`format_exact_counts`); or with `--json` one line holding the same numbers plus the minimum-saving bar and the fidelity (`format_stats_json`, the MCP `stats` object, followed by the four exact counts under `--tokenizer cl100k|o200k`); with `--explain` a `min saving:` row and one row per encoder the profile offered, each an encoder's name-with-id, a fixed verdict word and at most two numbers (`format_candidates`), or under `--json` the same as a `candidates` array (`candidate_value`) — the one of the six that puts nothing from the input there; and `bench` counts, token sums, ratios and shares beside their tokenizer and profile, in aligned text or with `--json` in one line (`Report` in `crates/tokfold-cli/src/bench.rs`), whose only text from its input is the name of each tool it measured and the MCP server name cut from each `mcp__` one, both escaped in the text form. `--help` and `--version` land there too, through clap's printer or `write_stdout` depending on the stream (`parse_failure` in the same file). The CLI does not name that file and does not set its mode (see *Archive path handling*). Until 2026-10-14 this row named three of the four subcommands, omitting the only one whose output is content-free. |
+| **The file standard output is redirected to** | All seven subcommands write there: `expand` the original bytes verbatim (with `--rendering`, the JSON the rendering describes, which is not the original bytes: see `crates/tokfold-cli/README.md`), `compress` the rendering, `mcp` its JSON-RPC replies, `hook` one JSON line carrying the rendering of the tool result it replaced (or nothing, when it leaves the result alone or runs under `--dry-run`), and `stats` a report whose eight lines carry six numbers and a name-with-id for the encoder and the tokenizer (`format_stats` in `crates/tokfold-cli/src/main.rs`) and, with `--tokenizer cl100k|o200k`, four more carrying three numbers and the exact tokenizer's name-with-id (`format_exact_counts`); or with `--json` one line holding the same numbers plus the minimum-saving bar and the fidelity (`format_stats_json`, the MCP `stats` object, followed by the four exact counts under `--tokenizer cl100k|o200k`); with `--explain` a `min saving:` row and one row per encoder the profile offered, each an encoder's name-with-id, a fixed verdict word and at most two numbers (`format_candidates`), or under `--json` the same as a `candidates` array (`candidate_value`) — the one of the seven that puts nothing from the input there; `bench` counts, token sums, ratios and shares beside their tokenizer and profile, in aligned text or with `--json` in one line (`Report` in `crates/tokfold-cli/src/bench.rs`), whose only text from its input is the name of each tool it measured and the MCP server name cut from each `mcp__` one, both escaped in the text form; and `report` counts and sums (`Tally` in `crates/tokfold-cli/src/report.rs`), whose only text from its input is the tool names, the server names cut from them, the outcomes and the keys it does not know, escaped in the text form. `--help` and `--version` land there too, through clap's printer or `write_stdout` depending on the stream (`parse_failure` in the same file). The CLI does not name that file and does not set its mode (see *Archive path handling*). Until 2026-10-14 this row named three of the four subcommands, omitting the only one whose output is content-free. |
 
 ## Attacker capabilities considered
 
@@ -330,7 +362,7 @@ What the code does, and does not do, about it:
 | Threat | Mitigation in code |
 |---|---|
 | A dependency opens a network connection | **Partly.** `deny.toml` bans a fixed list of *named crates* — HTTP, RPC and WebSocket stacks, socket wrappers and DNS resolvers — from the whole workspace graph, evaluated with `all-features = true`, and denies tokio's `net` feature. CI runs `cargo deny --locked check` on every push to `main` and every pull request (the `deny` job in `.github/workflows/ci.yml`). Only crates.io is an allowed source. Read "socket primitives" as that list and not as the capability: `deny.toml`'s own comment exempts `libc` and `nix` deliberately, as the substrate of ordinary non-network crates, and `libc 0.2.186` is in the default graph through `sha2 → cpufeatures`. The raw socket syscalls are therefore reachable from the graph, and this gate does not see them; what answers that is the *First-party code opens a network connection* row and `nm -u` on the binary. |
-| First-party code opens a network connection | **Held by review, not by the build.** `std::net` is part of the standard library and cannot be banned (`deny.toml`, header comment; `crates/tokfold-mcp/src/lib.rs`, module docs). No `std::net`, `TcpStream`, `UdpSocket` or process spawn exists in the non-test sources today; the test sources do spawn (`/bin/sh`, `sh`, `mkfifo`, the binary under test and — through `std::env::current_exe()` — two further copies of the suite binary, all in `crates/tokfold-cli/tests/cli.rs`; the two bare names are resolved through `PATH`) and are not compiled into a released binary. A macOS arm64 release build of commit `166873f` (`cargo build --release -p tokfold-cli`, SHA-1 `834c01f2…`, default features — that package selection is the one `release.yml` ships. The package selection is *not* what moves the hash, though: `cargo build --release --workspace` with default features is byte-identical to that `-p tokfold-cli` build, `834c01f2…` at 1 261 712 bytes (measured 2026-10-10). The feature set moves it, and `--all-features` moves two features at once — core's `tiktoken` and its unimplemented `hf` — so `--workspace --all-features` gives `ca2cfc4a…` while `tiktoken` alone gives `a65170a2…`, the same 1 263 392 bytes as each other and different bytes. It is not the shipped *build*: `release.yml` adds `--target aarch64-apple-darwin --locked` and the `strip`/`crt-static` `--config` pair, which on that commit give `2a17afd0…` at 1 002 896 bytes. Every symbol count in this row is identical across that axis — 2 645 total, 83 undefined, 440 `tokfold` names unstripped and 83 / 82 / 0 stripped, with or without `--target`) imports no `socket`, `connect`, `bind`, `listen`, `getaddrinfo`, `sendto`, `fork`, `execv` or `posix_spawn` symbol; so does the published `tokfold-darwin-arm64` `0.0.1` binary (`bin/tokfold` SHA-1 `8e2ed283…`). The measurement is `nm -u <binary>` filtered for those names **as whole symbols, with `execv` and `posix_spawn` matched by prefix** (`grep -E '^_?(socket|connect|getaddrinfo|sendto|bind|listen|fork)(\$.*)?$|^_(execv|posix_spawn)'`, which is empty for both). The prefix is load-bearing rather than cosmetic: a binary that really does spawn imports `_execvp` and `_posix_spawnp`, and imports neither `_execv` nor `_posix_spawn` at all, so anchoring on the whole names alone sees one of the eleven process-spawn symbols this workspace's own `cli` integration-test binary imports — `_fork`, missing `_execvp`, `_posix_spawnp`, three `_posix_spawn_file_actions_*` and five `_posix_spawnattr_*` — where the spelling above sees all eleven (measured 2026-10-14, macOS Darwin 27.0.0 arm64; locate that binary with `cargo test -p tokfold-cli --test cli --no-run --message-format=json` and read the `executable` field, because a `target/debug/deps/cli-*` glob also matches stale builds). Filtering for the nine names as bare substrings is *not* empty either, because `bind` matches dyld's own `dyld_stub_binder`, so an unanchored re-run contradicts this row's "imports no `bind`" claim without finding anything a caller could use. Against unfiltered lists of 83 and 76 undefined symbols respectively, so the filter had something to reject. **Of the two binaries this row's symbol counts come from, only the published one is stripped** — not because a local build cannot be, but because nothing in the repository strips one by default: the workspace `Cargo.toml` declares no `[profile.release]` table, and `release.yml` passes `--config 'profile.release.strip="symbols"'` as a one-off so that a developer's build keeps its backtrace symbols. `nm` lists 77 symbols for the published binary — 76 undefined, 1 defined, none naming `tokfold` — against 2,645 for the commit-`166873f` build, of which 2,562 are defined and 440 are mangled Rust names containing `tokfold`. For the published binary this measurement therefore says what it *imports* and not what it contains; for the commit-`166873f` build that limit is the measurement's, not the binary's. Stripping moves the undefined count too, so 83 against 76 spans two variables at once: the same commit built with that override lists 82 undefined symbols, the one it drops being `__tlv_bootstrap`. The other four platform binaries were not measured. |
+| First-party code opens a network connection | **Held by review, not by the build.** `std::net` is part of the standard library and cannot be banned (`deny.toml`, header comment; `crates/tokfold-mcp/src/lib.rs`, module docs). No `std::net`, `TcpStream`, `UdpSocket` or process spawn exists in the non-test sources today; the test sources do spawn (`/bin/sh`, `sh`, `mkfifo`, the binary under test and — through `std::env::current_exe()` — two further copies of the suite binary, all in `crates/tokfold-cli/tests/cli.rs`, and in `report.rs` and `hook_dry_run.rs` beside it the binary under test and, in the first, `mkfifo`; the two bare names are resolved through `PATH`) and are not compiled into a released binary. A macOS arm64 release build of commit `166873f` (`cargo build --release -p tokfold-cli`, SHA-1 `834c01f2…`, default features — that package selection is the one `release.yml` ships. The package selection is *not* what moves the hash, though: `cargo build --release --workspace` with default features is byte-identical to that `-p tokfold-cli` build, `834c01f2…` at 1 261 712 bytes (measured 2026-10-10). The feature set moves it, and `--all-features` moves two features at once — core's `tiktoken` and its unimplemented `hf` — so `--workspace --all-features` gives `ca2cfc4a…` while `tiktoken` alone gives `a65170a2…`, the same 1 263 392 bytes as each other and different bytes. It is not the shipped *build*: `release.yml` adds `--target aarch64-apple-darwin --locked` and the `strip`/`crt-static` `--config` pair, which on that commit give `2a17afd0…` at 1 002 896 bytes. Every symbol count in this row is identical across that axis — 2 645 total, 83 undefined, 440 `tokfold` names unstripped and 83 / 82 / 0 stripped, with or without `--target`) imports no `socket`, `connect`, `bind`, `listen`, `getaddrinfo`, `sendto`, `fork`, `execv` or `posix_spawn` symbol; so does the published `tokfold-darwin-arm64` `0.0.1` binary (`bin/tokfold` SHA-1 `8e2ed283…`). The measurement is `nm -u <binary>` filtered for those names **as whole symbols, with `execv` and `posix_spawn` matched by prefix** (`grep -E '^_?(socket|connect|getaddrinfo|sendto|bind|listen|fork)(\$.*)?$|^_(execv|posix_spawn)'`, which is empty for both). The prefix is load-bearing rather than cosmetic: a binary that really does spawn imports `_execvp` and `_posix_spawnp`, and imports neither `_execv` nor `_posix_spawn` at all, so anchoring on the whole names alone sees one of the eleven process-spawn symbols this workspace's own `cli` integration-test binary imports — `_fork`, missing `_execvp`, `_posix_spawnp`, three `_posix_spawn_file_actions_*` and five `_posix_spawnattr_*` — where the spelling above sees all eleven (measured 2026-10-14, macOS Darwin 27.0.0 arm64; locate that binary with `cargo test -p tokfold-cli --test cli --no-run --message-format=json` and read the `executable` field, because a `target/debug/deps/cli-*` glob also matches stale builds). Filtering for the nine names as bare substrings is *not* empty either, because `bind` matches dyld's own `dyld_stub_binder`, so an unanchored re-run contradicts this row's "imports no `bind`" claim without finding anything a caller could use. Against unfiltered lists of 83 and 76 undefined symbols respectively, so the filter had something to reject. **Of the two binaries this row's symbol counts come from, only the published one is stripped** — not because a local build cannot be, but because nothing in the repository strips one by default: the workspace `Cargo.toml` declares no `[profile.release]` table, and `release.yml` passes `--config 'profile.release.strip="symbols"'` as a one-off so that a developer's build keeps its backtrace symbols. `nm` lists 77 symbols for the published binary — 76 undefined, 1 defined, none naming `tokfold` — against 2,645 for the commit-`166873f` build, of which 2,562 are defined and 440 are mangled Rust names containing `tokfold`. For the published binary this measurement therefore says what it *imports* and not what it contains; for the commit-`166873f` build that limit is the measurement's, not the binary's. Stripping moves the undefined count too, so 83 against 76 spans two variables at once: the same commit built with that override lists 82 undefined symbols, the one it drops being `__tlv_bootstrap`. The other four platform binaries were not measured. |
 | The archive leaks through file permissions | **Held on Unix for a file tokfold creates** (`0600`); an existing file keeps its mode, and Windows is not covered. See *Archive path handling*. |
 | Diagnostics leak content | Read this per crate and then per binary, because the two differ. **Crates:** `tokfold-core` writes to neither stream; `tokfold-mcp` writes nothing to standard error and to standard output only the protocol replies of `serve_stdio`. The derivation is `grep -rn 'eprint!\|eprintln!\|stderr()\|io::stderr\|Stderr' crates/tokfold-mcp/src`, which matches nothing; the same pattern plus `print!\|println!\|stdout()` matches nothing in `crates/tokfold-core/src`. Grepping the bare word `stderr` in `crates/tokfold-mcp/src` instead is *not* empty — it finds two module-doc lines, in `lib.rs` and `stdio.rs`, one of which states the rule that diagnostics belong on stderr; in `crates/tokfold-core/src` even the bare word matches nothing (measured 2026-10-03). Name the directory: this sentence read as a claim about `crates/tokfold-core/src`, the one it was written next to, where the count is zero. So match the macros and the handle, not the word. **The `tokfold` binary running `mcp`** does write one line to standard error, but the CLI does it, not the crate: `cmd_mcp` in `crates/tokfold-cli/src/main.rs` prints `EXPERIMENTAL_NOTICE` — a constant in `crates/tokfold-mcp/src/lib.rs` — before the loop starts. Measured with the input closed: standard error held exactly that one line and nothing else, so no content passes through it. The CLI's own diagnostics go to standard error through one function (`warn` in `main.rs`) and do quote paths and sizes. Some MCP error messages echo client-supplied text back to that same client, such as `unknown tool: <name>` in `tools.rs`. |
 
@@ -361,7 +393,9 @@ here.
 It is not the only file the CLI *opens* by name. The `--input` path is opened
 read-only, through `fs::read` in `read_source`, by each of the three subcommands that
 take the flag — `compress`, `expand` and `stats`, while `mcp` takes no arguments — and
-a symlink there is followed exactly as one at the archive path is. `bench` opens
+a symlink there is followed exactly as one at the archive path is. `report` opens its
+`LOG` read-only and follows a symlink there too (`read_log` in
+`crates/tokfold-cli/src/report.rs`). `bench` opens
 files it was not given by name: every regular `*.jsonl` file under its `PATH`,
 read-only, never a symlink or special file inside the tree (`collect` in
 `crates/tokfold-cli/src/bench.rs`). Until 2026-10-14
@@ -378,7 +412,8 @@ compresses the bytes of `real`. The same-file guards reach that path a second wa
 `stat` rather than by name, opening it only for a `/dev/fd` spelling of a regular file
 (`input_identity` and `reached_identity` in `main.rs`).
 
-It is not the only file the CLI *writes*. Every command writes to standard output, and
+It is not the only file the CLI *writes*. Every command writes to standard output
+(`hook` only when it replies or prints its settings), and
 a redirect puts that on disk: the CLI then writes a file it never names, through a
 descriptor it inherits, and it neither creates the file, nor chooses its mode, nor can
 refuse the write. `expand` puts the original bytes there verbatim (with `--rendering`,

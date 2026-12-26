@@ -56,7 +56,9 @@ This document describes `0.0.2`. The npm `0.0.1` CLI predates some of it: it has
 `hook` and no `bench`, no stale-archive deletion and no same-file guards (see
 [`threat-model.md`](threat-model.md), the paragraph on `0.0.1`). Where a measurement
 below names a published binary, that is the `0.0.1` one; no `0.0.2` binary
-has been published or measured (checked 2026-12-24).
+has been published or measured (checked 2026-12-24). `tokfold report` and `hook
+--dry-run` came after `0.0.2` was prepared (`44c32dd`, `7ad4ed6`) and are described
+here too.
 
 ## Summary
 
@@ -68,7 +70,8 @@ has been published or measured (checked 2026-12-24).
   the `hook --log` path, which it only appends to — or, when a name is a symlink, the
   file it resolves to. The archive is first written to a temporary file in the same
   directory and renamed into place (*Caches and temporary files*). It opens the one you name with `--input`, where a symlink is
-  followed too, and the transcripts under `bench`'s `PATH`, and only reads them. The
+  followed too, the log you name to `report`, where a symlink is followed as well, and
+  the transcripts under `bench`'s `PATH`, and only reads them. The
   archive is read as well as written — at most four bytes of it, on the one path that
   clears a stale archive, and on one spelling of that path none at all. Until
   2026-10-14 this bullet said "opens by name", which the input read falsifies, and
@@ -89,6 +92,10 @@ has been published or measured (checked 2026-12-24).
   reads no standard input, and prints aggregates and tool and server names (a server
   name is cut from a tool name), never a result, a message or a path inside the tree.
   See *What the CLI reads*.
+- `tokfold report <LOG>` reads the one file you name, meant to be a log that `hook
+  --log` wrote, and writes no file. It prints counts and sums and, from the log, names:
+  of tools, of the servers cut from them, and of outcomes and unknown keys. See *What
+  the CLI reads*.
 - A redirect is the other way your data reaches disk: `tokfold expand > restored.json`
   writes your original bytes into `restored.json` verbatim. tokfold never names that
   file and never sets its mode; your shell does both.
@@ -119,22 +126,26 @@ has been published or measured (checked 2026-12-24).
   `crates/tokfold-mcp/src/lib.rs`, module docs). No non-test source file in the
   workspace uses `std::net`, `TcpStream`, `UdpSocket` or `std::process::Command`.
   Process spawning lives entirely in the test targets, and it is more than "the
-  binary under test": the only source file with a `Command::new` is
-  `crates/tokfold-cli/tests/cli.rs` (`grep -rn 'Command::new' crates
-  --include='*.rs'`), and it starts four programs — the binary under test
+  binary under test": the source files with a `Command::new` are `cli.rs`,
+  `hook_dry_run.rs` and `report.rs` in `crates/tokfold-cli/tests` (`grep -rn
+  'Command::new' crates --include='*.rs'`). `hook_dry_run.rs` starts the binary under
+  test alone, `report.rs` that and `mkfifo`, and `cli.rs` starts four programs — the
+  binary under test
   (`env!("CARGO_BIN_EXE_tokfold")`), `/bin/sh`, to arrange descriptor redirections
   the Rust API cannot express, `mkfifo`, and `sh`, which the umask test spells
-  without a path. It also re-runs *itself*: one test spawns two further copies of
+  without a path. `cli.rs` also re-runs *itself*: one test spawns two further copies of
   the suite binary through `std::env::current_exe()`. Two of those four names are
   bare, so `std::process::Command` searches `PATH` for them at run time, and the
   two spellings of the shell are not interchangeable. Under `PATH=/nonexistent` the
   suite binary fails `a_new_archive_is_its_owners_alone_and_an_existing_one_keeps_its_mode` with a
   `NotFound` panic and exits `101`, while
   `a_short_file_behind_a_read_only_descriptor_is_reported_like_a_long_one`, which
-  spawns `/bin/sh`, passes unchanged; the two `mkfifo` tests take a third course and
+  spawns `/bin/sh`, passes unchanged; the two `mkfifo` tests there take a third course and
   return early when the spawn fails, saying so in a comment, so a box without
   `mkfifo` on its `PATH` reports them as passes that assert nothing (measured
-  2026-10-14, macOS Darwin 27.0.0 arm64). A `cargo test` run also forks through a
+  2026-10-14, macOS Darwin 27.0.0 arm64). The `mkfifo` test in `report.rs` does not
+  return early: under the same `PATH` it fails with a `NotFound` panic (measured
+  2026-12-26). A `cargo test` run also forks through a
   dev-dependency: `proptest`'s default features include `fork`, which pulls in
   `rusty-fork 0.3.1` (`cargo tree -p tokfold-core -e features --all-features`). None
   of that is compiled into a released binary.
@@ -260,8 +271,8 @@ has been published or measured (checked 2026-12-24).
   grep for those three returns in `crates/*/src` is a doc comment in
   `crates/tokfold-mcp/src/lib.rs`, which names `std::time` to say a dependency ban
   cannot reach it; "non-test" is load-bearing, because
-  `crates/tokfold-cli/tests/cli.rs` imports `Duration` and `Instant` and polls a
-  deadline with them. As with `std::net` above, no gate enforces this, and a grep over
+  `cli.rs` and `report.rs` in `crates/tokfold-cli/tests` import `Duration` and
+  `Instant` and poll a deadline with them. As with `std::net` above, no gate enforces this, and a grep over
   first-party sources says nothing about the dependency graph — so what answers for the
   graph is the measurement *Network* uses for sockets. `637795cf…` imports none of
   `time`, `times`, `clock`, `clock_gettime`, `clock_gettime_nsec_np`, `gettimeofday`,
@@ -415,16 +426,32 @@ has been published or measured (checked 2026-12-24).
   and the open a file can be replaced; the open is then checked again, so a swapped-in
   special file is counted as unreadable, but a FIFO swapped in at that instant blocks
   the open. That window is documented in the rustdoc of `bench.rs`, not closed.
+- **`report` reads one log** (`run` and `read_log` in
+  `crates/tokfold-cli/src/report.rs`). A symlink at its `LOG` argument is followed, and
+  a path that does not resolve to a regular file is refused before it is opened, exit
+  `2`. The file is opened read-only, checked again, and read line by line up to the
+  length it had when it was opened. Standard input is read only if `LOG` names it:
+  `report /dev/stdin < run.log` reports on `run.log`. What it keeps, in memory and until
+  exit, is counts, sums and names, and the names are the only text from the log that
+  reaches standard output: each `tool`, the server name cut from it, each `outcome`, and
+  each key this build does not know. The value under such a key is not printed, and
+  neither is a line that is not a record, which is only counted. The text form escapes
+  the names and cuts each after 120 characters; `--json` prints them whole. The file is
+  not checked to be a log of the hook's, so in another file of JSON lines with a string
+  `outcome` those names are whatever that file holds. A FIFO swapped in between the
+  check and the open blocks the open, as with `bench`: documented in the rustdoc of
+  `report.rs`, not closed.
 
 ### What the CLI writes
 
 - **Standard output:** the rendering (`compress`), the restored original (`expand`), or with `--rendering` the JSON a
   rendering describes, every value in it as the input wrote it,
   the measurement report (`stats`), the JSON-RPC replies (`mcp`), the hook's reply or
-  its settings fragment (`hook`), the transcript report (`bench`), or `--help` and
+  its settings fragment (`hook`; under `--dry-run` it writes no reply), the transcript
+  report (`bench`), the log report (`report`), or `--help` and
   `--version` text. Every subcommand output but the JSON-RPC replies goes through
-  `write_stdout` in `main.rs` (the hook's and `bench`'s from `hook.rs` and
-  `bench.rs`), the
+  `write_stdout` in `main.rs` (the hook's, `bench`'s and `report`'s from
+  `hook.rs`, `bench.rs` and `report.rs`), the
   replies through `tokfold_mcp::stdio::serve_stdio`, and the help and version text
   through clap's own printer when standard output is a terminal and `write_stdout`
   otherwise — the two writers the rustdoc of the `--help`/`--version` branch in
@@ -464,8 +491,8 @@ has been published or measured (checked 2026-12-24).
   in rebuilt JSON) — but that file is the caller's: tokfold
   does not name it, create it or set its mode. Read "the `--archive` path" as *the file
   that path resolves to*: both the write and the deletion of a stale archive follow a
-  symlink at that path to its target. tokfold does open one other file of its own, the
-  `--input` path, and only reads it (*What the CLI reads*).
+  symlink at that path to its target. tokfold does open two other files you name, the
+  `--input` path and `report`'s `LOG`, and only reads them (*What the CLI reads*).
   - On Unix a new archive is asked for mode `0600`, which the umask can only narrow, so
     other local users cannot read it. `0.0.1` leaves the
     mode to the umask, and under `022` that is `0644`. On Windows nothing is set.
@@ -542,10 +569,10 @@ has been published or measured (checked 2026-12-24).
   random, from the keys the Rust standard library seeds its hash maps with, and appear
   nowhere else. The system's temporary directory is not used.
 - **No other file, and no cache, at run time.** The CLI opens no other file than the ones you name —
-  the `--archive` path, the `--input` path and the `hook --log` path, or, through a
+  the `--archive` path, the `--input` path, the `hook --log` path and `report`'s `LOG`, or, through a
   symlink at any of them, that path's target — and, for `bench`, every regular
-  `*.jsonl` file under the `PATH` you name, read-only. The input is only ever read, and
-  the log only appended to (*What the CLI writes*). The archive takes four verbs, not the two
+  `*.jsonl` file under the `PATH` you name, read-only. The input is only ever read;
+  `hook` only appends to the log (*What the CLI writes*) and `report` only reads it. The archive takes four verbs, not the two
   this bullet used to give it: a successful pass opens it for writing and then replaces it; a
   rejected pass opens it and reads **at most** four bytes, the `TKFD` magic (*What the
   CLI reads*); if those four bytes are the magic the file is **deleted** (*What the CLI
@@ -582,8 +609,8 @@ has been published or measured (checked 2026-12-24).
   about the shipped binary.** The workspace's own sources name a temporary directory in two
   places: `std::env::temp_dir`, in the `#[cfg(test)]` module `archive_identity_tests`
   in `crates/tokfold-cli/src/main.rs`, and `env!("CARGO_TARGET_TMPDIR")` — a
-  directory under `target/`, not the system one — in
-  `crates/tokfold-cli/tests/cli.rs`. Neither is compiled into a released binary: one
+  directory under `target/`, not the system one — in `cli.rs`, `hook_dry_run.rs` and
+  `report.rs` in `crates/tokfold-cli/tests`. Neither is compiled into a released binary: one
   is behind `#[cfg(test)]`, the other is in a `tests/` target. Two more writers
   arrive with the dev-dependency graph, so "only in tests, in two places" would
   understate it: `proptest 1.11.0` and `rusty-fork 0.3.1` pull in `tempfile 3.27.0`
@@ -678,8 +705,9 @@ variables, not one. `PROPTEST_CASES` is read by the test code itself, with
 and its siblings through `env::vars_os` in
 `proptest-1.11.0/src/test_runner/config.rs`. And `PATH` is searched by
 `std::process::Command` on behalf of the two programs that
-`crates/tokfold-cli/tests/cli.rs` spawns by bare name, as this document's
-*First-party code* bullet records. One further `std::env` call in that file reads no
+`crates/tokfold-cli/tests/cli.rs` spawns by bare name, one of which `report.rs` beside
+it spawns too, as this document's
+*First-party code* bullet records. One further `std::env` call in `cli.rs` reads no
 variable at all: `std::env::current_exe()` asks the loader. None of this reaches a
 released binary, and none of it bears on the sentence this section opens with. The
 shipped binary does read some variables through its dependencies and the standard
