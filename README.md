@@ -335,8 +335,8 @@ tokfold hook --print-config
 
 prints the `settings.json` fragment that installs it for every MCP tool (event
 `PostToolUse`, matcher `mcp__.*`, command `tokfold hook`, followed by `--profile` and
-`--tokenizer` when they were given values other than their defaults, and by `--log`
-when it was given); merge it into
+`--tokenizer` when they were given values other than their defaults, and by `--dry-run`
+and `--log` when they were given); merge it into
 `~/.claude/settings.json` or a project's `.claude/settings.json`. The command is
 looked up on `PATH`, so it must resolve to `0.0.2` or later — for now a build from this repository: the npm `0.0.1`
 binary has no `hook` and exits `2` on it. `--profile` selects the encoders as it does for `compress`
@@ -344,7 +344,8 @@ binary has no `hook` and exits `2` on it. `--profile` selects the encoders as it
 server instead, so each server can be given its own `--profile`. `--log PATH` makes the
 hook append one JSON line per tool call to `PATH`: the tool's name, what it did and the
 byte and token counts, never the result. A log that cannot be written is skipped and
-costs the call nothing.
+costs the call nothing. `--dry-run`, which needs `--log`, makes the hook decide and log
+but replace nothing: a result it would have replaced is logged as `would_replace`.
 
 ### `tokfold bench <PATH>` — what the hook would save, on your transcripts
 

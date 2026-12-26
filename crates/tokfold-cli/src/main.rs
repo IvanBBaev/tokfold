@@ -33,7 +33,8 @@
 //!   experimental at every layer a user can meet (the stderr notice, the subcommand's help text,
 //!   the README, and this paragraph) rather than held back until it is hardened.
 //! * `hook` — act as a Claude Code `PostToolUse` hook: replace an MCP tool's result
-//!   with its rendering when an encoder shrinks it, and otherwise print nothing. Once
+//!   with its rendering when an encoder shrinks it, and otherwise print nothing; with
+//!   `--dry-run` it only logs what it would have done. Once
 //!   its arguments parse it exits `0` whatever the event holds, so that the hook's own
 //!   failure is never what Claude Code reports beside a result that was fine; see the
 //!   `hook` module.
@@ -172,7 +173,7 @@ const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard inp
      event, a read error, a rejected input and a --tokenizer this build cannot count \
      with all leave the result unchanged, and so does a --log that cannot be written, \
      which is skipped without a word. Arguments this build refuses -- an unknown flag, \
-     a misspelt value, --matcher without --print-config -- exit 2 with a usage message \
+     a misspelt value, --matcher without --print-config, --dry-run without --log -- exit 2 with a usage message \
      before the event is read, as for every subcommand. --print-config exits 2 if this \
      build cannot count with its --tokenizer, if a --log path cannot be made absolute \
      or is not UTF-8, or if it cannot write the snippet.\n\n\
@@ -180,10 +181,13 @@ const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard inp
      an outcome code and the byte and token counts, never the result itself. For a result \
      of several texts the outcome is the best any of them got, the counts are sums over the \
      outcomeTexts texts that got it, and texts is how many there were.\n\n\
+     Dry run: with --dry-run, which needs --log, the hook decides and logs in the same way \
+     but writes no reply, so Claude Code keeps every original result. A run that would have \
+     replaced a result logs would_replace in place of replaced, with the same numbers.\n\n\
      Install: tokfold hook --print-config, and merge the printed object into \
      ~/.claude/settings.json or a project's .claude/settings.json. The command it prints \
-     carries --profile and --tokenizer when they differ from their defaults and --log \
-     as an absolute path; --matcher \
+     carries --profile and --tokenizer when they differ from their defaults, --dry-run \
+     when it is given and --log as an absolute path; --matcher \
      REGEX installs it for the tools REGEX selects instead of every MCP tool.";
 
 /// The contract for `bench`, which reads a tree of transcripts rather than one input.
@@ -1422,14 +1426,19 @@ fn cmd_hook(args: &HookArgs) -> Result<ExitCode> {
             TokenizerArg::Heuristic => hook::Price::Bytes,
             exact => hook::Price::Tokens(Box::new(move || exact_tokenizer(exact).ok().flatten())),
         };
-        hook::run(args.profile.into(), price, args.log.as_deref());
+        hook::run(
+            args.profile.into(),
+            price,
+            args.log.as_deref(),
+            args.dry_run,
+        );
     }
     Ok(ExitCode::SUCCESS)
 }
 
 /// The command `--print-config` installs: `tokfold hook`, followed by `--profile` and
-/// `--tokenizer` when either was given a value other than its default, and `--log`
-/// when it was given, so the hook that runs is the one the person configured.
+/// `--tokenizer` when either was given a value other than its default, and `--dry-run`
+/// and `--log` when they were given, so the hook that runs is the one the person configured.
 ///
 /// The log path is made absolute against the current directory, because the installed
 /// hook runs in whatever directory Claude Code starts it in, and quoted as one POSIX
@@ -1445,6 +1454,9 @@ fn hook_command(args: &HookArgs) -> Result<String> {
     }
     if args.tokenizer != TokenizerArg::Heuristic {
         push_flag(&mut command, "--tokenizer", &args.tokenizer);
+    }
+    if args.dry_run {
+        command.push_str(" --dry-run");
     }
     if let Some(log) = &args.log {
         let absolute = std::path::absolute(log)
@@ -2125,13 +2137,13 @@ struct HookArgs {
     matcher: Option<String>,
 
     /// Append one line of JSON per run to this file: the tool's name, an outcome code
-    /// (`replaced`, `write_failed`, `not_cheaper`, `passthrough`, `rejected`,
-    /// `no_tokenizer`, `not_a_string`, `other_event`, `unreadable`, `panicked`) and the
-    /// byte and token counts behind it.
+    /// (`replaced`, `write_failed`, `would_replace`, `not_cheaper`, `passthrough`,
+    /// `rejected`, `no_tokenizer`, `not_a_string`, `other_event`, `unreadable`,
+    /// `panicked`) and the byte and token counts behind it.
     ///
     /// No result or rendering is written, only the tool name and numbers. `replaced`
     /// means the reply was written without an error; a reply whose write failed is
-    /// `write_failed`. It is written
+    /// `write_failed`, and one --dry-run withheld is `would_replace`. The line is written
     /// after the reply, created with mode 0600 on Unix, and skipped without a word when
     /// it cannot be written or is not a regular file (a FIFO, a device, or /dev/stdout
     /// while standard output is a pipe, as under Claude Code), so it never fails the
@@ -2139,6 +2151,16 @@ struct HookArgs {
     /// to the installed command.
     #[arg(long, value_name = "PATH")]
     log: Option<PathBuf>,
+
+    /// Decide and log as usual, but write no reply, so every result stays as it was.
+    ///
+    /// A run that would have replaced a result is logged with the outcome
+    /// `would_replace` and the numbers a `replaced` line carries; every other outcome is
+    /// logged as without the flag. Needs --log, the only thing a dry run leaves behind:
+    /// without it, a usage error. With --print-config it is added to the installed
+    /// command.
+    #[arg(long, requires = "log")]
+    dry_run: bool,
 }
 
 /// Arguments for `compress`.

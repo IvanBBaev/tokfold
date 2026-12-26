@@ -20,7 +20,8 @@
 //! costs is that: its own failure reported beside a result that was fine. Both were
 //! seen in a real session of Claude Code 2.1.355 on 2026-12-23. Nothing in this module exits non-zero;
 //! a hook run can still exit `2`, outside it, when clap refuses the command line,
-//! before the event is read. A replacement is printed only when all of these hold:
+//! before the event is read. A replacement is printed only when `--dry-run` was not given
+//! (*The dry run* below) and all of these hold:
 //!
 //! * standard input is UTF-8 and parses as one JSON object;
 //! * `hook_event_name`, when present, is `PostToolUse` — any other event would be
@@ -104,6 +105,18 @@
 //! `--log /dev/stdout` resolves to that file and the line follows the reply there
 //! (measured on macOS, 2026-12-19), and `--log ev.json < ev.json` appends the line to
 //! the event file it read.
+//!
+//! # The dry run
+//!
+//! With `--dry-run` the run decides exactly as it would without the flag, writes no reply
+//! whatever it decided, and logs the decision: where a run without the flag would have
+//! gone on to write a reply, the outcome is `would_replace`, with the encoder and the
+//! numbers of that replacement. Every other outcome is logged as it is without the flag,
+//! and `write_failed` cannot occur, because nothing is written. The model sees every
+//! original result, so a dry run measures live sessions without changing them. The flag
+//! requires `--log` — clap refuses it alone, exit `2` — because the log is all a dry run
+//! leaves behind. That checks the flag and not the file: a log that cannot be written is
+//! skipped without a word here too, and then nobody learns what the run decided.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -217,7 +230,9 @@ type Loader = Box<dyn FnOnce() -> Option<Box<dyn TokenEstimator>>>;
 /// `outcome` is one of `replaced` (the reply was written), `write_failed` (a
 /// replacement was decided and writing the reply returned an error — a reader that had
 /// gone, a standard output not open for writing — so Claude Code got no reply, or a
-/// truncated one; [`run`] sets it, [`decide`] never does), `not_cheaper` (an encoder
+/// truncated one; [`run`] sets it, [`decide`] never does), `would_replace` (a
+/// replacement was decided and `--dry-run` withheld the reply, so whether the write would
+/// have succeeded is not known; [`run`] sets this one too), `not_cheaper` (an encoder
 /// won, the rendering was not cheaper by the `--tokenizer` measure), `passthrough` (no
 /// encoder won), `rejected` (the engine refused the text, or it did not fit in what was
 /// left of [`MAX_JUDGED_BYTES`]), `no_tokenizer` (an exact
@@ -234,7 +249,8 @@ type Loader = Box<dyn FnOnce() -> Option<Box<dyn TokenEstimator>>>;
 /// `passthrough` or `rejected`. The record of several texts takes the first of these, in
 /// that order, that any of them got; `outcome_texts` says how many got it, `texts` how
 /// many there were, and every number is the sum over those `outcome_texts`. So the
-/// difference of two numbers of a `replaced` line is what the reply saved, whether the
+/// difference of two numbers of a `replaced` line is what the reply saved, and of a
+/// `would_replace` line what the withheld reply would have saved, whether the
 /// result held one text or ten, and no number has to be guessed for a text the engine
 /// refused. For one text both counts are `1` and the rest is that text's own record.
 /// `encoder` is the encoder that won all of the summed texts, or `mixed`.
@@ -524,7 +540,27 @@ pub fn decide(stdin: &[u8], profile: Profile, price: Price) -> (Option<String>, 
     (Some(format!("{output}\n")), record)
 }
 
-/// Run the hook: read standard input, apply [`decide`], print what it returns.
+/// Carry out what [`decide`] returned and settle the outcome that depends on it. The
+/// reply, if there is one, goes to `write`, which says whether it went out; with
+/// `dry_run`, `write` is never called and the record says `would_replace` instead.
+fn deliver(
+    reply: Option<String>,
+    mut record: Record,
+    dry_run: bool,
+    write: impl FnOnce(&[u8]) -> bool,
+) -> Record {
+    if let Some(line) = reply {
+        if dry_run {
+            record.outcome = "would_replace";
+        } else if !write(line.as_bytes()) {
+            record.outcome = "write_failed";
+        }
+    }
+    record
+}
+
+/// Run the hook: read standard input, apply [`decide`], print what it returns — or, with
+/// `dry_run`, print nothing.
 ///
 /// Nothing here can fail the process. A read error, a panic anywhere in the engine
 /// or the tokenizer (none is known — the bulkhead is there because a hook that ends in
@@ -538,8 +574,9 @@ pub fn decide(stdin: &[u8], profile: Profile, price: Price) -> (Option<String>, 
 /// With `log`, the run's [`Record`] is appended there after the reply has been
 /// written — a panic is recorded as `panicked`, a read error as `unreadable`, a reply
 /// whose write returned an error as `write_failed` with the numbers of the replacement
-/// it decided — and a log that cannot be written is skipped without a word.
-pub fn run(profile: Profile, price: Price, log: Option<&Path>) {
+/// it decided, a reply `dry_run` withheld as `would_replace` with the same numbers — and
+/// a log that cannot be written is skipped without a word.
+pub fn run(profile: Profile, price: Price, log: Option<&Path>, dry_run: bool) {
     let mut stdin = Vec::new();
     if io::stdin().lock().read_to_end(&mut stdin).is_err() {
         if let Some(path) = log {
@@ -549,13 +586,9 @@ pub fn run(profile: Profile, price: Price, log: Option<&Path>) {
     }
     let decided = panic::catch_unwind(AssertUnwindSafe(|| decide(&stdin, profile, price)));
     let record = match decided {
-        Ok((reply, mut record)) => {
-            let written = reply.is_none_or(|line| crate::try_write_stdout(line.as_bytes()).is_ok());
-            if !written {
-                record.outcome = "write_failed";
-            }
-            record
-        }
+        Ok((reply, record)) => deliver(reply, record, dry_run, |line| {
+            crate::try_write_stdout(line).is_ok()
+        }),
         Err(_) => Record::only(None, "panicked"),
     };
     if let Some(path) = log {
@@ -594,7 +627,7 @@ mod tests {
 
     use super::{
         Budget, DEFAULT_MATCHER, EVENT, MAX_JUDGED_BYTES, Price, Pricer, Record, Winner, decide,
-        judge, settings_snippet,
+        deliver, judge, settings_snippet,
     };
     use std::cell::Cell;
     use std::rc::Rc;
@@ -1203,8 +1236,9 @@ mod tests {
     }
 
     /// One fixture per outcome code [`Record`] lists, with every number pinned — all but
-    /// `panicked`, which needs a panic, and `write_failed`, which [`decide`] never
-    /// returns: `run` sets it, and `tests/cli.rs` reaches it through the binary.
+    /// `panicked`, which needs a panic, and `write_failed` and `would_replace`, which
+    /// [`decide`] never returns: [`deliver`] sets them, and
+    /// `delivering_a_reply_settles_the_outcome` pins both.
     #[test]
     fn each_outcome_is_recorded_with_the_numbers_the_run_measured() {
         let tool = Some("mcp__demo__query".to_owned());
@@ -1271,6 +1305,52 @@ mod tests {
                 decide(stdin, Profile::Balanced, Price::Bytes).1,
                 Record::only(None, "unreadable")
             );
+        }
+    }
+
+    /// Only the outcome depends on what became of the reply. A dry run never calls the
+    /// writer, so it cannot be `write_failed`, and a decision without a reply is recorded
+    /// as [`decide`] left it, dry run or not, with the writer not called either.
+    #[test]
+    fn delivering_a_reply_settles_the_outcome() {
+        let decided =
+            |response: Value, price| decide(event(response).as_bytes(), Profile::Balanced, price);
+        for (dry_run, write_works, outcome) in [
+            (false, true, "replaced"),
+            (false, false, "write_failed"),
+            (true, true, "would_replace"),
+            (true, false, "would_replace"),
+        ] {
+            // Two winners and a refusal, priced by tokens, so that every number is set.
+            let blocks = vec![text_block(TABLE), text_block("prose"), text_block(TABLE)];
+            let (reply, record) = decided(Value::Array(blocks), priced(9, 10).0);
+            let line = reply.clone().expect("two tables are replaced");
+            let mut wanted = record.clone();
+            wanted.outcome = outcome;
+            let mut written = None;
+            let settled = deliver(reply, record, dry_run, |bytes| {
+                written = Some(bytes.to_vec());
+                write_works
+            });
+            assert_eq!(settled, wanted, "{outcome}");
+            assert_eq!(settled.real_tokens_after, Some(18), "{outcome}");
+            assert_eq!(written, (!dry_run).then(|| line.into_bytes()), "{outcome}");
+        }
+
+        for response in [
+            Value::string(LONGER_IN_BYTES),
+            Value::string("{\"a\":1}"),
+            Value::string("not json"),
+            Value::Null,
+        ] {
+            for dry_run in [false, true] {
+                let (reply, record) = decided(response.clone(), Price::Bytes);
+                assert_eq!(reply, None);
+                let settled = deliver(reply, record.clone(), dry_run, |_| {
+                    panic!("there is no reply to write")
+                });
+                assert_eq!(settled, record);
+            }
         }
     }
 

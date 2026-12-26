@@ -10,6 +10,19 @@ release, without a deprecation window.
 Every date here is **UTC**, which is what the npm registry reports and therefore the
 only timezone in which the release timestamps can be checked against anything.
 
+## [Unreleased]
+
+### Added
+
+- **`tokfold hook --dry-run`: judge and log, replace nothing.** `bench` measures
+  transcripts, which do not show what the hook is handed in a live session. With
+  `--dry-run` the hook decides as it does without the flag, writes no reply and exits
+  `0`, so the model sees every original result. Where a run without the flag would have
+  written a replacement, the `--log` line carries the new outcome `would_replace` with
+  the encoder and the numbers of that replacement; every other outcome, and the keys of
+  the line, are unchanged. The flag needs `--log` and is a usage error without it, exit
+  `2`. `--print-config --dry-run --log PATH` prints a command that carries it.
+
 ## [0.0.2] - 2026-12-23
 
 Prepared, and **not yet on npm**: `npm i -g tokfold` installs `0.0.1` (checked 2026-12-24).

@@ -254,7 +254,8 @@ fine. The call itself is not at stake: Claude Code's hooks reference (read 2026-
 says a `PostToolUse` hook cannot block, because the tool has already run, and that the
 standard error of a hook that exits `2` is shown to the model. Both were seen in
 a real session of Claude Code 2.1.355 on 2026-12-23. That exit `2` is what a command line this build refuses gives — an unknown flag,
-a misspelt `--profile`, an empty `--log`, `--matcher` without `--print-config` — with
+a misspelt `--profile`, an empty `--log`, `--matcher` without `--print-config`,
+`--dry-run` without `--log` — with
 a usage message on standard error and nothing on standard output, before the event is
 read. `hook --print-config` is a setup step, not a hook run, and exits `2` when it
 cannot write the snippet, when this build cannot count with its `--tokenizer`, and
@@ -330,7 +331,8 @@ and outside `--print-config` it is a usage error (exit `2`).
 
 The `outcome` is `replaced` (the reply was written without an error), `write_failed`
 (a replacement was decided, with the numbers of one, and writing the reply returned an
-error: its reader had gone, or standard output was not open for writing), `not_cheaper`
+error: its reader had gone, or standard output was not open for writing),
+`would_replace` (a replacement was decided and `--dry-run` withheld it), `not_cheaper`
 (an encoder won, but its rendering was not
 cheaper by the `--tokenizer` measure), `passthrough` (no encoder won), `rejected` (the
 engine refused the text, or it did not fit in the 16 MiB an event's texts share),
@@ -349,7 +351,9 @@ takes the first of `replaced`, `no_tokenizer`, `not_cheaper`, `passthrough` and 
 that any of them got. `texts` is how many non-empty texts the result held, `outcomeTexts`
 how many got that outcome, and every number is the sum over those `outcomeTexts` texts
 alone. So on a `replaced` line before minus after is what the replacement saved, and the
-size of the texts left alone is not in it. `encoder` is the one that won all of them, or
+size of the texts left alone is not in it. On a `would_replace` line, which takes the
+place of a `replaced` one in a dry run, it is what the replacement would have saved.
+`encoder` is the one that won all of them, or
 `mixed`. For a single text both counts are `1`; where nothing was judged they are `null`.
 
 The tool name is the only text from the event in the line; the result and the rendering
@@ -372,6 +376,19 @@ tried; the printed command was run through `sh` only. A path that is not UTF-8 i
 refused there with exit `2`, and so is a relative path when the current directory
 cannot be resolved, as after it was deleted.
 
+`--dry-run` tries the hook on live sessions without changing them. It decides and logs as
+a run without the flag does and writes no reply, so the model sees every original result.
+Where a run without it would have written a replacement, the line says `would_replace`
+with that replacement's encoder and numbers; the other outcomes are logged unchanged, and
+`write_failed` cannot occur. It needs `--log`, since the log is all it leaves behind:
+alone it is a usage error (exit `2`). Only the flag is checked. A log that cannot be
+written is skipped without a word here too, and then nothing says what was decided. To
+install it, and later the real hook by printing the fragment again without the flag:
+
+```sh
+tokfold hook --print-config --dry-run --log ~/tokfold-hook.jsonl
+```
+
 `--tokenizer` decides what "cheaper" means. Under `heuristic`, the default, the
 rendering must be shorter in bytes. Under `cl100k` or `o200k` it must have strictly
 fewer tokens in that tokenizer than the original string; a tie leaves the result
@@ -382,7 +399,8 @@ npm binaries do not have. In a build without it, `--print-config --tokenizer cl1
 refuses with exit `2` — installing a hook that cannot count is a setup mistake — while
 a hook already running with that flag reports no failure: it leaves every
 result alone, prints nothing and exits `0`. `--print-config` writes `--profile` and
-`--tokenizer` into the command it prints whenever they differ from their defaults.
+`--tokenizer` into the command it prints whenever they differ from their defaults, and
+`--dry-run` when it is given.
 
 A passthrough rendering is the input itself, so there is nothing to forward. In
 `0.0.1` it was the input behind an 18-byte `⟦tkfd:v1:raw⟧` line, and a hook that
