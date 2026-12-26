@@ -1,0 +1,31 @@
+# Runs `tokfold-core` natively and as wasm32, so that the two can be compared byte for
+# byte. The `wasm32-digest` job in `.github/workflows/ci.yml` builds and runs it;
+# `compare.mjs` in this directory has the commands.
+#
+# This crate is deliberately NOT a member of the root workspace. That workspace sets
+# `unsafe_code = "forbid"`, and a wasm module exports its functions with
+# `#[unsafe(no_mangle)]`, which the lint rejects. The `[workspace]` table below makes this
+# directory its own workspace root, like `fuzz/`, with its own `Cargo.lock`. The native
+# build of this crate still forbids unsafe code (see `src/lib.rs`).
+[package]
+name = "tokfold-wasm-probe"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Digests of tokfold-core output, native against wasm32 (not published)"
+
+[lib]
+name = "wasm_probe"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "native-probe"
+path = "src/main.rs"
+
+[dependencies]
+tokfold-core = { path = "../crates/tokfold-core" }
+
+[workspace]
+members = ["."]

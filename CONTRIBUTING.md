@@ -36,6 +36,7 @@ CI runs these, among others:
 ```sh
 cargo fmt --all --check
 cargo fmt --manifest-path fuzz/Cargo.toml --check
+cargo fmt --manifest-path wasm-probe/Cargo.toml --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
@@ -43,7 +44,8 @@ cargo deny check
 node --test npm/tests/*.test.js
 ```
 
-`fuzz/` is a workspace of its own, which is why it has its own formatting line.
+`fuzz/` and `wasm-probe/` are workspaces of their own, which is why each has its own
+formatting line.
 `cargo deny` is a separate install (`cargo install cargo-deny --locked`).
 
 To test against the minimum version:
@@ -67,6 +69,10 @@ cargo +1.85 test --workspace --all-features --target-dir target/msrv
   node bench/ratio/bench.mjs --check
   node bench/ratio/bench.mjs --update
   ```
+
+- CI also compares `tokfold-core` as wasm32 with the native build. To reproduce a red
+  `wasm32-digest` job, run the commands at the top of
+  [wasm-probe/compare.mjs](wasm-probe/compare.mjs).
 
 ### If you change a parser or a decoder
 

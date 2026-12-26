@@ -14,6 +14,7 @@
 #                  instead of being skipped or ignored by the runner
 #   fmt         -- cargo fmt --all --check
 #                  cargo fmt --manifest-path fuzz/Cargo.toml --check
+#                  cargo fmt --manifest-path wasm-probe/Cargo.toml --check
 #   clippy      -- cargo clippy --workspace --all-targets --all-features
 #                  --locked -- -D warnings
 #   docs        -- cargo doc --workspace --all-features --no-deps --locked,
@@ -26,12 +27,15 @@
 #                  then bench/ratio's committed results against a fresh build,
 #                  and bench/cost's limit on how cost per byte grows
 #                  (see that job)
+#   wasm32-digest
+#               -- compares what tokfold-core returns natively and as wasm32,
+#                  byte for byte, over committed inputs (see that job)
 #   fuzz        -- builds every cargo-fuzz target under fuzz/ on a pinned
 #                  nightly and runs each for 60 seconds, or for 600 seconds
 #                  on a scheduled or manual run (see that job)
 #
 # Where a line above gives a command, it is that job's `run:` verbatim (`fmt`
-# runs two, and gives one per line; the `docs` line names its RUSTDOCFLAGS
+# runs three, and gives one per line; the `docs` line names its RUSTDOCFLAGS
 # separately, because that one is an environment variable and not an
 # argument), so a reader can paste it and get what the runner gets. The
 # shortened spellings this list carried until 2026-09-22 were not shorter ways
@@ -40,25 +44,25 @@
 # "unexpected argument '-D' found", because `-D warnings` is an argument for
 # the lint driver and has to follow a `--`. A legend nobody can run
 # cannot be checked against the job it claims to summarize, which is the only
-# thing a legend is for. Five lines describe rather than quote: `doc-drift`,
-# `launcher`, `bench-tools` and `fuzz` point at their own job (`fuzz` has five `run:` steps and
+# thing a legend is for. Six lines describe rather than quote: `doc-drift`, `launcher`,
+# `bench-tools`, `wasm32-digest` and `fuzz` point at their own job (`fuzz` has five `run:` steps and
 # a loop, which no single line can quote), and `actionlint` runs a downloaded
 # binary (`./actionlint -color`) rather than a cargo command.
 #
-# Nine of those ten jobs carry exactly one job-level condition, `if:
+# Ten of those eleven jobs carry exactly one job-level condition, `if:
 # github.event_name != 'schedule'`, which keeps the weekly cron from paying for
-# the whole gate a second time. The tenth, `fuzz`, carries no job-level `if:`:
+# the whole gate a second time. The eleventh, `fuzz`, carries no job-level `if:`:
 # it runs on every trigger, and the trigger decides only how long it fuzzes. It
 # is not free of `if:` altogether -- its crash-artifact upload step carries
 # `if: failure()`, which skips that step on success and gates nothing. What is
 # unique to `fuzz` there is the *level*: it holds the only step-level `if:` any
-# of the ten has, and the two other step-level ones in this file sit in `test`
-# and in `release-test`, neither of which is a gate. All ten carry an `if:`
+# of the eleven has, and the two other step-level ones in this file sit in `test`
+# and in `release-test`, neither of which is a gate. All eleven carry an `if:`
 # somewhere, and `fuzz` is the only one whose `if:` is not a job-level one. The job-level condition is the only
 # way a gate can be skipped, and it is visible in one grep. What it
 # deliberately is *not* is conditional on a matrix value: nothing a
 # contributor can rename or mistype in a `required:` key can turn one of *those
-# ten* gates off on a push or a pull request.
+# eleven* gates off on a push or a pull request.
 #
 # The `test` matrix is now only about *running the test suite* on each
 # OS/toolchain/feature combination. Its `required` key still exists, and its only
@@ -69,8 +73,8 @@
 # the branch-protection list below, and the `continue-on-error` expression on
 # that job is precisely what decides whether a failing leg still reports success.
 # Flip `required: true` to `false` on one of those three and it goes green while
-# failing -- the very thing a `required:` key can no longer do to the ten jobs.
-# The ten jobs are unreachable that way; those three legs are not.
+# failing -- the very thing a `required:` key can no longer do to the eleven
+# jobs. The eleven jobs are unreachable that way; those three legs are not.
 # Closing the gap would mean hoisting the required legs out of the matrix, which
 # renames the checks branch protection matches by exact string, so it is not a
 # change to make quietly.
@@ -114,7 +118,9 @@
 # which no cargo command reads. The `fuzz` job has no `continue-on-error`
 # either, so it fails the run today, but it is deliberately not on the list:
 # whether a 60-second fuzz smoke test may block a merge is the owner's call, not
-# this file's, and a required check is added in the repository settings.
+# this file's, and a required check is added in the repository settings. The
+# `wasm32-digest` job is in the same position: it fails the run and is not on the
+# list, for the same reason.
 #
 # ---------------------------------------------------------------------------
 # Conventions that apply to every job in this file
@@ -122,15 +128,15 @@
 # Every cargo invocation that resolves a dependency graph passes `--locked`: CI
 # must fail when the committed Cargo.lock no longer matches the manifests,
 # instead of silently resolving a fresh graph that nobody has reviewed or
-# audited. Six invocations in this file carry no `--locked`, and not one of
-# the six is an exception to that rule. Check it with
+# audited. Seven invocations in this file carry no `--locked`, and not one of
+# them is an exception to that rule. Check it with
 #
 #   grep -n 'cargo ' .github/workflows/ci.yml | grep -v '#' | grep -v 'Cache cargo'
 #
-# which lists 19 invocations today, and again with `| grep -v -- --locked`, which
-# leaves those six. Two of them are outside the rule: the two `cargo fmt` checks
-# never touch the graph, so they have no graph to lock (the `fuzz/` one passes
-# offline with an empty CARGO_HOME). The other four cannot take
+# which lists 22 invocations today, and again with `| grep -v -- --locked`, which
+# leaves those seven. Three of them are outside the rule: the three `cargo fmt`
+# checks never touch the graph, so they have no graph to lock (the `fuzz/` and
+# `wasm-probe/` ones pass offline with an empty CARGO_HOME). The other four cannot take
 # the flag. `cargo audit` rejects it outright (it reads the committed Cargo.lock
 # directly), as its own job comment explains. `cargo fuzz` (0.13.2) has no such
 # option on `build`, `run` or `list`, and the `fuzz` job runs all three -- so it
@@ -205,7 +211,7 @@ on:
 # as it stays the head -- `74b0722` carries one push run and four scheduled ones
 # (`gh run list -L 200 --json headSha,event,workflowName`) -- and `gh run rerun`
 # or `gh workflow run ci.yml -r <ref>` each add another. What is scarce is the
-# gate result, not the run: nine of the ten gates carry
+# gate result, not the run: ten of the eleven gates carry
 # `github.event_name != 'schedule'` and are skipped on the weekly slot, `fuzz`
 # runs there at its weekly length rather than a pull request's, and a re-run or
 # a dispatch needs a human to ask for it.
@@ -313,6 +319,10 @@ jobs:
         # `--all` above never reaches it. Stable rustfmt formats it like any
         # other crate; only building and running the targets needs nightly.
         run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+
+      - name: Format check (wasm-probe workspace)
+        # Its own workspace too, so `--all` does not reach it either.
+        run: cargo fmt --manifest-path wasm-probe/Cargo.toml --check
 
   clippy:
     if: github.event_name != 'schedule'
@@ -515,15 +525,16 @@ jobs:
   launcher:
     # The npm launcher (`npm/tokfold/bin/tokfold` and `lib/resolve.js`) is
     # shipped code that no other job here compiles, runs or even parses: the
-    # only other `node` invocation in this file is the `bench-tools` job's, which
-    # tests the harnesses under `bench/` and not this, and no crate packs the launcher either --
+    # other `node` invocations in this file are in `bench-tools`, which tests the
+    # harnesses under `bench/`, and in `wasm32-digest`, which runs
+    # `wasm-probe/compare.mjs`; neither touches the launcher. And no crate packs the launcher either --
     # every `include` list under `crates/` names `src`, `tests`, the README,
     # the two licences and `Cargo.toml`, and nothing else. The support offered
     # here used to be "every other gate is a cargo command, actionlint reads
     # only the workflow files", and the second clause refutes the first:
-    # `actionlint` is one of the ten gates, and this file's header says it
+    # `actionlint` is one of the gates, and this file's header says it
     # "runs a downloaded binary (`./actionlint -color`) rather than a cargo
-    # command". The ten were also the wrong set to argue over -- the claim is
+    # command". The gates were also the wrong set to argue over -- the claim is
     # about every other job here, and `test`, `audit`, `release-test` and
     # `nightly` are not gates. It is also the first thing a user meets --
     # `npm i -g tokfold` installs the launcher, and the Rust binary is only
@@ -729,6 +740,57 @@ jobs:
       - name: Check that cost per byte does not double from 100 KB to 800 KB
         run: node bench/cost/cost.mjs --check
 
+  wasm32-digest:
+    # Checks that `tokfold-core` returns the same bytes on a 32-bit target. The probe
+    # under `wasm-probe/` is built twice, for this runner and for
+    # `wasm32-unknown-unknown`; `compare.mjs` runs both over the same committed inputs
+    # (the fuzz seeds of `roundtrip` and `tape_parse` and the golden inputs of
+    # `tokfold-core`), the wasm one in Node, and fails when the two digest files differ
+    # in one byte. A line covers the rendering, the archive, the decoded JSON and the
+    # verdict on every candidate, or the error text of a rejected input.
+    #
+    # It runs no test suite, so it is not a 32-bit leg of the `test` matrix. It covers
+    # `tokfold-core` with default features, on those inputs and at three profiles, and
+    # nothing of `tokfold-cli` or `tokfold-mcp`.
+    #
+    # It has no `continue-on-error`, so a difference fails the run, but it reports and
+    # is not required: it is not on the branch-protection list in the header, and
+    # adding it there is a repository setting, which is the owner's call.
+    if: github.event_name != 'schedule'
+    name: wasm32-digest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Install Rust stable with the wasm32 target
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown
+          rustup override set stable
+          rustc --version
+
+      - name: Cache cargo build artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: wasm-probe
+
+      - name: Build the probe for this runner
+        run: cargo build --manifest-path wasm-probe/Cargo.toml --release --locked
+
+      - name: Build the probe for wasm32
+        run: cargo build --manifest-path wasm-probe/Cargo.toml --release --locked --lib --target wasm32-unknown-unknown
+
+      - name: Run both and compare the digests
+        run: node wasm-probe/compare.mjs
+
   fuzz:
     # Builds every cargo-fuzz target under `fuzz/` and runs each one for
     # `FUZZ_SECONDS`: 60 seconds on every pull request and every push to `main`,
@@ -854,8 +916,8 @@ jobs:
   # its five legs gate: `continue-on-error` below is `!matrix.required`, so a
   # failing required leg fails the run, and those same three legs are on the
   # branch-protection list in this file's header. The other two report for signal
-  # only. The header spells out why "no gate hangs off it" is true of the ten
-  # jobs above and false of these three legs.
+  # only. The header spells out why "no gate hangs off it" is true of the
+  # eleven jobs above and false of these three legs.
   # ---------------------------------------------------------------------------
 
   test:
@@ -911,15 +973,17 @@ jobs:
           #     way purely because let-chains need 1.88. Code that quietly needs a
           #     newer rustc is written all the time; a non-blocking leg means it
           #     is merged and only discovered by a user on 1.85.
-          # (2) this is the only place the DEFAULT feature set is *tested*. Two
-          #     other steps do compile it, which is why this reason no longer
+          # (2) this is the only place the DEFAULT feature set is *tested*. Other
+          #     steps do compile it, which is why this reason no longer
           #     says everything else here runs `--all-features`:
           #     `cargo package --workspace --locked` passes no features flag,
           #     and its verify step compiles each crate's lib and bins out of
           #     the packed tarball with default features on every pull request
-          #     and push; and `cargo fuzz build` compiles `tokfold-core` and
+          #     and push; `cargo fuzz build` compiles `tokfold-core` and
           #     `tokfold-mcp` through `fuzz/Cargo.toml`, which names both with
-          #     no `features` key. Neither of them compiles a test -- the verify
+          #     no `features` key; and the two builds in `wasm32-digest`
+          #     compile `tokfold-core` through `wasm-probe/Cargo.toml` the same
+          #     way. None of them compiles a test -- the verify
           #     build is lib-and-bins in the dev profile and resolves no
           #     dev-dependencies -- so a default-feature break in library or
           #     binary code is caught by `package`, which is on the

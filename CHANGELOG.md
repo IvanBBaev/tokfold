@@ -14,6 +14,12 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Added
 
+- **A CI job that compares `tokfold-core` on a 32-bit target with the native build.**
+  `wasm32-digest` builds the new `wasm-probe/` crate for the runner and for
+  `wasm32-unknown-unknown`, runs both over committed inputs at three profiles, and fails
+  when a rendering, an archive, a decoded JSON text, a candidate's verdict or an error text
+  differs. It runs no test suite and covers neither `tokfold-cli` nor `tokfold-mcp`. The
+  `fmt` job checks the formatting of `wasm-probe/` too.
 - **`tokfold hook --dry-run`: judge and log, replace nothing.** `bench` measures
   transcripts, which do not show what the hook is handed in a live session. With
   `--dry-run` the hook decides as it does without the flag, writes no reply and exits
