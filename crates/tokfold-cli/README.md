@@ -182,6 +182,21 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   `.jsonl` file was found, a directory it cannot list, or a report it cannot write. A
   file or subdirectory that could not be read is counted in the report, and named by
   number in the refusal when nothing else was found.
+- `tokfold report <LOG>` — sums the log `tokfold hook --log` writes, which holds one line
+  for each event. It gives the lines by outcome, by tool and by MCP server, and for the
+  `replaced` lines the bytes and tokens before and after and what was saved. The bytes
+  and the estimated tokens are summed over the lines that carry both numbers of the
+  pair, and so are the real tokens a hook with `--tokenizer cl100k|o200k` counted; each
+  sum comes with the number of its lines. The log does not name the tokenizer, so a log
+  written with both mixes them in the real-token sum. A saving can be negative. Lines
+  with the outcome `would_replace`, which `hook --dry-run` logs, are summed under their own heading and never added to
+  what the `replaced` lines saved. An outcome or a key this build does not know is
+  counted under its own name, and the value of such a key is not read. A line that is not
+  a JSON object with a string `outcome` is counted as skipped. `--json` prints the report
+  as one line. It reads `LOG` and nothing else: no standard input, no network, no file
+  written. The text form escapes the names it takes from the log. Exit `0` with a report,
+  also for an empty log, and `2` for a `LOG` that is missing, is not a regular file or
+  cannot be read, or a report it cannot write.
 
 Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable

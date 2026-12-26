@@ -22,6 +22,11 @@ only timezone in which the release timestamps can be checked against anything.
   the encoder and the numbers of that replacement; every other outcome, and the keys of
   the line, are unchanged. The flag needs `--log` and is a usage error without it, exit
   `2`. `--print-config --dry-run --log PATH` prints a command that carries it.
+- `tokfold report <LOG>` sums the log `tokfold hook --log` writes: the lines by outcome,
+  tool and MCP server, and the bytes and tokens the `replaced` lines saved, as aligned
+  text or with `--json` as one line. Lines with the outcome `would_replace` have their own
+  heading and are never part of that saving. An outcome or a key this build does not know
+  is counted under its own name, and a line it cannot use is counted as skipped.
 
 ## [0.0.2] - 2026-12-23
 

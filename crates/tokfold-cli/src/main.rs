@@ -1,6 +1,6 @@
 //! `tokfold` — the one shipped binary for the reversible context-compression engine.
 //!
-//! Six subcommands sit on top of [`tokfold_core`]:
+//! Seven subcommands sit on top of [`tokfold_core`]:
 //!
 //! * `compress` — read input, emit the token-reduced rendering, optionally persist a
 //!   recovery archive. Compression is an optimization, never a gate: a
@@ -43,6 +43,9 @@
 //!   a share of the bill those transcripts record. It reads only, writes nothing but
 //!   its report, and prints aggregates and tool and server names, never content; see
 //!   the `bench` module.
+//! * `report` — sum the lines `hook --log` wrote: per outcome, per tool and per MCP
+//!   server, with the bytes and tokens the replaced results saved. It reads that one
+//!   file and prints names and numbers; see the `report` module.
 //!
 //! Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 //! compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
@@ -76,6 +79,7 @@ use tokfold_core::{
 mod bench;
 mod hook;
 mod replace;
+mod report;
 
 /// Bad usage, an I/O failure, or an input the compressor rejects on `stats`.
 const EXIT_BAD_INPUT: u8 = 2;
@@ -153,7 +157,8 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
      Code hook event and, run as a hook with arguments it accepts, always exits 0. And \
      so is `bench`: it reads the \
      Claude Code transcripts under PATH, takes no --input and no standard input, and \
-     writes nothing but its report.\n\n",
+     writes nothing but its report. And so is `report`: it reads the log file LOG, on the \
+     same terms.\n\n",
     exit_codes!()
 );
 
@@ -361,6 +366,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
         Command::Mcp => cmd_mcp(),
         Command::Hook(args) => cmd_hook(args),
         Command::Bench(args) => bench::run(args),
+        Command::Report(args) => report::run(args),
     }
 }
 
@@ -2069,6 +2075,10 @@ enum Command {
     /// Reads only; prints aggregates and tool and server names, never content.
     #[command(after_help = BENCH_HELP)]
     Bench(BenchArgs),
+    /// Sum the log that `tokfold hook --log` writes: lines per outcome, per tool and per
+    /// MCP server, and the bytes and tokens the replaced results saved.
+    #[command(after_help = report::HELP)]
+    Report(ReportArgs),
 }
 
 /// Arguments for `bench`.
@@ -2094,6 +2104,18 @@ struct BenchArgs {
     /// exit 2.
     #[arg(long, value_enum, default_value = "heuristic")]
     tokenizer: TokenizerArg,
+
+    /// Print the report as one line of JSON instead of the aligned text.
+    #[arg(long)]
+    json: bool,
+}
+
+/// Arguments for `report`.
+#[derive(Debug, Args)]
+struct ReportArgs {
+    /// The file `tokfold hook --log PATH` appends to.
+    #[arg(value_name = "LOG")]
+    log: PathBuf,
 
     /// Print the report as one line of JSON instead of the aligned text.
     #[arg(long)]

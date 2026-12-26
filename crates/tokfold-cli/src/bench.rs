@@ -1170,7 +1170,7 @@ fn sum(rows: &BTreeMap<String, Row>) -> Row {
 ///
 /// A server whose own name contains `__` is filed under the part before it: a tool
 /// name alone cannot tell the two readings apart.
-fn server_of(tool: &str) -> Option<&str> {
+pub fn server_of(tool: &str) -> Option<&str> {
     let rest = tool.strip_prefix(HOOK_MATCHER_PREFIX)?;
     Some(rest.split_once("__").map_or(rest, |(server, _)| server))
 }
@@ -1238,7 +1238,7 @@ struct Report<'a> {
 }
 
 /// A `u64` as a JSON integer, saturating at `i64::MAX`.
-fn int(n: u64) -> Value {
+pub fn int(n: u64) -> Value {
     Value::Int(i64::try_from(n).unwrap_or(i64::MAX))
 }
 
@@ -1338,7 +1338,7 @@ fn row_json(object: Object, row: &Row, named: ProfileArg) -> Value {
 }
 
 /// A share as a percentage with two decimals, or `n/a`.
-fn percent(x: Option<f64>) -> String {
+pub fn percent(x: Option<f64>) -> String {
     x.map_or_else(|| "n/a".to_owned(), |x| format!("{:.2}%", x * 100.0))
 }
 
@@ -1351,7 +1351,7 @@ fn fraction(part: u64, whole: u64) -> Option<f64> {
 /// A name from a transcript as a table prints it: escaped, and cut after
 /// [`MAX_LABEL_CHARS`]. Every row is padded to the widest name, so an uncut one would
 /// set the width of the whole table, and a width past `u16::MAX` panics the formatter.
-fn label(name: &str) -> String {
+pub fn label(name: &str) -> String {
     let mut chars = name.escape_debug();
     let mut label: String = chars.by_ref().take(MAX_LABEL_CHARS).collect();
     if chars.next().is_some() {
@@ -1361,7 +1361,7 @@ fn label(name: &str) -> String {
 }
 
 /// A server name for the text report: escaped like a tool name, `(empty)` for none.
-fn server_label(server: &str) -> String {
+pub fn server_label(server: &str) -> String {
     if server.is_empty() {
         "(empty)".to_owned()
     } else {

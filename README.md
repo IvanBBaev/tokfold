@@ -274,8 +274,8 @@ than doubles from its 100 KB documents to its 800 KB ones.
 
 ## Command line
 
-The `tokfold` binary has six subcommands: `compress`, `expand`, `stats`, `mcp`,
-`hook` and `bench`. `tokfold --help` and each subcommand's `--help` are the
+The `tokfold` binary has seven subcommands: `compress`, `expand`, `stats`, `mcp`,
+`hook`, `bench` and `report`. `tokfold --help` and each subcommand's `--help` are the
 reference; [`crates/tokfold-cli/README.md`](crates/tokfold-cli/README.md) documents
 every subcommand with its exit codes. This section covers the subcommands and flags
 added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept since
@@ -292,6 +292,11 @@ instead of installing it from npm:
 ```sh
 cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 ```
+
+`tokfold report <LOG>` sums the log that `tokfold hook --log` writes: the events by
+outcome, tool and server, and the bytes and tokens the replacements saved. It is newer
+than the list above, under *Unreleased* in the [changelog](CHANGELOG.md), and needs a
+build from this repository.
 
 ### `tokfold hook` — a Claude Code `PostToolUse` hook
 
