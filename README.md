@@ -377,6 +377,14 @@ the next `__` (all of the rest when there is none). And all three profiles are m
 side by side whichever one `--profile` names, so one run shows what `aggressive` would
 add.
 
+A sum hides whether many results shrink a little or a few shrink a lot, so a distribution
+table weighs every result the same. For all tools and for the `mcp__.*` matcher, under
+each profile, it gives the number of results, the median of tokens after over tokens
+before (of an even number, the mean of the middle two) and the share left unchanged, and
+the same for results of 1 000 tokens or more. That size is counted with `--tokenizer`, so by
+default it is the engine's estimate, not a model's count. The report says what it counts
+as one result.
+
 It reads only: no standard input, no network, no file written. Symbolic links and
 special files inside the tree are skipped and counted, never opened. It prints
 aggregates and tool and server names, never a result, a message or a path inside the

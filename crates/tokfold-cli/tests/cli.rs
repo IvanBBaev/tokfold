@@ -5840,6 +5840,92 @@ fn bench_json_breaks_the_ratio_down_by_class_server_and_profile() {
     );
 }
 
+/// The `distribution` key holds the median and the unchanged share under every profile,
+/// for results of any size and for the large ones, on both sides of the hook matcher.
+#[test]
+fn bench_json_gives_the_distribution_of_the_results() {
+    use tokfold_core::{HeuristicEstimator, TokenEstimator};
+    use tokfold_mcp::json::{self, Value};
+
+    // One more result, of the built-in tool: plain text of over 1 000 tokens.
+    let dir = bench_dir("bench_distribution");
+    let large = "word ".repeat(2_000);
+    assert!(HeuristicEstimator.estimate(&large) >= 1_000);
+    let transcript = bench_transcript()
+        + r#"{"type":"assistant","requestId":"r4","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{}}]}}"#
+        + "\n"
+        + &format!(
+            r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t3","content":"{large}"}}]}}}}"#
+        )
+        + "\n";
+    fs::write(dir.join("project").join("session.jsonl"), transcript).expect("write");
+
+    let out = run_bench(&["--json", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).expect("utf-8 report");
+    let report = json::parse(stdout.trim_end()).expect("the report is JSON");
+    let distribution = report.get("distribution").expect("distribution");
+    let int = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64);
+    assert_eq!(
+        distribution.get("tokenizer").and_then(Value::as_str),
+        Some("heuristic")
+    );
+    assert_eq!(int(distribution, "largeFromTokens"), Some(1_000));
+    for key in ["result", "medianRatio", "unchanged"] {
+        let text = distribution.get("definitions").and_then(|d| d.get(key));
+        assert!(text.and_then(Value::as_str).is_some(), "{key}: {text:?}");
+    }
+
+    let profiles = distribution
+        .get("profiles")
+        .and_then(Value::as_array)
+        .expect("profiles");
+    let names: Vec<_> = profiles
+        .iter()
+        .map(|p| p.get("profile").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        names,
+        [Some("conservative"), Some("balanced"), Some("aggressive")]
+    );
+    let shrunk = 40.0 / 56.0; // the MCP result, as in the test of the breakdowns
+    for (profile, (mcp_ratio, mcp_unchanged)) in
+        profiles.iter().zip([(1.0, 1), (shrunk, 0), (shrunk, 0)])
+    {
+        // Of three results, two unchanged, the median is 1 whatever the third is.
+        for (side, size, results, median, unchanged) in [
+            ("total", "allSizes", 3, Some(1.0), 2 + mcp_unchanged),
+            ("total", "large", 1, Some(1.0), 1),
+            ("hookMatched", "allSizes", 1, Some(mcp_ratio), mcp_unchanged),
+            ("hookMatched", "large", 0, None, 0),
+        ] {
+            let at = profile
+                .get(side)
+                .and_then(|s| s.get(size))
+                .unwrap_or_else(|| panic!("{side}.{size}: {profile:?}"));
+            assert_eq!(int(at, "results"), Some(results), "{side}.{size}");
+            assert_eq!(int(at, "unchanged"), Some(unchanged), "{side}.{size}");
+            let float = |key: &str| match at.get(key) {
+                Some(Value::Float(x)) => Some(*x),
+                #[allow(clippy::cast_precision_loss)]
+                Some(Value::Int(n)) => Some(*n as f64),
+                Some(Value::Null) => None,
+                other => panic!("{side}.{size}.{key}: {other:?}"),
+            };
+            #[allow(clippy::cast_precision_loss)]
+            let share = (results > 0).then_some(unchanged as f64 / results as f64);
+            for (key, want) in [("medianRatio", median), ("unchangedShare", share)] {
+                match (float(key), want) {
+                    (Some(got), Some(want)) => {
+                        assert!((got - want).abs() < 1e-9, "{side}.{size}.{key}: {got}");
+                    }
+                    (got, want) => assert_eq!(got, want, "{side}.{size}.{key}"),
+                }
+            }
+        }
+    }
+}
+
 /// A failed MCP call never reaches the hook. Its result is in the tool's row and the
 /// total, out of every figure on the hook's side, and counted in both report forms.
 #[test]
@@ -5932,6 +6018,9 @@ fn bench_text_states_its_configuration_and_prints_no_content() {
          counted with heuristic, profile conservative:\n",
         "\nthe three profiles side by side, counted with heuristic, by the same hook rule; \
          saving = share of the bill (the tables above use profile conservative):\n",
+        "\ndistribution over results, counted with heuristic, by the same hook rule (size = \
+         tokens before):\nresult:    one main-chain tool_result block with text, ",
+        "of an even number of results, the mean of the middle two\n",
     ] {
         assert!(stdout.contains(header), "{header:?} missing: {stdout}");
     }
@@ -5964,6 +6053,10 @@ fn bench_text_states_its_configuration_and_prints_no_content() {
         "conservative         0             62   1.0000     0.00%         0             56   1.0000     0.00%\n",
         "balanced             1             46   0.7419     9.21%         1             40   0.7143     9.21%\n",
         "aggressive           1             46   0.7419     9.21%         1             40   0.7143     9.21%\n",
+        // The median of two results is the mean of 40/56 and 1.
+        "any size                       conservative         2   1.0000    100.00%         1   1.0000    100.00%\n",
+        "any size                       balanced             2   0.8571     50.00%         1   0.7143      0.00%\n",
+        "1000 heuristic tokens or more  aggressive           0      n/a        n/a         0      n/a        n/a\n",
     ] {
         assert!(stdout.contains(row), "{row:?} missing: {stdout}");
     }

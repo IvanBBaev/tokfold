@@ -219,6 +219,10 @@ const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH it
      bytes, replaced -- the last two per encoder), the mcp__ results rolled up by server (the \
      name between mcp__ and the next __ or the end), and all three profiles side by side \
      whichever one --profile names.\n\n\
+     A distribution follows, where every result weighs the same: under each profile, the \
+     number of results, the median of tokens after over tokens before (of an even number, the \
+     mean of the middle two) and the share left unchanged, over all results and over those of \
+     1000 tokens or more, counted with --tokenizer.\n\n\
      Exit codes: 0 report printed, with every file or subdirectory that could not be read \
      counted in it; 2 a PATH that is missing, not a directory or regular file, a directory \
      that cannot be listed or in which no .jsonl file was found, a --tokenizer this build cannot count with, or a report \
@@ -2091,8 +2095,8 @@ struct BenchArgs {
 
     /// Which encoders may compete for each tool result's rendering.
     ///
-    /// The tool, class and server tables use this profile; the profile table measures
-    /// all three.
+    /// The tool, class and server tables use this profile; the profile and distribution
+    /// tables measure all three.
     #[arg(long, value_enum, default_value = "balanced")]
     profile: ProfileArg,
 

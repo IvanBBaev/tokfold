@@ -27,6 +27,13 @@ only timezone in which the release timestamps can be checked against anything.
   text or with `--json` as one line. Lines with the outcome `would_replace` have their own
   heading and are never part of that saving. An outcome or a key this build does not know
   is counted under its own name, and a line it cannot use is counted as skipped.
+- **`tokfold bench` prints how the results spread, not only their sums.** A new
+  distribution table gives, for all tools and for the `mcp__.*` matcher under each of the
+  three profiles, the number of results, the median of tokens after over tokens before and
+  the share left unchanged, over all results and over those of 1 000 tokens before or more.
+  Every result weighs the same; of an even number the median is the mean of the middle two.
+  The 1 000 is counted with `--tokenizer`, whose name the row carries. In `--json` it is
+  the new `distribution` key; every earlier key is unchanged.
 
 ## [0.0.2] - 2026-12-23
 

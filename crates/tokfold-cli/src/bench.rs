@@ -146,6 +146,29 @@
 //!   saving share are reported side by side; the classes and the tool and server
 //!   tables use the named profile. A rendering two profiles produce alike is counted
 //!   once.
+//!
+//! # How the results spread
+//!
+//! A ratio of sums weighs a result by its tokens, so a few large savings can hide that most
+//! results are left alone. The [`distribution`] table weighs every result the same. For
+//! `all tools` and for the `mcp__` row, under each of the three profiles, it gives the
+//! number of results, the median of tokens after over tokens before, and the share left
+//! unchanged, over all of them and over those of [`distribution::LARGE_TOKENS`] tokens
+//! before or more.
+//!
+//! * **The median** of an even number of results is the mean of the middle two. A set
+//!   without a result has none.
+//! * **Unchanged** means not replaced by the rule above, so it is the results less the
+//!   replaced ones. It is not a comparison of token counts: under an exact tokenizer a
+//!   replacement can hold as many tokens as the result did.
+//! * **The size** is counted with `--tokenizer`, whose name the row carries. Under the
+//!   default that is the engine's estimate, not a model's count.
+//! * **A result** is what the model above counts: a repeat of a `tool_use_id` inside one
+//!   file is dropped until the next compaction, a copy in another file is one more result,
+//!   and the tokens before are those of the text as the transcript holds it. A distribution over distinct texts, or
+//!   over input minified first, is another measurement and gives other numbers.
+
+mod distribution;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -165,6 +188,7 @@ use tokfold_mcp::tools;
 
 use crate::hook::{Budget, MIXED, Winner};
 use crate::{BenchArgs, ProfileArg};
+use distribution::Distribution;
 
 /// The most characters of an escaped name a table prints; `--json` prints it whole.
 const MAX_LABEL_CHARS: usize = 120;
@@ -569,6 +593,14 @@ impl Outcome {
         }
     }
 
+    /// The tokens after when the hook replaces the result, `None` when it leaves it alone.
+    fn replacement(self) -> Option<u64> {
+        match self {
+            Self::Replaced { rendering, .. } => Some(rendering),
+            Self::Refused(_) | Self::Passthrough | Self::NotShorter { .. } => None,
+        }
+    }
+
     /// `self` with the encoder and the rendering tokens of more texts taken in.
     fn with(self, more: Option<Winner<u8>>, tokens: u64) -> Self {
         let join = |encoder: Winner<u8>| more.map_or(encoder, |other| encoder.join(other));
@@ -747,14 +779,11 @@ struct ProfileSum {
 
 impl ProfileSum {
     fn add(&mut self, outcome: Outcome, before: u64, later: Later) {
-        let tokens = match outcome {
-            Outcome::Replaced { rendering, .. } => {
-                self.replaced = self.replaced.saturating_add(1);
-                rendering
-            }
-            Outcome::Refused(_) | Outcome::Passthrough | Outcome::NotShorter { .. } => before,
-        };
-        self.after.add(tokens, later);
+        let replacement = outcome.replacement();
+        if replacement.is_some() {
+            self.replaced = self.replaced.saturating_add(1);
+        }
+        self.after.add(replacement.unwrap_or(before), later);
     }
 
     fn merge(&mut self, other: &Self) {
@@ -848,6 +877,9 @@ struct Tally<'a> {
     tools: BTreeMap<String, Row>,
     /// The results the hook reaches, by tool: a hook-matched tool's successful ones.
     hooked: BTreeMap<String, Row>,
+    /// The results of `tools`, and those of `hooked`, one by one.
+    spread: Distribution,
+    hooked_spread: Distribution,
     usage: HashMap<String, Usage>,
     records: u64,
     sidechain: u64,
@@ -889,6 +921,8 @@ impl<'a> Tally<'a> {
             counter,
             tools: BTreeMap::new(),
             hooked: BTreeMap::new(),
+            spread: Distribution::default(),
+            hooked_spread: Distribution::default(),
             usage: HashMap::new(),
             records: 0,
             sidechain: 0,
@@ -1098,7 +1132,9 @@ impl<'a> Tally<'a> {
                 writes: requests > 0 && origin.is_none_or(|origin| self.written.insert(origin)),
             };
             add_to(&mut self.tools, &pending, later, named);
+            self.spread.add(pending.before, &pending.outcomes);
             if pending.hooked {
+                self.hooked_spread.add(pending.before, &pending.outcomes);
                 add_to(&mut self.hooked, &pending, later, named);
             }
         }
@@ -1373,6 +1409,35 @@ pub fn server_label(server: &str) -> String {
 const ALL_TOOLS: &str = "all tools";
 /// The label of the hook-matched sum.
 const HOOK_MATCHED: &str = "mcp__.* (hook matcher)";
+/// What one result of the distribution is, as both report forms state it.
+const RESULT: &str = "one main-chain tool_result block with text, counted as the transcript holds it (not \
+                      minified first); a repeat of its id in one file before the next \
+                      compaction is dropped, a copy in another file counts again, and equal \
+                      texts under different ids are separate results";
+
+/// The two sums under each of the three profiles, as the `profiles` array.
+fn profiles_json(bill: &Bill, total: &Row, hooked: &Row) -> Value {
+    let profiles = PROFILES
+        .iter()
+        .map(|&profile| {
+            let side = |row: &Row| {
+                let at = row.profiles.get(profile);
+                Object::new()
+                    .set("replaced", int(at.replaced))
+                    .set("tokensAfter", int(at.after.total))
+                    .set("ratio", Value::Float(row.ratio(profile)))
+                    .set("savingShare", opt_float(bill.saving_share(row, profile)))
+                    .build()
+            };
+            Object::new()
+                .set("profile", Value::string(profile_name(profile)))
+                .set("total", side(total))
+                .set("hookMatched", side(hooked))
+                .build()
+        })
+        .collect();
+    Value::Array(profiles)
+}
 
 impl Report<'_> {
     fn tokenizer(&self) -> &'static str {
@@ -1424,25 +1489,6 @@ impl Report<'_> {
                 )
             })
             .collect();
-        let profiles = PROFILES
-            .iter()
-            .map(|&profile| {
-                let side = |row: &Row| {
-                    let at = row.profiles.get(profile);
-                    Object::new()
-                        .set("replaced", int(at.replaced))
-                        .set("tokensAfter", int(at.after.total))
-                        .set("ratio", Value::Float(row.ratio(profile)))
-                        .set("savingShare", opt_float(bill.saving_share(row, profile)))
-                        .build()
-                };
-                Object::new()
-                    .set("profile", Value::string(profile_name(profile)))
-                    .set("total", side(&total))
-                    .set("hookMatched", side(&hooked))
-                    .build()
-            })
-            .collect();
         let value = Object::new()
             .set("tokenizer", Value::string(self.tokenizer()))
             .set("tokenizerId", Value::Int(i64::from(self.tokenizer_id)))
@@ -1490,7 +1536,16 @@ impl Report<'_> {
                     )
                     .build(),
             )
-            .set("profiles", Value::Array(profiles))
+            .set("profiles", profiles_json(&bill, &total, &hooked))
+            .set(
+                "distribution",
+                distribution::json(
+                    self.tokenizer(),
+                    RESULT,
+                    &self.tally.spread,
+                    &self.tally.hooked_spread,
+                ),
+            )
             .build();
         format!("{value}\n")
     }
@@ -1512,6 +1567,14 @@ impl Report<'_> {
         self.text_bill(&mut out, &bill, &total, &hooked)?;
         writeln!(out)?;
         self.text_profiles(&mut out, &bill, &total, &hooked)?;
+        writeln!(out)?;
+        distribution::text(
+            &mut out,
+            self.tokenizer(),
+            RESULT,
+            &self.tally.spread,
+            &self.tally.hooked_spread,
+        )?;
         Ok(out)
     }
 
@@ -2597,6 +2660,51 @@ mod tests {
             ["1", &before, "100.00%", "-", "0", "0", "n/a", "-"],
             "{row}"
         );
+    }
+
+    /// The distribution holds the results of the two sums, for every profile: as many, and
+    /// unchanged where the sums' are not replaced. A repeat in one file is in neither, a
+    /// copy in another file and a failed MCP call are where the sums have them.
+    #[test]
+    fn the_distribution_covers_the_results_of_the_sums() {
+        let compressors = compressors();
+        let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        let refs = repeated();
+        let failed = result("t4", TABLE).replacen(
+            r#""type":"tool_result","#,
+            r#""type":"tool_result","is_error":true,"#,
+            1,
+        );
+        let lines = [
+            assistant("r1", Some(("t1", "mcp__a__x"))),
+            result("t1", TABLE),
+            result("t1", TABLE), // a repeat
+            assistant("r2", Some(("t2", "mcp__a__y"))),
+            result("t2", &refs),
+            assistant("r3", Some(("t3", "Bash"))),
+            result("t3", "plain text, not JSON"),
+            assistant("r4", Some(("t4", "mcp__a__x"))),
+            failed,
+        ];
+        feed(&mut tally, &lines);
+        feed(&mut tally, &lines); // a copy in another file
+        for (rows, spread, results) in [
+            (&tally.tools, &tally.spread, 8),
+            (&tally.hooked, &tally.hooked_spread, 4),
+        ] {
+            let sum = sum(rows);
+            assert_eq!(sum.results, results);
+            for profile in super::PROFILES {
+                let at = spread.spread(profile, 0);
+                let replaced = sum.profiles.get(profile).replaced;
+                assert_eq!((at.results, at.unchanged), (results, results - replaced));
+            }
+        }
+        // Half of the hook's side is replaced by `balanced`: the mean of 1 and the ratio.
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = rendering_tokens(TABLE) as f64 / est(TABLE) as f64;
+        let median = tally.hooked_spread.spread(ProfileArg::Balanced, 0).median;
+        assert!((median.unwrap() - f64::midpoint(ratio, 1.0)).abs() < 1e-12);
     }
 
     #[test]

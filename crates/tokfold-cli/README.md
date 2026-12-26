@@ -148,8 +148,8 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   prices the results against the bill the transcripts record: each request's usage is
   taken once over the whole run (`requestId`, else `message.id`), so an exact copy of a
   transcript adds results and no cost, and a resumed session that went on is charged only
-  cache reads for the results its parent's requests already wrote), cache writes, reads,
-  input and output
+  cache reads for the results its parent's requests already wrote. Five-minute and
+  one-hour cache writes, cache reads, input and output
   are weighted 1.25 / 2 / 0.10 / 1 / 5 in base-input units, and a result written once
   and re-read on each later request until the next compaction costs `W + 0.10 × (N −
   1)` per token, where `W` is the bill's blended write multiplier and `N` the number
@@ -169,7 +169,17 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   and saving share, whichever profile `--profile` names; a rendering two profiles
   produce alike is counted once. In `--json` these are the `classes` key of every
   tool row and of `total` and `hookMatched`, and the `servers` and `profiles` arrays;
-  every earlier key is unchanged. `--tokenizer` takes the same
+  every earlier key is unchanged. A distribution comes last, in which every result weighs
+  the same whatever its size: for all tools and for the `mcp__.*` matcher, under each
+  profile, the number of results, the median of tokens after over tokens before, and the
+  share left unchanged (not replaced), over all results and over those of 1 000 tokens
+  before or more. The median of an even number of results is the mean of the middle two;
+  without a result it is `n/a`, `null` in `--json`. The 1 000 is counted with
+  `--tokenizer`, whose name the row carries: `heuristic` is the engine's estimate, not a
+  model's count. A result is what the tables above count, one `tool_result` block as the
+  transcript holds it, so a copy in another file is one more result, and the numbers are
+  not those of a distribution over distinct texts or over minified input. In `--json` it
+  is the `distribution` object. `--tokenizer` takes the same
   values as for `stats` and is reporting only; `cl100k`/`o200k` need the `tiktoken`
   feature and are refused with exit `2` otherwise, before `PATH` is read. Every number
   is printed beside its tokenizer and profile. `--json` prints the report as one line.
