@@ -42,7 +42,8 @@
 //!   transcripts: per tool, per result class, per MCP server and per profile, and as
 //!   a share of the bill those transcripts record. It reads only, writes nothing but
 //!   its report, and prints aggregates and tool and server names, never content; see
-//!   the `bench` module.
+//!   the `bench` module. With `--payloads` it measures a directory of saved results
+//!   instead, one per `.json` file, and prints aggregates alone.
 //! * `report` — sum the lines `hook --log` wrote: per outcome, per tool and per MCP
 //!   server, with the bytes and tokens the replaced results saved. It reads that one
 //!   file and prints names and numbers; see the `report` module.
@@ -156,7 +157,8 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
      stream, takes no --input, and never exits 3. So is `hook`: it reads one Claude \
      Code hook event and, run as a hook with arguments it accepts, always exits 0. And \
      so is `bench`: it reads the \
-     Claude Code transcripts under PATH, takes no --input and no standard input, and \
+     Claude Code transcripts (with --payloads, the saved tool results) under PATH, takes \
+     no --input and no standard input, and \
      writes nothing but its report. And so is `report`: it reads the log file LOG, on the \
      same terms.\n\n",
     exit_codes!()
@@ -196,7 +198,7 @@ const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard inp
      REGEX installs it for the tools REGEX selects instead of every MCP tool.";
 
 /// The contract for `bench`, which reads a tree of transcripts rather than one input.
-const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH itself, when it \
+const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files under PATH (or PATH itself, when it \
      is a regular file) as Claude Code transcripts, and nothing else: no standard input, no \
      network, no file written. Symbolic links and special files inside the tree are skipped \
      and counted, never opened, and each file is read only up to the length it had when it \
@@ -223,10 +225,18 @@ const BENCH_HELP: &str = "Reads the regular *.jsonl files under PATH (or PATH it
      number of results, the median of tokens after over tokens before (of an even number, the \
      mean of the middle two) and the share left unchanged, over all results and over those of \
      1000 tokens or more, counted with --tokenizer.\n\n\
+     With --payloads, PATH holds saved tool results instead: every regular file whose name \
+     ends in .json (or PATH itself, when it is a regular file) is one result, its bytes taken \
+     as found, judged by the same rule. The same entries are skipped, and the same limits on \
+     reading hold. An empty file is counted apart and is no result; a file that is not UTF-8, \
+     or that the engine refuses, is a result left unchanged. Files with equal bytes are \
+     separate results. The report is the three profiles side by side and the distribution; a \
+     file records no request and no tool name, so it holds no bill, no tool or server rows and \
+     no hook matcher column, and --json leaves their keys out. No file name is printed.\n\n\
      Exit codes: 0 report printed, with every file or subdirectory that could not be read \
      counted in it; 2 a PATH that is missing, not a directory or regular file, a directory \
-     that cannot be listed or in which no .jsonl file was found, a --tokenizer this build cannot count with, or a report \
-     that cannot be written.";
+     that cannot be listed or in which no .jsonl file (with --payloads, no .json file) was \
+     found, a --tokenizer this build cannot count with, or a report that cannot be written.";
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -2076,7 +2086,8 @@ enum Command {
     Hook(HookArgs),
     /// Measure what tokfold would save on the Claude Code transcripts under PATH, per tool,
     /// per result class, per MCP server and per profile, and as a share of their bill.
-    /// Reads only; prints aggregates and tool and server names, never content.
+    /// Reads only; prints aggregates and tool and server names, never content. With
+    /// --payloads, measure a directory of saved tool results instead.
     #[command(after_help = BENCH_HELP)]
     Bench(BenchArgs),
     /// Sum the log that `tokfold hook --log` writes: lines per outcome, per tool and per
@@ -2089,9 +2100,16 @@ enum Command {
 #[derive(Debug, Args)]
 struct BenchArgs {
     /// A directory of Claude Code transcripts (searched recursively for *.jsonl), or one
-    /// transcript file.
+    /// transcript file; with --payloads, of saved tool results (*.json), or one of them.
     #[arg(value_name = "PATH")]
     path: PathBuf,
+
+    /// Read PATH as saved tool results, one per *.json file, instead of transcripts.
+    ///
+    /// The report is then the profile and distribution tables alone: a file records no
+    /// request and no tool name.
+    #[arg(long)]
+    payloads: bool,
 
     /// Which encoders may compete for each tool result's rendering.
     ///

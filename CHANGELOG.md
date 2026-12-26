@@ -40,6 +40,13 @@ only timezone in which the release timestamps can be checked against anything.
   Every result weighs the same; of an even number the median is the mean of the middle two.
   The 1 000 is counted with `--tokenizer`, whose name the row carries. In `--json` it is
   the new `distribution` key; every earlier key is unchanged.
+- **`tokfold bench --payloads <PATH>` measures saved tool results.** Every regular file
+  under `PATH` whose name ends in `.json` is one result, its bytes as found, judged by the
+  rule a transcript result is judged by. The report is the profile table and the
+  distribution; there is no bill, tool or server row, and in `--json` those keys are
+  absent, `mode` is `"payloads"` and `emptyFiles` counts the empty files, which are no
+  result. A file the engine refuses is a result left unchanged. File names are not
+  printed. Without the flag the output is unchanged.
 
 ### Documentation
 

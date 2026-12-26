@@ -11,8 +11,7 @@ use std::fmt::{self, Write as _};
 use tokfold_mcp::json::{Object, Value};
 
 use super::{
-    ALL_TOOLS, HOOK_MATCHED, Outcome, PROFILES, PerProfile, fraction, int, opt_float, percent,
-    profile_name, to_u64,
+    Outcome, PROFILES, PerProfile, fraction, int, opt_float, percent, profile_name, to_u64,
 };
 use crate::ProfileArg;
 
@@ -39,6 +38,14 @@ struct Judged {
 #[derive(Debug, Default)]
 pub(super) struct Distribution {
     results: Vec<Judged>,
+}
+
+/// One set of results in the table: a group of columns in the text, a key in the JSON.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Side<'a> {
+    pub(super) key: &'static str,
+    pub(super) label: &'static str,
+    pub(super) results: &'a Distribution,
 }
 
 /// What a [`Distribution`] says of one profile, over all its results or the large ones.
@@ -131,19 +138,16 @@ fn median(values: &mut [f64]) -> Option<f64> {
 }
 
 /// The table as a JSON object. `result` says what one result of these sets is.
-pub(super) fn json(
-    tokenizer: &str,
-    result: &str,
-    all: &Distribution,
-    hooked: &Distribution,
-) -> Value {
+pub(super) fn json(tokenizer: &str, result: &str, sides: &[Side<'_>]) -> Value {
     let profiles = PROFILES
         .iter()
         .map(|&profile| {
-            Object::new()
-                .set("profile", Value::string(profile_name(profile)))
-                .set("total", all.json(profile))
-                .set("hookMatched", hooked.json(profile))
+            let row = Object::new().set("profile", Value::string(profile_name(profile)));
+            sides
+                .iter()
+                .fold(row, |row, side| {
+                    row.set(side.key, side.results.json(profile))
+                })
                 .build()
         })
         .collect();
@@ -167,19 +171,18 @@ pub(super) fn text(
     out: &mut String,
     tokenizer: &str,
     result: &str,
-    all: &Distribution,
-    hooked: &Distribution,
+    sides: &[Side<'_>],
 ) -> fmt::Result {
     // results, median, unchanged: 8 + 2 + 7 + 2 + 9.
     const GROUP: usize = 28;
-    let sizes = [
+    let floors = [
         ("any size".to_owned(), 0),
         (
             format!("{LARGE_TOKENS} {tokenizer} tokens or more"),
             LARGE_TOKENS,
         ),
     ];
-    let w = sizes
+    let w = floors
         .iter()
         .map(|(label, _)| label.len())
         .max()
@@ -197,25 +200,24 @@ pub(super) fn text(
     writeln!(out, "result:    {result}")?;
     writeln!(out, "median:    {MEDIAN}")?;
     writeln!(out, "unchanged: {UNCHANGED}")?;
-    writeln!(
-        out,
-        "{:<w$}  {:<p$}  {ALL_TOOLS:<GROUP$}  {HOOK_MATCHED}",
-        "", ""
-    )?;
-    writeln!(
-        out,
-        "{:<w$}  {:<p$}  {:>8}  {:>7}  {:>9}  {:>8}  {:>7}  {:>9}",
-        "size", "profile", "results", "median", "unchanged", "results", "median", "unchanged"
-    )?;
-    for (label, at_least) in &sizes {
+    let line = |out: &mut String, size: &str, profile: &str, cells: &[String]| {
+        let row = format!("{size:<w$}  {profile:<p$}  {}", cells.join("  "));
+        writeln!(out, "{}", row.trim_end())
+    };
+    let labels: Vec<String> = sides
+        .iter()
+        .map(|side| format!("{:<GROUP$}", side.label))
+        .collect();
+    line(out, "", "", &labels)?;
+    let columns = format!("{:>8}  {:>7}  {:>9}", "results", "median", "unchanged");
+    line(out, "size", "profile", &vec![columns; sides.len()])?;
+    for (label, at_least) in &floors {
         for profile in PROFILES {
-            writeln!(
-                out,
-                "{label:<w$}  {:<p$}  {}  {}",
-                profile_name(profile),
-                all.spread(profile, *at_least).cells(),
-                hooked.spread(profile, *at_least).cells()
-            )?;
+            let cells: Vec<String> = sides
+                .iter()
+                .map(|side| side.results.spread(profile, *at_least).cells())
+                .collect();
+            line(out, label, &profile_name(profile), &cells)?;
         }
     }
     Ok(())
@@ -225,7 +227,7 @@ pub(super) fn text(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{Distribution, LARGE_TOKENS, Spread, json, median, text};
+    use super::{Distribution, LARGE_TOKENS, Side, Spread, json, median, text};
     use crate::ProfileArg;
     use crate::bench::{Outcome, PerProfile, Refusal, Winner};
 
@@ -315,8 +317,14 @@ mod tests {
             }
         );
         all.add(4, &outcomes(Some(3), None));
+        let side = |key, results| Side {
+            key,
+            label: "a set",
+            results,
+        };
+        let sides = [side("some", &all), side("none", &none)];
         let mut out = String::new();
-        text(&mut out, "o200k", "one test value", &all, &none).unwrap();
+        text(&mut out, "o200k", "one test value", &sides).unwrap();
         assert!(out.contains("\nresult:    one test value\n"), "{out}");
         for row in [
             "any size                   balanced             1   0.7500      0.00%         0      n/a        n/a\n",
@@ -324,12 +332,14 @@ mod tests {
         ] {
             assert!(out.contains(row), "{row:?} missing: {out}");
         }
-        let json = json("o200k", "one test value", &all, &none).to_string();
+        let json = json("o200k", "one test value", &sides).to_string();
         assert!(
             json.contains(
                 r#""large":{"results":0,"medianRatio":null,"unchanged":0,"unchangedShare":null}"#
             ),
             "{json}"
         );
+        assert!(json.contains(r#""profile":"balanced","some":{"#), "{json}");
+        assert!(json.contains(r#","none":{"allSizes":{"#), "{json}");
     }
 }

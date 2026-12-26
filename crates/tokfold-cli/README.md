@@ -183,6 +183,19 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   values as for `stats` and is reporting only; `cl100k`/`o200k` need the `tiktoken`
   feature and are refused with exit `2` otherwise, before `PATH` is read. Every number
   is printed beside its tokenizer and profile. `--json` prints the report as one line.
+- `tokfold bench --payloads <PATH>` — the same measurement on saved tool results instead
+  of transcripts. Every regular file under `PATH` whose name ends in `.json` is one result
+  with one text, the file's bytes as found: not minified first, and files with equal bytes
+  are separate results. A `PATH` that is itself a file is read whatever its name. The
+  report is the table of the three profiles and the distribution, over all files; a file
+  records no request and no tool name, so there is no bill, no tool or server row and no
+  `mcp__.*` sum. An empty file is no result and is counted apart. A file the engine
+  refuses is a result left unchanged, counted by reason; one that is not UTF-8 is among
+  them, its tokens before counted on the text with each invalid sequence replaced by
+  U+FFFD. Links and special files are skipped and counted, an unreadable file is counted,
+  and no file name is printed. In `--json`, `mode` is `"payloads"` and `emptyFiles` is
+  new; the keys that have no meaning here are absent, and the others mean what they mean
+  without the flag. No `.json` file under `PATH` is exit `2`.
   It reads only: no standard input, no network, no file written. Symbolic links and
   special files inside the tree are skipped and counted, never opened. It prints
   aggregates and tool and server names, never a result, a message or a path inside the

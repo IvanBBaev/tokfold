@@ -7188,3 +7188,239 @@ fn an_archive_in_a_read_only_directory_is_rewritten_in_place() {
     assert_eq!(String::from_utf8_lossy(&create.stdout), "");
     assert_eq!(names_in(&store), ["a.tkfd"]);
 }
+
+/// A directory of payloads for `bench --payloads`: two equal files an encoder shortens,
+/// one passthrough wins, one that is not JSON, one that is not UTF-8, an empty one, and
+/// two files the mode must ignore because of their names. Every name holds `canary`.
+fn payloads_dir(name: &str) -> PathBuf {
+    let dir = scratch_dir(name);
+    fs::create_dir_all(dir.join("canary-sub")).expect("create the subdirectory");
+    for (file, bytes) in [
+        ("canary-table.json", COMPRESSIBLE_JSON),
+        ("canary-sub/canary-copy.json", COMPRESSIBLE_JSON),
+        ("canary-small.json", b"[1]".as_slice()),
+        ("canary-prose.json", b"no such object".as_slice()),
+        ("canary-latin.json", b"[\"caf\xe9\"]".as_slice()),
+        ("canary-empty.json", b"".as_slice()),
+        ("canary-lines.jsonl", COMPRESSIBLE_JSON),
+        ("canary-notes.txt", COMPRESSIBLE_JSON),
+    ] {
+        fs::write(dir.join(file), bytes).expect("write a payload");
+    }
+    dir
+}
+
+/// `bench --payloads --json`: each non-empty `*.json` file is one result, judged by the
+/// transcript mode's rule, and the keys of a transcript report that mean nothing here are
+/// absent. The five results are listed one by one, so each number is a sum of theirs.
+#[test]
+fn bench_payloads_reports_one_result_per_file() {
+    use tokfold_core::{HeuristicEstimator, TokenEstimator as _};
+    use tokfold_mcp::json::{self, Value};
+
+    let dir = payloads_dir("bench_payloads_json");
+    let out = run_bench(&["--payloads", "--json", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).expect("utf-8");
+    assert!(!stdout.contains("canary"), "{stdout}");
+    let report = json::parse(stdout.trim_end()).expect("JSON");
+    let Value::Object(fields) = &report else {
+        panic!("not an object: {stdout}");
+    };
+    let keys: Vec<&str> = fields.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "mode",
+            "tokenizer",
+            "tokenizerId",
+            "profile",
+            "files",
+            "skippedEntries",
+            "unreadable",
+            "emptyFiles",
+            "total",
+            "profiles",
+            "distribution"
+        ]
+    );
+    for absent in ["hookMatched", "savingShare"] {
+        assert!(!stdout.contains(absent), "{absent}: {stdout}");
+    }
+    assert_eq!(report.get("mode").and_then(Value::as_str), Some("payloads"));
+
+    let int = |value: &Value, path: &[&str]| {
+        path.iter()
+            .try_fold(value, |value, key| value.get(key))
+            .and_then(Value::as_i64)
+    };
+    assert_eq!(int(&report, &["files"]), Some(6));
+    assert_eq!(int(&report, &["emptyFiles"]), Some(1));
+    assert_eq!(int(&report, &["unreadable"]), Some(0));
+
+    let tokens = |text: &str| i64::try_from(HeuristicEstimator.estimate(text)).expect("fits");
+    let table = std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8");
+    let rest = tokens("[1]") + tokens("no such object") + tokens("[\"caf\u{fffd}\"]");
+    assert_eq!(tokens(table), 56);
+    let total = |path: &[&str]| int(report.get("total").expect("total"), path);
+    assert_eq!(total(&["results"]), Some(5));
+    assert_eq!(total(&["replaced"]), Some(2));
+    assert_eq!(total(&["tokensBefore"]), Some(2 * 56 + rest));
+    assert_eq!(total(&["tokensAfter"]), Some(2 * 40 + rest));
+    for (class, results) in [
+        ("notJson", 1),
+        ("tooLarge", 0),
+        ("tooDeep", 0),
+        ("refusedOther", 1),
+        ("passthrough", 1),
+        ("notShorter", 0),
+        ("replaced", 2),
+    ] {
+        assert_eq!(
+            total(&["classes", class, "results"]),
+            Some(results),
+            "{class}"
+        );
+    }
+
+    let array = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .expect("an array")
+            .to_vec()
+    };
+    let profiles = array(&report, "profiles");
+    let spreads = array(
+        report.get("distribution").expect("distribution"),
+        "profiles",
+    );
+    assert_eq!((profiles.len(), spreads.len()), (3, 3));
+    for ((profile, spread), (name, replaced)) in
+        profiles
+            .iter()
+            .zip(&spreads)
+            .zip([("conservative", 0), ("balanced", 2), ("aggressive", 2)])
+    {
+        for row in [profile, spread] {
+            assert_eq!(row.get("profile").and_then(Value::as_str), Some(name));
+        }
+        assert_eq!(int(profile, &["total", "replaced"]), Some(replaced));
+        assert_eq!(
+            int(profile, &["total", "tokensAfter"]),
+            Some(2 * 56 + rest - replaced * 16)
+        );
+        assert_eq!(int(spread, &["total", "allSizes", "results"]), Some(5));
+        assert_eq!(
+            int(spread, &["total", "allSizes", "unchanged"]),
+            Some(5 - replaced)
+        );
+        assert_eq!(int(spread, &["total", "large", "results"]), Some(0));
+    }
+}
+
+/// The text form of the same report: what a result is, what is left out and why, and the
+/// two tables with one group of columns.
+#[test]
+fn bench_payloads_text_says_what_a_result_is_and_what_is_left_out() {
+    let dir = payloads_dir("bench_payloads_text");
+    let out = run_bench(&["--payloads", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    for line in [
+        "tokfold bench --payloads: saved tool results, one per file",
+        "tokenizer: heuristic (id 0) -- the engine's own estimate, not a real tokenizer",
+        "left out:  the bill, the tools, the servers and the hook matcher; a file records no \
+         request and no tool name",
+        "read:      6 files, 1 empty (no result), 0 entries skipped (links, special files), 0 \
+         unreadable",
+        "refused:   2 by the engine under profile balanced, so unchanged: 1 not JSON, 0 over \
+         the size limit, 0 nested too deep, 1 for another reason (not UTF-8)",
+        "result:    one file that is not empty, its bytes counted as found (not minified \
+         first); files with equal bytes are separate results",
+        "profile       replaced   tokens after    ratio",
+        "size                           profile        results   median  unchanged",
+        "any size                       conservative         5   1.0000    100.00%",
+        "any size                       balanced             5   1.0000     60.00%",
+        "1000 heuristic tokens or more  balanced             0      n/a        n/a",
+    ] {
+        assert!(text.lines().any(|got| got == line), "{line:?}: {text}");
+    }
+    assert!(text.lines().all(|line| line == line.trim_end()), "{text}");
+    for absent in ["canary", "mcp__", "tools:", "saving"] {
+        assert!(!text.contains(absent), "{absent}: {text}");
+    }
+}
+
+/// A regular file named as `PATH` is one payload whatever its name, and a transcript read
+/// that way is one result too: the mode, not the file, decides.
+#[test]
+fn bench_payloads_reads_a_named_file_whatever_its_name() {
+    let dir = payloads_dir("bench_payloads_file");
+    let out = run_bench(&["--payloads", path_str(&dir.join("canary-notes.txt"))]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    assert!(
+        text.contains("\nresults:   1, 56 tokens before\n"),
+        "{text}"
+    );
+    assert!(!text.contains("canary"), "{text}");
+}
+
+/// Without a payload the mode exits `2` naming `PATH` alone, on a tree the transcript mode
+/// accepts, and a tree of empty files is a report of no results rather than an error.
+#[test]
+fn bench_payloads_refuses_a_tree_without_payloads() {
+    let dir = bench_dir("bench_payloads_none");
+    let out = run_bench(&["--payloads", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!("tokfold: no .json payload under {}\n", dir.display())
+    );
+
+    fs::write(dir.join("empty.json"), "").expect("write an empty payload");
+    let out = run_bench(&["--payloads", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    assert!(text.contains("\nresults:   0, 0 tokens before\n"), "{text}");
+}
+
+/// The walk is the transcript mode's: a FIFO and a link are skipped and counted, never
+/// opened, and a file that cannot be opened is counted without its name.
+#[cfg(unix)]
+#[test]
+fn bench_payloads_skips_what_is_not_a_regular_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = scratch_dir("bench_payloads_fifo");
+    let outside = scratch_dir("bench_payloads_outside");
+    fs::write(dir.join("a.json"), COMPRESSIBLE_JSON).expect("write a payload");
+    fs::write(outside.join("b.json"), COMPRESSIBLE_JSON).expect("write a payload");
+    std::os::unix::fs::symlink(outside.join("b.json"), dir.join("link.json")).expect("link");
+    std::os::unix::fs::symlink(&outside, dir.join("linked-dir")).expect("link a directory");
+    let made = Command::new("mkfifo")
+        .arg(path_str(&dir.join("pipe.json")))
+        .status()
+        .is_ok_and(|status| status.success());
+    let secret = dir.join("canary.json");
+    fs::write(&secret, "[]").expect("write the unreadable payload");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).expect("chmod");
+    // A user who reads past the mode bits (root) measures this file instead.
+    let unreadable = u8::from(fs::File::open(&secret).is_err());
+
+    let out = run_bench(&["--payloads", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    let skipped = 2 + u8::from(made);
+    let read = format!(
+        "\nread:      2 files, 0 empty (no result), {skipped} entries skipped (links, special \
+         files), {unreadable} unreadable\nresults:   {}, ",
+        2 - unreadable
+    );
+    assert!(text.contains(&read), "{read:?}: {text}");
+    assert!(!text.contains("canary"), "{text}");
+}

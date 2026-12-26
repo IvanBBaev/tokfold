@@ -182,6 +182,10 @@ or a tool get back what was really there.
   profile they were measured with, and the name of each tool measured and of each MCP
   server cut from those names. It keeps no
   result, no message and no path after the line is counted, and prints none of them.
+  With `--payloads` (`crates/tokfold-cli/src/bench/payloads.rs`) `PATH` holds saved tool
+  results instead: every regular `*.json` file under it is read whole, up to the same
+  length, and measured as one result. That report has no price, no tool and no server,
+  and prints no text from the files and no file name.
 - **Trust boundary.** The invoking user is trusted for `PATH`. The transcripts'
   *content* is not: it is tool output and conversation (A1), and a tool name is text a
   transcript supplies, so the text report escapes it and the server name cut from it
@@ -190,7 +194,7 @@ or a tool get back what was really there.
   `a_long_name_is_cut_in_the_tables`). The JSON form escapes it as any JSON string.
 - **What it walks.** Directories are listed; symbolic links and special files inside
   the tree are counted as skipped and never opened, and a file is checked again after
-  its open, so a FIFO named `*.jsonl` does not block the walk. A root that is neither a
+  its open, so a FIFO named `*.jsonl`, or `*.json` under `--payloads`, does not block the walk. A root that is neither a
   directory nor a regular file is refused before it is opened. One window is left: a
   regular file replaced by a FIFO between the type check and the open blocks that open.
   The rustdoc of `bench.rs` names it; nothing closes it.
@@ -233,7 +237,7 @@ or a tool get back what was really there.
 | **The rendering's meaning** | The model acts on the rendering. A rendering that reads differently from the original misleads the agent, even if the archive is intact. |
 | **Availability of the host** | tokfold runs inside, or next to, an agent. A crash, a hang or a runaway allocation takes the agent's tool path down with it. |
 | **Files at the `--archive` path** | `compress` overwrites that path, and can delete it (see *Archive path handling*). |
-| **The file standard output is redirected to** | All seven subcommands write there: `expand` the original bytes verbatim (with `--rendering`, the JSON the rendering describes, which is not the original bytes: see `crates/tokfold-cli/README.md`), `compress` the rendering, `mcp` its JSON-RPC replies, `hook` one JSON line carrying the rendering of the tool result it replaced (or nothing, when it leaves the result alone or runs under `--dry-run`), and `stats` a report whose eight lines carry six numbers and a name-with-id for the encoder and the tokenizer (`format_stats` in `crates/tokfold-cli/src/main.rs`) and, with `--tokenizer cl100k|o200k`, four more carrying three numbers and the exact tokenizer's name-with-id (`format_exact_counts`); or with `--json` one line holding the same numbers plus the minimum-saving bar and the fidelity (`format_stats_json`, the MCP `stats` object, followed by the four exact counts under `--tokenizer cl100k|o200k`); with `--explain` a `min saving:` row and one row per encoder the profile offered, each an encoder's name-with-id, a fixed verdict word and at most two numbers (`format_candidates`), or under `--json` the same as a `candidates` array (`candidate_value`) — the one of the seven that puts nothing from the input there; `bench` counts, token sums, ratios and shares beside their tokenizer and profile, in aligned text or with `--json` in one line (`Report` in `crates/tokfold-cli/src/bench.rs`), whose only text from its input is the name of each tool it measured and the MCP server name cut from each `mcp__` one, both escaped in the text form; and `report` counts and sums (`Tally` in `crates/tokfold-cli/src/report.rs`), whose only text from its input is the tool names, the server names cut from them, the outcomes and the keys it does not know, escaped in the text form. `--help` and `--version` land there too, through clap's printer or `write_stdout` depending on the stream (`parse_failure` in the same file). The CLI does not name that file and does not set its mode (see *Archive path handling*). Until 2026-10-14 this row named three of the four subcommands, omitting the only one whose output is content-free. |
+| **The file standard output is redirected to** | All seven subcommands write there: `expand` the original bytes verbatim (with `--rendering`, the JSON the rendering describes, which is not the original bytes: see `crates/tokfold-cli/README.md`), `compress` the rendering, `mcp` its JSON-RPC replies, `hook` one JSON line carrying the rendering of the tool result it replaced (or nothing, when it leaves the result alone or runs under `--dry-run`), and `stats` a report whose eight lines carry six numbers and a name-with-id for the encoder and the tokenizer (`format_stats` in `crates/tokfold-cli/src/main.rs`) and, with `--tokenizer cl100k|o200k`, four more carrying three numbers and the exact tokenizer's name-with-id (`format_exact_counts`); or with `--json` one line holding the same numbers plus the minimum-saving bar and the fidelity (`format_stats_json`, the MCP `stats` object, followed by the four exact counts under `--tokenizer cl100k|o200k`); with `--explain` a `min saving:` row and one row per encoder the profile offered, each an encoder's name-with-id, a fixed verdict word and at most two numbers (`format_candidates`), or under `--json` the same as a `candidates` array (`candidate_value`) — the one of the seven that puts nothing from the input there; `bench` counts, token sums, ratios and shares beside their tokenizer and profile, in aligned text or with `--json` in one line (`Report` in `crates/tokfold-cli/src/bench.rs`), whose only text from its input is the name of each tool it measured and the MCP server name cut from each `mcp__` one, both escaped in the text form (with `--payloads` it prints no text from its input); and `report` counts and sums (`Tally` in `crates/tokfold-cli/src/report.rs`), whose only text from its input is the tool names, the server names cut from them, the outcomes and the keys it does not know, escaped in the text form. `--help` and `--version` land there too, through clap's printer or `write_stdout` depending on the stream (`parse_failure` in the same file). The CLI does not name that file and does not set its mode (see *Archive path handling*). Until 2026-10-14 this row named three of the four subcommands, omitting the only one whose output is content-free. |
 
 ## Attacker capabilities considered
 
@@ -396,7 +400,8 @@ take the flag — `compress`, `expand` and `stats`, while `mcp` takes no argumen
 a symlink there is followed exactly as one at the archive path is. `report` opens its
 `LOG` read-only and follows a symlink there too (`read_log` in
 `crates/tokfold-cli/src/report.rs`). `bench` opens
-files it was not given by name: every regular `*.jsonl` file under its `PATH`,
+files it was not given by name: every regular `*.jsonl` file under its `PATH`, or
+with `--payloads` every regular `*.json` file,
 read-only, never a symlink or special file inside the tree (`collect` in
 `crates/tokfold-cli/src/bench.rs`). Until 2026-10-14
 the sentence this section opens with said "opens by name", and that wording was itself

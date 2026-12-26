@@ -12,7 +12,9 @@
 //! # What it reads, and what it prints
 //!
 //! It reads the regular `*.jsonl` files under the path it is given and nothing else:
-//! no standard input, no network, no file written. It prints aggregates — counts, token
+//! no standard input, no network, no file written. (`--payloads` reads the `*.json` files
+//! instead, by the same walk; [`payloads`] documents that mode, and the rest of this page
+//! is about transcripts.) It prints aggregates — counts, token
 //! sums, ratios, shares — and the names of the tools whose results it measured, which
 //! come from the transcripts. It never prints a tool result, a message, a path inside
 //! the tree, or any other content. A tool name is untrusted text, so the text report
@@ -126,8 +128,8 @@
 //!
 //! * **Classes.** Under the named profile every result falls in exactly one class: the
 //!   engine refused it — not JSON or JSON Lines, over the input size limit, nested too
-//!   deep, or (a variant no `str` input reaches, kept so a future refusal is not
-//!   miscounted) another reason; it accepted it and passthrough won; an encoder won but
+//!   deep, or another reason (none today: the engine's fourth error is for bytes that are
+//!   not UTF-8, and a transcript's text is a `str`); it accepted it and passthrough won; an encoder won but
 //!   its rendering is not shorter in bytes, so the hook would leave the result alone;
 //!   or it was replaced. The last two are split by encoder, and carry the renderings'
 //!   tokens beside the results'. A result of several texts is in the class of the text
@@ -169,6 +171,7 @@
 //!   over input minified first, is another measurement and gives other numbers.
 
 mod distribution;
+mod payloads;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -188,7 +191,7 @@ use tokfold_mcp::tools;
 
 use crate::hook::{Budget, MIXED, Winner};
 use crate::{BenchArgs, ProfileArg};
-use distribution::Distribution;
+use distribution::{Distribution, Side};
 
 /// The most characters of an escaped name a table prints; `--json` prints it whole.
 const MAX_LABEL_CHARS: usize = 120;
@@ -236,22 +239,19 @@ pub struct Multipliers {
 /// `tiktoken` feature refuses `cl100k` and `o200k` with exit `2` exactly as `stats`
 /// does. A path that is neither a directory nor a regular file, a root directory that
 /// cannot be listed, and a tree with no `*.jsonl` file in it also exit `2`. A file or
-/// subdirectory that cannot be read is counted in the report, not fatal.
+/// subdirectory that cannot be read is counted in the report, not fatal. With
+/// `--payloads` the same holds of `.json` files; see [`payloads`].
 pub fn run(args: &BenchArgs) -> Result<ExitCode> {
     let counter: Box<dyn TokenEstimator> =
         crate::exact_tokenizer(args.tokenizer)?.unwrap_or_else(|| Box::new(HeuristicEstimator));
-    let mut walk = collect(&args.path)?;
-    ensure!(
-        !walk.files.is_empty(),
-        "no .jsonl transcript under {}{}",
-        args.path.display(),
-        match walk.unreadable {
-            0 => String::new(),
-            1 => " (1 entry could not be read)".to_owned(),
-            n => format!(" ({n} entries could not be read)"),
-        }
-    );
     let compressors = PerProfile::build(|profile| Compressor::new(crate::config_for(profile)));
+    if args.payloads {
+        return payloads::run(args, &compressors, counter.as_ref());
+    }
+    let mut walk = collect(&args.path, |path| {
+        path.extension() == Some(OsStr::new("jsonl"))
+    })?;
+    walk.ensure_files(&args.path, ".jsonl transcript")?;
     let mut tally = Tally::new(&compressors, args.profile, counter.as_ref());
     for path in &walk.files {
         let read = read_file(path, &mut tally);
@@ -278,25 +278,42 @@ pub fn run(args: &BenchArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// What the walk found: the transcripts to read, in sorted order, and the entries it
-/// would not open.
+/// What the walk found: the files to read, in sorted order, and the entries it would not
+/// open.
 #[derive(Debug, Default)]
 struct Walk {
     files: Vec<PathBuf>,
     /// Symbolic links and special files, never opened.
     skipped: u64,
     /// Subdirectories that could not be listed, entries that could not be classified,
-    /// and transcripts that could not be read to the end.
+    /// and files that could not be read to the end.
     unreadable: u64,
 }
 
-/// Find the transcripts under `root`.
+impl Walk {
+    /// Refuse a walk of `root` that found no file; `what` names what it looked for.
+    fn ensure_files(&self, root: &Path, what: &str) -> Result<()> {
+        ensure!(
+            !self.files.is_empty(),
+            "no {what} under {}{}",
+            root.display(),
+            match self.unreadable {
+                0 => String::new(),
+                1 => " (1 entry could not be read)".to_owned(),
+                n => format!(" ({n} entries could not be read)"),
+            }
+        );
+        Ok(())
+    }
+}
+
+/// Find the regular files under `root` that `wanted` accepts by their path.
 ///
 /// `root` itself is `stat`ed, which follows a link the caller typed: a named regular
-/// file is read whatever its extension, a directory is walked, and anything else is
+/// file is read whatever its name, a directory is walked, and anything else is
 /// refused before it is opened. Inside the tree nothing is followed; see the module
 /// docs.
-fn collect(root: &Path) -> Result<Walk> {
+fn collect(root: &Path, wanted: impl Fn(&Path) -> bool) -> Result<Walk> {
     let meta = fs::metadata(root).with_context(|| format!("reading {}", root.display()))?;
     let mut walk = Walk::default();
     if meta.is_file() {
@@ -333,7 +350,7 @@ fn collect(root: &Path) -> Result<Walk> {
             if kind.is_dir() {
                 stack.push(path);
             } else if kind.is_file() {
-                if path.extension() == Some(OsStr::new("jsonl")) {
+                if wanted(&path) {
                     walk.files.push(path);
                 }
             } else {
@@ -345,15 +362,21 @@ fn collect(root: &Path) -> Result<Walk> {
     Ok(walk)
 }
 
-/// Feed one transcript to `tally`, a line at a time, up to the length it had when it
-/// was opened.
-fn read_file(path: &Path, tally: &mut Tally<'_>) -> io::Result<()> {
+/// Open a file the walk found, to be read up to the length it has now. What was opened
+/// must still be a regular file.
+fn open_regular(path: &Path) -> io::Result<io::Take<fs::File>> {
     let file = fs::File::open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
-    let mut reader = BufReader::new(file.take(meta.len()));
+    Ok(file.take(meta.len()))
+}
+
+/// Feed one transcript to `tally`, a line at a time, up to the length it had when it
+/// was opened.
+fn read_file(path: &Path, tally: &mut Tally<'_>) -> io::Result<()> {
+    let mut reader = BufReader::new(open_regular(path)?);
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -560,9 +583,9 @@ enum Refusal {
     TooLarge,
     /// `DepthExceeded`: nested deeper than the depth limit.
     TooDeep,
-    /// Any other error. No input reaches it today: a result's text is a `str`, so
-    /// `NotUtf8` cannot arise, and [`CompressError`] has no fifth variant. The class
-    /// exists because that enum is non-exhaustive.
+    /// Any other error. Today that is `NotUtf8`, which a payload file can raise and a
+    /// transcript's text, a `str`, does not. [`CompressError`] is non-exhaustive, so a
+    /// variant added later lands here too.
     Other,
 }
 
@@ -641,10 +664,10 @@ impl Outcome {
 fn judge(
     compressor: &Compressor,
     counter: &dyn TokenEstimator,
-    text: &str,
+    text: &[u8],
     priced: &mut Vec<(String, u64)>,
 ) -> Outcome {
-    let artifact = match compressor.compress(text.as_bytes()) {
+    let artifact = match compressor.compress(text) {
         Ok(artifact) => artifact,
         Err(CompressError::InvalidJson { .. }) => return Outcome::Refused(Refusal::NotJson),
         Err(CompressError::InputTooLarge { .. }) => return Outcome::Refused(Refusal::TooLarge),
@@ -670,6 +693,29 @@ fn judge(
     } else {
         Outcome::NotShorter { encoder, rendering }
     }
+}
+
+/// One text's tokens, and what every profile makes of it. A text over what is left of
+/// `budget` is not judged, as in the hook, and is refused for its size. The tokens of
+/// bytes that are not UTF-8 are those of the text with `U+FFFD` in place of what does not
+/// decode.
+fn measure(
+    compressors: &PerProfile<Compressor>,
+    counter: &dyn TokenEstimator,
+    text: &[u8],
+    budget: &mut Budget,
+) -> (u64, PerProfile<Outcome>) {
+    let before = to_u64(counter.estimate(&String::from_utf8_lossy(text)));
+    let fits = budget.take(text.len());
+    let mut priced = Vec::new();
+    let outcomes = PerProfile::build(|profile| {
+        if fits {
+            judge(compressors.get(profile), counter, text, &mut priced)
+        } else {
+            Outcome::Refused(Refusal::TooLarge)
+        }
+    });
+    (before, outcomes)
 }
 
 /// A number of results, their tokens before, and their renderings' tokens.
@@ -804,18 +850,22 @@ struct Row {
 }
 
 impl Row {
-    /// Add one settled result.
-    fn add(&mut self, pending: &Pending, later: Later, named: ProfileArg) {
+    /// Add one result: its tokens before, what each profile makes of it, and the requests
+    /// that carried it.
+    fn add(
+        &mut self,
+        before: u64,
+        outcomes: &PerProfile<Outcome>,
+        later: Later,
+        named: ProfileArg,
+    ) {
         self.results += 1;
-        self.before.add(pending.before, later);
-        self.classes
-            .add(*pending.outcomes.get(named), pending.before);
+        self.before.add(before, later);
+        self.classes.add(*outcomes.get(named), before);
         for profile in PROFILES {
-            self.profiles.get_mut(profile).add(
-                *pending.outcomes.get(profile),
-                pending.before,
-                later,
-            );
+            self.profiles
+                .get_mut(profile)
+                .add(*outcomes.get(profile), before, later);
         }
     }
 
@@ -1026,27 +1076,6 @@ impl<'a> Tally<'a> {
         }
     }
 
-    /// One text's tokens, and what every profile makes of it. A text over what is left of
-    /// `budget` is not judged, as in the hook, and is refused for its size.
-    fn text(&self, text: &str, budget: &mut Budget) -> (u64, PerProfile<Outcome>) {
-        let before = to_u64(self.counter.estimate(text));
-        let fits = budget.take(text.len());
-        let mut priced = Vec::new();
-        let outcomes = PerProfile::build(|profile| {
-            if fits {
-                judge(
-                    self.compressors.get(profile),
-                    self.counter,
-                    text,
-                    &mut priced,
-                )
-            } else {
-                Outcome::Refused(Refusal::TooLarge)
-            }
-        });
-        (before, outcomes)
-    }
-
     /// Measure one `tool_result` block under every profile.
     fn result(&mut self, block: &Value) {
         let mut texts: Vec<&str> = match block.get("content") {
@@ -1078,7 +1107,8 @@ impl<'a> Tally<'a> {
         let mut budget = Budget::new();
         let mut measured: Option<(u64, PerProfile<Outcome>)> = None;
         for text in texts {
-            let (before, outcomes) = self.text(text, &mut budget);
+            let (before, outcomes) =
+                measure(self.compressors, self.counter, text.as_bytes(), &mut budget);
             measured = Some(match measured {
                 None => (before, outcomes),
                 Some((sum, so_far)) => (
@@ -1183,10 +1213,10 @@ impl<'a> Tally<'a> {
 fn add_to(rows: &mut BTreeMap<String, Row>, pending: &Pending, later: Later, named: ProfileArg) {
     let tool: &str = &pending.tool;
     if let Some(row) = rows.get_mut(tool) {
-        row.add(pending, later, named);
+        row.add(pending.before, &pending.outcomes, later, named);
     } else {
         let mut row = Row::default();
-        row.add(pending, later, named);
+        row.add(pending.before, &pending.outcomes, later, named);
         rows.insert(tool.to_owned(), row);
     }
 }
@@ -1415,17 +1445,51 @@ const RESULT: &str = "one main-chain tool_result block with text, counted as the
                       compaction is dropped, a copy in another file counts again, and equal \
                       texts under different ids are separate results";
 
+/// What `profile` makes of a row, as the start of a JSON object.
+fn profile_fields(row: &Row, profile: ProfileArg) -> Object {
+    let at = row.profiles.get(profile);
+    Object::new()
+        .set("replaced", int(at.replaced))
+        .set("tokensAfter", int(at.after.total))
+        .set("ratio", Value::Float(row.ratio(profile)))
+}
+
+/// The same as the cells of a text row: replaced, tokens after, ratio.
+fn profile_cells(row: &Row, profile: ProfileArg) -> String {
+    let at = row.profiles.get(profile);
+    format!(
+        "{:>8}  {:>13}  {:>7.4}",
+        at.replaced,
+        at.after.total,
+        row.ratio(profile)
+    )
+}
+
+/// The rule a replacement follows, as both kinds of text report state it.
+const RULE: &str = "only when an encoder other than passthrough wins with a rendering shorter \
+                    in bytes (the default tokfold hook rule); otherwise tokens after = tokens \
+                    before";
+
+/// The text report's line on the tokenizer it counts with.
+fn tokenizer_line(id: u16) -> String {
+    let estimate = if id == tokfold_core::estimator::ids::HEURISTIC {
+        " -- the engine's own estimate, not a real tokenizer"
+    } else {
+        ""
+    };
+    format!(
+        "tokenizer: {} (id {id}){estimate}",
+        crate::tokenizer_name(id)
+    )
+}
+
 /// The two sums under each of the three profiles, as the `profiles` array.
 fn profiles_json(bill: &Bill, total: &Row, hooked: &Row) -> Value {
     let profiles = PROFILES
         .iter()
         .map(|&profile| {
             let side = |row: &Row| {
-                let at = row.profiles.get(profile);
-                Object::new()
-                    .set("replaced", int(at.replaced))
-                    .set("tokensAfter", int(at.after.total))
-                    .set("ratio", Value::Float(row.ratio(profile)))
+                profile_fields(row, profile)
                     .set("savingShare", opt_float(bill.saving_share(row, profile)))
                     .build()
             };
@@ -1442,6 +1506,22 @@ fn profiles_json(bill: &Bill, total: &Row, hooked: &Row) -> Value {
 impl Report<'_> {
     fn tokenizer(&self) -> &'static str {
         crate::tokenizer_name(self.tokenizer_id)
+    }
+
+    /// The two sets the distribution table shows.
+    fn spreads(&self) -> [Side<'_>; 2] {
+        [
+            Side {
+                key: "total",
+                label: ALL_TOOLS,
+                results: &self.tally.spread,
+            },
+            Side {
+                key: "hookMatched",
+                label: HOOK_MATCHED,
+                results: &self.tally.hooked_spread,
+            },
+        ]
     }
 
     /// Every tool, most tokens first, ties by name.
@@ -1539,12 +1619,7 @@ impl Report<'_> {
             .set("profiles", profiles_json(&bill, &total, &hooked))
             .set(
                 "distribution",
-                distribution::json(
-                    self.tokenizer(),
-                    RESULT,
-                    &self.tally.spread,
-                    &self.tally.hooked_spread,
-                ),
+                distribution::json(self.tokenizer(), RESULT, &self.spreads()),
             )
             .build();
         format!("{value}\n")
@@ -1568,39 +1643,21 @@ impl Report<'_> {
         writeln!(out)?;
         self.text_profiles(&mut out, &bill, &total, &hooked)?;
         writeln!(out)?;
-        distribution::text(
-            &mut out,
-            self.tokenizer(),
-            RESULT,
-            &self.tally.spread,
-            &self.tally.hooked_spread,
-        )?;
+        distribution::text(&mut out, self.tokenizer(), RESULT, &self.spreads())?;
         Ok(out)
     }
 
     /// What was measured, how, and what was read.
     fn text_header(&self, out: &mut String) -> fmt::Result {
-        let estimate = if self.tokenizer_id == tokfold_core::estimator::ids::HEURISTIC {
-            " -- the engine's own estimate, not a real tokenizer"
-        } else {
-            ""
-        };
         writeln!(
             out,
             "tokfold bench: tool results in Claude Code transcripts (main chain only)"
         )?;
-        writeln!(
-            out,
-            "tokenizer: {} (id {}){estimate}",
-            self.tokenizer(),
-            self.tokenizer_id
-        )?;
+        writeln!(out, "{}", tokenizer_line(self.tokenizer_id))?;
         writeln!(out, "profile:   {}", self.profile)?;
         writeln!(
             out,
-            "replaced:  only when an encoder other than passthrough wins with a rendering \
-             shorter in bytes (the default tokfold hook rule); otherwise tokens after = tokens \
-             before; each text block of a result is judged alone"
+            "replaced:  {RULE}; each text block of a result is judged alone"
         )?;
         writeln!(
             out,
@@ -1914,12 +1971,9 @@ impl Report<'_> {
         )?;
         for profile in PROFILES {
             let side = |row: &Row| {
-                let at = row.profiles.get(profile);
                 format!(
-                    "{:>8}  {:>13}  {:>7.4}  {:>8}",
-                    at.replaced,
-                    at.after.total,
-                    row.ratio(profile),
+                    "{}  {:>8}",
+                    profile_cells(row, profile),
                     percent(bill.saving_share(row, profile))
                 )
             };
@@ -1948,7 +2002,7 @@ mod tests {
 
     use super::{
         Budget, Classes, Count, MULTIPLIERS, Outcome, PerProfile, Refusal, Report, Row, Tally,
-        Tokens, UNKNOWN_TOOL, Usage, Winner, by_encoder_json, hook_matches, judge, label,
+        Tokens, UNKNOWN_TOOL, Usage, Winner, by_encoder_json, hook_matches, judge, label, measure,
         server_label, server_of, sum, sum_counts, truthy,
     };
     use crate::ProfileArg;
@@ -2319,7 +2373,12 @@ mod tests {
             "{:?}",
             artifact.rendering
         );
-        let outcome = judge(&compressor, &HeuristicEstimator, text, &mut Vec::new());
+        let outcome = judge(
+            &compressor,
+            &HeuristicEstimator,
+            text.as_bytes(),
+            &mut Vec::new(),
+        );
         assert_eq!(
             outcome,
             Outcome::NotShorter {
@@ -2333,7 +2392,12 @@ mod tests {
     fn every_refusal_has_its_class() {
         let counter = HeuristicEstimator;
         let judge = |config: Config, text: &str| {
-            judge(&Compressor::new(config), &counter, text, &mut Vec::new())
+            judge(
+                &Compressor::new(config),
+                &counter,
+                text.as_bytes(),
+                &mut Vec::new(),
+            )
         };
         assert_eq!(
             judge(Config::default(), "not json"),
@@ -2571,12 +2635,13 @@ mod tests {
     #[test]
     fn a_text_over_the_remaining_budget_is_too_large() {
         let compressors = compressors();
-        let tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        let counter = HeuristicEstimator;
         let mut budget = Budget::new();
         assert!(budget.take(crate::hook::MAX_JUDGED_BYTES - TABLE.len()));
-        let (_, over) = tally.text(&format!("{TABLE} "), &mut budget);
+        let padded = format!("{TABLE} ");
+        let (_, over) = measure(&compressors, &counter, padded.as_bytes(), &mut budget);
         assert_eq!(over.balanced, Outcome::Refused(Refusal::TooLarge));
-        let (_, fits) = tally.text(TABLE, &mut budget);
+        let (_, fits) = measure(&compressors, &counter, TABLE.as_bytes(), &mut budget);
         assert_eq!(fits.balanced.rank(), 3);
     }
 
@@ -2625,7 +2690,7 @@ mod tests {
         }
     }
 
-    /// No input reaches `refused_other` (see [`Refusal::Other`]), so a not-JSON result
+    /// No transcript reaches `refused_other` (see [`Refusal::Other`]), so a not-JSON result
     /// is moved into it by hand; and with no `mcp__` result the hook-matched column has
     /// no tokens to share, so its shares read `n/a` rather than a division by zero.
     #[test]

@@ -385,6 +385,12 @@ the same for results of 1 000 tokens or more. That size is counted with `--token
 default it is the engine's estimate, not a model's count. The report says what it counts
 as one result.
 
+`tokfold bench --payloads <PATH>` measures saved tool results instead of transcripts:
+every regular `.json` file under `PATH` is one result, its bytes as found. It prints the
+profiles and the distribution, and no bill, tools or servers, because a file records
+neither a request nor a tool name. An empty file is counted apart; a file the engine
+refuses, such as one that is not JSON or not UTF-8, is a result left unchanged.
+
 It reads only: no standard input, no network, no file written. Symbolic links and
 special files inside the tree are skipped and counted, never opened. It prints
 aggregates and tool and server names, never a result, a message or a path inside the

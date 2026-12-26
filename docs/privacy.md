@@ -71,7 +71,7 @@ here too.
   file it resolves to. The archive is first written to a temporary file in the same
   directory and renamed into place (*Caches and temporary files*). It opens the one you name with `--input`, where a symlink is
   followed too, the log you name to `report`, where a symlink is followed as well, and
-  the transcripts under `bench`'s `PATH`, and only reads them. The
+  the transcripts, or with `--payloads` the saved results, under `bench`'s `PATH`, and only reads them. The
   archive is read as well as written — at most four bytes of it, on the one path that
   clears a stale archive, and on one spelling of that path none at all. Until
   2026-10-14 this bullet said "opens by name", which the input read falsifies, and
@@ -90,8 +90,10 @@ here too.
   name: every regular `*.jsonl` file under the directory you name, which are Claude
   Code transcripts and hold your conversations. It only reads them, writes no file,
   reads no standard input, and prints aggregates and tool and server names (a server
-  name is cut from a tool name), never a result, a message or a path inside the tree.
-  See *What the CLI reads*.
+  name is cut from a tool name), never a result, a message or a path inside the tree. With `--payloads` the files
+  are instead every regular `*.json` file under that directory, taken as saved tool
+  results; nothing is written then either, and what is printed is aggregates alone, with
+  no name from the tree. See *What the CLI reads*.
 - `tokfold report <LOG>` reads the one file you name, meant to be a log that `hook
   --log` wrote, and writes no file. It prints counts and sums and, from the log, names:
   of tools, of the servers cut from them, and of outcomes and unknown keys. See *What
@@ -426,6 +428,11 @@ here too.
   and the open a file can be replaced; the open is then checked again, so a swapped-in
   special file is counted as unreadable, but a FIFO swapped in at that instant blocks
   the open. That window is documented in the rustdoc of `bench.rs`, not closed.
+  With `--payloads` the same walk opens the regular files whose name ends in `.json`
+  instead (`crates/tokfold-cli/src/bench/payloads.rs`), under the same rules for links,
+  special files and length, and with the same window. Each file is held in memory whole
+  while it is measured; what survives it is token counts and class totals, and neither a
+  text nor a file name from the tree reaches standard output.
 - **`report` reads one log** (`run` and `read_log` in
   `crates/tokfold-cli/src/report.rs`). A symlink at its `LOG` argument is followed, and
   a path that does not resolve to a regular file is refused before it is opened, exit
@@ -448,7 +455,7 @@ here too.
   rendering describes, every value in it as the input wrote it,
   the measurement report (`stats`), the JSON-RPC replies (`mcp`), the hook's reply or
   its settings fragment (`hook`; under `--dry-run` it writes no reply), the transcript
-  report (`bench`), the log report (`report`), or `--help` and
+  or saved-results report (`bench`), the log report (`report`), or `--help` and
   `--version` text. Every subcommand output but the JSON-RPC replies goes through
   `write_stdout` in `main.rs` (the hook's, `bench`'s and `report`'s from
   `hook.rs`, `bench.rs` and `report.rs`), the
@@ -571,7 +578,7 @@ here too.
 - **No other file, and no cache, at run time.** The CLI opens no other file than the ones you name —
   the `--archive` path, the `--input` path, the `hook --log` path and `report`'s `LOG`, or, through a
   symlink at any of them, that path's target — and, for `bench`, every regular
-  `*.jsonl` file under the `PATH` you name, read-only. The input is only ever read;
+  `*.jsonl` file (with `--payloads`, every regular `*.json` file) under the `PATH` you name, read-only. The input is only ever read;
   `hook` only appends to the log (*What the CLI writes*) and `report` only reads it. The archive takes four verbs, not the two
   this bullet used to give it: a successful pass opens it for writing and then replaces it; a
   rejected pass opens it and reads **at most** four bytes, the `TKFD` magic (*What the
