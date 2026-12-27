@@ -177,10 +177,10 @@ or a tool get back what was really there.
   one `PATH`, a directory of Claude Code transcripts or one transcript, and reads every
   regular `*.jsonl` file under it line by line, read-only, each up to the length it had
   when it was opened. It reads no standard input, writes no file and opens no network
-  connection. It compresses each main-chain tool result in memory, prices it, and
-  prints one report: counts, token sums, ratios and shares beside the tokenizer and
-  profile they were measured with, and the name of each tool measured and of each MCP
-  server cut from those names. It keeps no
+  connection. It compresses each tool result in memory, prices those of the main
+  chain and not those of subagents (sidechain records), and prints one report: counts, token sums, ratios and shares beside the tokenizer and
+  profile they were measured with, and the name of each tool with a main-chain result and of
+  each MCP server cut from those names. It keeps no
   result, no message and no path after the line is counted, and prints none of them.
   With `--payloads` (`crates/tokfold-cli/src/bench/payloads.rs`) `PATH` holds saved tool
   results instead: every regular `*.json` file under it is read whole, up to the same

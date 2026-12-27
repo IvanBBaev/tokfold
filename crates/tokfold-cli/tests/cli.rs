@@ -5976,6 +5976,236 @@ fn bench_leaves_a_failed_mcp_result_out_of_the_hook_side() {
     );
 }
 
+/// The records of a subagent for the `bench` tests, every one a sidechain record: an MCP
+/// result the grid encoder shrinks, a failed MCP call, a built-in tool's plain text, and
+/// a second copy of the first result after a compaction.
+fn bench_sidechain() -> String {
+    use tokfold_mcp::json::Value;
+    let json = Value::string(std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8"));
+    let call = |id: &str, name: &str| {
+        format!(
+            r#"{{"isSidechain":true,"type":"assistant","requestId":"side-{id}","message":{{"usage":{{"input_tokens":999}},"content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{{}}}}]}}}}"#
+        )
+    };
+    let result = |id: &str, more: &str, content: &str| {
+        format!(
+            r#"{{"isSidechain":true,"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}"{more},"content":{content}}}]}}}}"#
+        )
+    };
+    let table = json.to_string();
+    [
+        call("s1", "mcp__hidden__list"),
+        result("s1", "", &table),
+        call("s2", "mcp__hidden__get"),
+        result("s2", r#","is_error":true"#, r#""hidden failure""#),
+        call("s3", "HiddenTool"),
+        result("s3", "", r#""hidden-listing.txt""#),
+        r#"{"isSidechain":true,"type":"system","subtype":"compact_boundary"}"#.to_owned(),
+        result("s1", "", &table),
+    ]
+    .join("\n")
+        + "\n"
+}
+
+/// A subagent's results get rows of their own and change no other figure: every key an
+/// earlier report had is the same with them as without them, except the count of records
+/// left out. They are read from the subagent's own file, as Claude Code lays it out, or
+/// from the session's.
+#[test]
+fn bench_json_reports_sidechain_results_apart_and_leaves_the_rest_alone() {
+    use tokfold_core::{HeuristicEstimator, TokenEstimator as _};
+    use tokfold_mcp::json::{self, Value};
+
+    let report = |dir: &Path| {
+        let out = run_bench(&["--json", path_str(dir)]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).expect("utf-8");
+        for hidden in ["hidden", "HiddenTool"] {
+            assert!(!stdout.contains(hidden), "{hidden} leaked: {stdout}");
+        }
+        match json::parse(stdout.trim_end()).expect("JSON") {
+            Value::Object(fields) => fields,
+            other => panic!("not an object: {other:?}"),
+        }
+    };
+    let int = |value: &Value, path: &[&str]| {
+        path.iter()
+            .try_fold(value, |value, key| value.get(key))
+            .and_then(Value::as_i64)
+    };
+
+    let dir = bench_dir("bench_sidechain_json");
+    let session = dir.join("project").join("session.jsonl");
+    let without = report(&dir);
+    let subagents = dir.join("project").join("session").join("subagents");
+    fs::create_dir_all(&subagents).expect("create the subagents directory");
+    let own_file = subagents.join("agent-x.jsonl");
+    fs::write(&own_file, bench_sidechain()).expect("write the subagent's file");
+    let apart = report(&dir);
+    fs::remove_file(&own_file).expect("remove the subagent's file");
+    fs::write(&session, bench_transcript() + &bench_sidechain()).expect("write");
+    let together = report(&dir);
+
+    let tokens = |text: &str| i64::try_from(HeuristicEstimator.estimate(text)).expect("fits");
+    let rest = tokens("hidden failure") + tokens("hidden-listing.txt");
+    for (with, files) in [(&apart, 2), (&together, 1)] {
+        assert_eq!(with.len(), without.len());
+        for ((key, value), (old_key, old)) in with.iter().zip(&without) {
+            assert_eq!(key, old_key);
+            match key.as_str() {
+                "files" => assert_eq!(value.as_i64(), Some(files)),
+                // The records the main-chain figures leave out: one before, eight more now.
+                "sidechainRecordsSkipped" => {
+                    assert_eq!((old.as_i64(), value.as_i64()), (Some(1), Some(9)));
+                }
+                "sidechain" => {
+                    assert_eq!(int(old, &["records"]), Some(1));
+                    assert_eq!(int(old, &["total", "results"]), Some(0));
+                    for (path, want) in [
+                        (&["records"][..], 9),
+                        (&["repeatedResults"], 1),
+                        (&["failedMcpResults"], 1),
+                        (&["resultsWithIdInSeveralFiles"], 0),
+                        (&["total", "results"], 3),
+                        (&["total", "tokensBefore"], 56 + rest),
+                        (&["total", "tokensAfter"], 40 + rest),
+                        (&["total", "classes", "notJson", "results"], 2),
+                        (&["hookMatched", "results"], 1),
+                        (&["hookMatched", "tokensBefore"], 56),
+                        (&["hookMatched", "tokensAfter"], 40),
+                    ] {
+                        assert_eq!(int(value, path), Some(want), "{path:?}");
+                    }
+                    assert_eq!(value.get("priced").and_then(Value::as_bool), Some(false));
+                    let array = |value: Option<&Value>| {
+                        value
+                            .and_then(|value| value.get("profiles"))
+                            .and_then(Value::as_array)
+                            .expect("profiles")
+                            .to_vec()
+                    };
+                    let profiles = array(Some(value));
+                    let spreads = array(value.get("distribution"));
+                    assert_eq!((profiles.len(), spreads.len()), (3, 3));
+                    for ((profile, spread), (name, replaced)) in profiles
+                        .iter()
+                        .zip(&spreads)
+                        .zip([("conservative", 0), ("balanced", 1), ("aggressive", 1)])
+                    {
+                        for (side, results, before) in
+                            [("total", 3, 56 + rest), ("hookMatched", 1, 56)]
+                        {
+                            assert_eq!(profile.get("profile").and_then(Value::as_str), Some(name));
+                            assert_eq!(int(profile, &[side, "replaced"]), Some(replaced));
+                            assert_eq!(
+                                int(profile, &[side, "tokensAfter"]),
+                                Some(before - 16 * replaced)
+                            );
+                            assert_eq!(int(spread, &[side, "allSizes", "results"]), Some(results));
+                            assert_eq!(
+                                int(spread, &[side, "allSizes", "unchanged"]),
+                                Some(results - replaced)
+                            );
+                        }
+                    }
+                }
+                _ => assert_eq!(value, old, "{key}"),
+            }
+        }
+    }
+}
+
+/// The text form: the section is the last one, says that nothing in it is priced, and
+/// names no tool; without a result it is one line.
+#[test]
+fn bench_text_puts_sidechain_results_in_a_last_section() {
+    let dir = bench_dir("bench_sidechain_text");
+    let text = |dir: &Path| {
+        let out = run_bench(&[path_str(dir)]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8(out.stdout).expect("utf-8")
+    };
+    let none = text(&dir);
+    assert!(
+        none.ends_with(
+            "\n\nsidechain (subagent) results: none counted in 1 sidechain records, 0 repeated\n"
+        ),
+        "{none}"
+    );
+
+    fs::write(dir.join("project").join("agent-x.jsonl"), bench_sidechain())
+        .expect("write the subagent's file");
+    let some = text(&dir);
+    assert!(
+        some.contains(", 9 sidechain records (apart, at the end), "),
+        "{some}"
+    );
+    let (main, section) = some
+        .split_once("\n\nsidechain (subagent) results, ")
+        .expect("the section");
+    // Before the section, the read line is the one line the subagent's file changes.
+    let tables = |report: &str| {
+        report
+            .lines()
+            .filter(|line| !line.starts_with("read: "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let (old, _) = none
+        .split_once("\n\nsidechain (subagent) results: ")
+        .expect("the line");
+    assert_eq!(tables(main), tables(old));
+    for line in [
+        "in no table above, counted with heuristic, by the same hook rule; measured in tokens \
+         and not priced (the bill above is the main chain's):",
+        "read:      9 sidechain records, 1 repeated results skipped, 1 failed mcp__ results (in \
+         no hook matcher row), 0 counted results with an id that several files hold",
+    ] {
+        assert!(section.lines().any(|got| got == line), "{line:?}: {some}");
+    }
+    for row in [
+        [
+            "mcp__.* (hook matcher)",
+            "conservative",
+            "1",
+            "56",
+            "0",
+            "56",
+            "1.0000",
+        ],
+        [
+            "mcp__.* (hook matcher)",
+            "balanced",
+            "1",
+            "56",
+            "1",
+            "40",
+            "0.7143",
+        ],
+        [
+            "mcp__.* (hook matcher)",
+            "aggressive",
+            "1",
+            "56",
+            "1",
+            "40",
+            "0.7143",
+        ],
+    ] {
+        let want = row.join(" ");
+        let squeezed = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            section.lines().any(|line| squeezed(line) == want),
+            "{want:?}: {some}"
+        );
+    }
+    assert!(
+        !some.contains("idden"),
+        "a sidechain name or text leaked: {some}"
+    );
+    assert!(some.lines().all(|line| line == line.trim_end()), "{some}");
+}
+
 /// The text report states its tokenizer and profile beside the numbers, names the
 /// tools, and prints no tool result, no message and no path inside the tree. Nothing is
 /// written into the tree.
@@ -7245,7 +7475,7 @@ fn bench_payloads_reports_one_result_per_file() {
             "distribution"
         ]
     );
-    for absent in ["hookMatched", "savingShare"] {
+    for absent in ["hookMatched", "savingShare", "sidechain"] {
         assert!(!stdout.contains(absent), "{absent}: {stdout}");
     }
     assert_eq!(report.get("mode").and_then(Value::as_str), Some("payloads"));
@@ -7348,7 +7578,7 @@ fn bench_payloads_text_says_what_a_result_is_and_what_is_left_out() {
         assert!(text.lines().any(|got| got == line), "{line:?}: {text}");
     }
     assert!(text.lines().all(|line| line == line.trim_end()), "{text}");
-    for absent in ["canary", "mcp__", "tools:", "saving"] {
+    for absent in ["canary", "mcp__", "tools:", "saving", "sidechain"] {
         assert!(!text.contains(absent), "{absent}: {text}");
     }
 }

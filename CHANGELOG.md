@@ -50,6 +50,16 @@ only timezone in which the release timestamps can be checked against anything.
   absent, `mode` is `"payloads"` and `emptyFiles` counts the empty files, which are no
   result. A file the engine refuses is a result left unchanged. File names are not
   printed. Without the flag the output is unchanged.
+- **`tokfold bench` measures the results of subagents.** Claude Code runs the hook inside
+  subagents, and `bench` skipped their results. The results in sidechain records are now
+  judged by the same rule and reported in a last section: for all tools and for the
+  `mcp__.*` matcher, the results, tokens, replacements and ratio under each profile, and the
+  distribution. An id counts once per file, and not when the main chain of that file holds
+  it; copies in other files count again, and the report says how many results have an id
+  that several files hold. They are measured in tokens and not priced: the bill, its shares
+  and every main-chain table are what they were. In `--json` this is the new `sidechain`
+  key. `sidechainRecordsSkipped` keeps its value, the number of records the main-chain
+  figures leave out; the text report no longer calls them skipped.
 
 ### Documentation
 

@@ -15,8 +15,8 @@
 //! no standard input, no network, no file written. (`--payloads` reads the `*.json` files
 //! instead, by the same walk; [`payloads`] documents that mode, and the rest of this page
 //! is about transcripts.) It prints aggregates — counts, token
-//! sums, ratios, shares — and the names of the tools whose results it measured, which
-//! come from the transcripts. It never prints a tool result, a message, a path inside
+//! sums, ratios, shares — and the names of the tools whose main-chain results it measured,
+//! which come from the transcripts. It never prints a tool result, a message, a path inside
 //! the tree, or any other content. A tool name is untrusted text, so the text report
 //! prints it through [`str::escape_debug`]: a control character in a name cannot move
 //! the terminal's cursor or change its colours. A server name is cut from a tool name
@@ -47,9 +47,13 @@
 //! corpus; the arithmetic is the same, so a run here reproduces its shape on the
 //! caller's own data.
 //!
-//! * **Main chain only.** A record with a truthy `isSidechain` is skipped and counted.
-//!   Subagent transcripts are mostly sidechain records, so their requests and results
-//!   are out of the bill and out of the table alike.
+//! * **The main chain, and sidechains apart from it.** A record with a truthy
+//!   `isSidechain` is a subagent's. Its results are judged by the same rule and reported in
+//!   rows of their own, in tokens and without a price; [`sidechain`] says how they are
+//!   paired and what a repeat is there. Its requests are not in the bill, and nothing it
+//!   holds is in any other table: the rest of this model is about the main chain. The JSON
+//!   key `sidechainRecordsSkipped` counts the records left out that way, as it did before
+//!   their results were measured, and equals `sidechain.records`.
 //! * **A tool result** is a `tool_result` block in the `message.content` of a record
 //!   whose `type` is `user`. Other records can hold a copy of the same block — Claude
 //!   Code 2.1.355 writes the messages it sent as `api-request-blob` records (seen
@@ -165,13 +169,15 @@
 //!   replacement can hold as many tokens as the result did.
 //! * **The size** is counted with `--tokenizer`, whose name the row carries. Under the
 //!   default that is the engine's estimate, not a model's count.
-//! * **A result** is what the model above counts: a repeat of a `tool_use_id` inside one
+//! * **A result** is what the model above counts on the main chain (the sidechain section
+//!   has a table and a definition of its own): a repeat of a `tool_use_id` inside one
 //!   file is dropped until the next compaction, a copy in another file is one more result,
 //!   and the tokens before are those of the text as the transcript holds it. A distribution over distinct texts, or
 //!   over input minified first, is another measurement and gives other numbers.
 
 mod distribution;
 mod payloads;
+mod sidechain;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -192,6 +198,7 @@ use tokfold_mcp::tools;
 use crate::hook::{Budget, MIXED, Winner};
 use crate::{BenchArgs, ProfileArg};
 use distribution::{Distribution, Side};
+use sidechain::Sidechain;
 
 /// The most characters of an escaped name a table prints; `--json` prints it whole.
 const MAX_LABEL_CHARS: usize = 120;
@@ -233,7 +240,7 @@ pub struct Multipliers {
     pub output: f64,
 }
 
-/// `bench`: walk the path, measure every main-chain tool result, print the report.
+/// `bench`: walk the path, measure every tool result, print the report.
 ///
 /// `--tokenizer` is resolved first, before anything is read, so a build without the
 /// `tiktoken` feature refuses `cl100k` and `o200k` with exit `2` exactly as `stats`
@@ -399,6 +406,47 @@ fn truthy(value: Option<&Value>) -> bool {
         Some(Value::Array(items)) => !items.is_empty(),
         Some(Value::Object(fields)) => !fields.is_empty(),
     }
+}
+
+/// Whether a record is a compaction boundary.
+fn is_boundary(record: &Value) -> bool {
+    truthy(record.get("isCompactSummary"))
+        || record.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
+        || truthy(record.get("compactMetadata"))
+}
+
+/// The `id` and `name` of a `tool_use` block that has both.
+fn tool_use(block: &Value) -> Option<(&str, &str)> {
+    let field = |key| block.get(key).and_then(Value::as_str);
+    field("id").zip(field("name"))
+}
+
+/// The texts of a `tool_result` block that are not empty; see the module docs.
+fn result_texts(block: &Value) -> Vec<&str> {
+    let mut texts: Vec<&str> = match block.get("content") {
+        Some(Value::Str(text)) => vec![text],
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect(),
+        _ => Vec::new(),
+    };
+    texts.retain(|text| !text.is_empty());
+    texts
+}
+
+/// The `tool_use_id` of a `tool_result` block, unless it is empty.
+fn result_id(block: &Value) -> Option<&str> {
+    block
+        .get("tool_use_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+/// Whether a `tool_result` block is a failed call's, which the hook is not given.
+fn is_failed(block: &Value) -> bool {
+    block.get("is_error") == Some(&Value::Bool(true))
 }
 
 /// A non-negative integer field, or `0`.
@@ -718,6 +766,32 @@ fn measure(
     (before, outcomes)
 }
 
+/// A result's tokens over all its texts, and what every profile makes of it; `None`
+/// without a text. The texts share one [`Budget`], as in the hook.
+fn judge_texts(
+    compressors: &PerProfile<Compressor>,
+    counter: &dyn TokenEstimator,
+    texts: &[&str],
+) -> Option<(u64, PerProfile<Outcome>)> {
+    let mut budget = Budget::new();
+    let mut measured: Option<(u64, PerProfile<Outcome>)> = None;
+    for text in texts {
+        let (before, outcomes) = measure(compressors, counter, text.as_bytes(), &mut budget);
+        measured = Some(match measured {
+            None => (before, outcomes),
+            Some((sum, so_far)) => (
+                sum.saturating_add(before),
+                PerProfile::build(|profile| {
+                    so_far
+                        .get(profile)
+                        .then(sum, *outcomes.get(profile), before)
+                }),
+            ),
+        });
+    }
+    measured
+}
+
 /// A number of results, their tokens before, and their renderings' tokens.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Count {
@@ -931,8 +1005,10 @@ struct Tally<'a> {
     spread: Distribution,
     hooked_spread: Distribution,
     usage: HashMap<String, Usage>,
+    /// Main-chain records.
     records: u64,
-    sidechain: u64,
+    /// The sidechain records and their results, which no other field here holds.
+    sidechain: Sidechain,
     unparsed: u64,
     /// Results skipped because the same `tool_use_id` was already measured.
     repeated: u64,
@@ -975,7 +1051,7 @@ impl<'a> Tally<'a> {
             hooked_spread: Distribution::default(),
             usage: HashMap::new(),
             records: 0,
-            sidechain: 0,
+            sidechain: Sidechain::default(),
             unparsed: 0,
             repeated: 0,
             failed_mcp: 0,
@@ -1010,14 +1086,12 @@ impl<'a> Tally<'a> {
             return;
         }
         if truthy(record.get("isSidechain")) {
-            self.sidechain += 1;
+            self.sidechain
+                .record(&record, &self.names, self.compressors, self.counter);
             return;
         }
         self.records += 1;
-        if truthy(record.get("isCompactSummary"))
-            || record.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
-            || truthy(record.get("compactMetadata"))
-        {
+        if is_boundary(&record) {
             self.boundary();
             return;
         }
@@ -1036,9 +1110,7 @@ impl<'a> Tally<'a> {
         for block in content {
             match block.get("type").and_then(Value::as_str) {
                 Some("tool_use") => {
-                    let id = block.get("id").and_then(Value::as_str);
-                    let name = block.get("name").and_then(Value::as_str);
-                    if let (Some(id), Some(name)) = (id, name) {
+                    if let Some((id, name)) = tool_use(block) {
                         self.names.insert(id.to_owned(), Rc::from(name));
                     }
                 }
@@ -1078,24 +1150,13 @@ impl<'a> Tally<'a> {
 
     /// Measure one `tool_result` block under every profile.
     fn result(&mut self, block: &Value) {
-        let mut texts: Vec<&str> = match block.get("content") {
-            Some(Value::Str(text)) => vec![text],
-            Some(Value::Array(parts)) => parts
-                .iter()
-                .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect(),
-            _ => return,
-        };
-        texts.retain(|text| !text.is_empty());
+        let texts = result_texts(block);
         if texts.is_empty() {
             return;
         }
-        let id = block
-            .get("tool_use_id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty());
+        let id = result_id(block);
         if let Some(id) = id {
+            self.sidechain.main_result(id);
             if !self.results_seen.insert(id.to_owned()) {
                 self.repeated += 1;
                 return;
@@ -1104,29 +1165,12 @@ impl<'a> Tally<'a> {
         let tool = id
             .and_then(|id| self.names.get(id))
             .map_or_else(|| Rc::from(UNKNOWN_TOOL), Rc::clone);
-        let mut budget = Budget::new();
-        let mut measured: Option<(u64, PerProfile<Outcome>)> = None;
-        for text in texts {
-            let (before, outcomes) =
-                measure(self.compressors, self.counter, text.as_bytes(), &mut budget);
-            measured = Some(match measured {
-                None => (before, outcomes),
-                Some((sum, so_far)) => (
-                    sum.saturating_add(before),
-                    PerProfile::build(|profile| {
-                        so_far
-                            .get(profile)
-                            .then(sum, *outcomes.get(profile), before)
-                    }),
-                ),
-            });
-        }
-        let Some((before, outcomes)) = measured else {
+        let Some((before, outcomes)) = judge_texts(self.compressors, self.counter, &texts) else {
             return;
         };
         let origin = id.map(str::to_owned).zip(self.last_request.clone());
         let matched = hook_matches(&tool);
-        let failed = block.get("is_error") == Some(&Value::Bool(true));
+        let failed = is_failed(block);
         if matched && failed {
             self.failed_mcp += 1;
         }
@@ -1173,6 +1217,7 @@ impl<'a> Tally<'a> {
     /// The end of a file: settle what is pending and forget the file's state.
     fn end_file(&mut self) {
         self.settle();
+        self.sidechain.end_file(self.named);
         self.names.clear();
         self.requests_seen.clear();
         self.results_seen.clear();
@@ -1577,7 +1622,7 @@ impl Report<'_> {
             .set("skippedEntries", int(self.skipped))
             .set("unreadable", int(self.unreadable))
             .set("records", int(self.tally.records))
-            .set("sidechainRecordsSkipped", int(self.tally.sidechain))
+            .set("sidechainRecordsSkipped", int(self.tally.sidechain.records))
             .set("unparsedLines", int(self.tally.unparsed))
             .set("repeatedResults", int(self.tally.repeated))
             .set("failedMcpResults", int(self.tally.failed_mcp))
@@ -1621,6 +1666,10 @@ impl Report<'_> {
                 "distribution",
                 distribution::json(self.tokenizer(), RESULT, &self.spreads()),
             )
+            .set(
+                "sidechain",
+                self.tally.sidechain.json(self.tokenizer(), named),
+            )
             .build();
         format!("{value}\n")
     }
@@ -1644,6 +1693,8 @@ impl Report<'_> {
         self.text_profiles(&mut out, &bill, &total, &hooked)?;
         writeln!(out)?;
         distribution::text(&mut out, self.tokenizer(), RESULT, &self.spreads())?;
+        writeln!(out)?;
+        self.tally.sidechain.text(&mut out, self.tokenizer())?;
         Ok(out)
     }
 
@@ -1651,7 +1702,8 @@ impl Report<'_> {
     fn text_header(&self, out: &mut String) -> fmt::Result {
         writeln!(
             out,
-            "tokfold bench: tool results in Claude Code transcripts (main chain only)"
+            "tokfold bench: tool results in Claude Code transcripts (main chain; sidechain \
+             results in tables of their own at the end)"
         )?;
         writeln!(out, "{}", tokenizer_line(self.tokenizer_id))?;
         writeln!(out, "profile:   {}", self.profile)?;
@@ -1661,11 +1713,11 @@ impl Report<'_> {
         )?;
         writeln!(
             out,
-            "read:      {} files, {} records, {} sidechain records skipped, {} unparsed \
+            "read:      {} files, {} records, {} sidechain records (apart, at the end), {} unparsed \
              lines, {} repeated results skipped, {} failed mcp__ results (in no hook matcher row), {} entries skipped (links, special files), {} unreadable, {} compactions",
             self.files,
             self.tally.records,
-            self.tally.sidechain,
+            self.tally.sidechain.records,
             self.tally.unparsed,
             self.tally.repeated,
             self.tally.failed_mcp,
@@ -2147,7 +2199,7 @@ mod tests {
                 result("nobody", ""),
             ],
         );
-        assert_eq!(tally.sidechain, 1);
+        assert_eq!(tally.sidechain.records, 1);
         assert_eq!(
             tally.unparsed, 2,
             "invalid JSON and a non-object; blank is neither"

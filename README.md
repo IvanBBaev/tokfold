@@ -385,6 +385,11 @@ the same for results of 1 000 tokens or more. That size is counted with `--token
 default it is the engine's estimate, not a model's count. The report says what it counts
 as one result.
 
+Claude Code runs the hook inside subagents too. Their results, which a transcript marks as
+sidechain records, are in none of those tables: a last section gives their tokens, ratios
+and distribution under each profile, for all tools and for the `mcp__.*` matcher. They are
+not priced, and the bill stays the main chain's.
+
 `tokfold bench --payloads <PATH>` measures saved tool results instead of transcripts:
 every regular `.json` file under `PATH` is one result, its bytes as found. It prints the
 profiles and the distribution, and no bill, tools or servers, because a file records

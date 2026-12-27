@@ -204,8 +204,8 @@ const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files un
      network, no file written. Symbolic links and special files inside the tree are skipped \
      and counted, never opened, and each file is read only up to the length it had when it \
      was opened. The report prints counts, token sums, ratios and shares, and the names of \
-     the tools whose results it measured and of the MCP servers those names carry; never a \
-     result, a message or a path inside the tree.\n\n\
+     the tools whose main-chain results it measured and of the MCP servers those names carry; \
+     never a result, a message or a path inside the tree.\n\n\
      Every main-chain tool result (a copy the same file repeats before the next compaction \
      counts once) is compressed with --profile, each of its text blocks on \
      its own, and a text is replaced only when an \
@@ -226,6 +226,12 @@ const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files un
      number of results, the median of tokens after over tokens before (of an even number, the \
      mean of the middle two) and the share left unchanged, over all results and over those of \
      1000 tokens or more, counted with --tokenizer.\n\n\
+     Results in sidechain records, which are subagents', are in none of those tables. A last \
+     section judges them by the same rule and gives, for all their tools and for the hook \
+     matcher, the results, tokens and ratio under each profile and the distribution. There an \
+     id counts once per file, and not when the main chain of that file holds it too; a copy \
+     in another file counts again. They are measured in tokens and not priced: the bill and \
+     its shares are the main chain's.\n\n\
      With --payloads, PATH holds saved tool results instead: every regular file whose name \
      ends in .json (or PATH itself, when it is a regular file) is one result, its bytes taken \
      as found, judged by the same rule. The same entries are skipped, and the same limits on \

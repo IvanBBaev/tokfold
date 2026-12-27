@@ -90,7 +90,9 @@ here too.
   name: every regular `*.jsonl` file under the directory you name, which are Claude
   Code transcripts and hold your conversations. It only reads them, writes no file,
   reads no standard input, and prints aggregates and tool and server names (a server
-  name is cut from a tool name), never a result, a message or a path inside the tree. With `--payloads` the files
+  name is cut from a tool name), never a result, a message or a path inside the tree. The
+  transcripts of subagents are among those files; their results are measured too, and the
+  names of the tools that gave them are not printed. With `--payloads` the files
   are instead every regular `*.json` file under that directory, taken as saved tool
   results; nothing is written then either, and what is printed is aggregates alone, with
   no name from the tree. See *What the CLI reads*.
@@ -419,8 +421,9 @@ here too.
   length the file had when it was opened. Symbolic links and special files inside the
   tree are counted and never opened, so a FIFO named `x.jsonl` cannot block it. It
   keeps no line after it has been counted: what survives a file is per-tool token
-  sums, the token counts of each result before and after compression, the usage figures Claude recorded for each request keyed by its request id, and
-  the tool names, all in memory and gone at exit. Those
+  sums, the token counts of each result before and after compression, the usage figures Claude recorded for each request keyed by its request id, the
+  ids of the tool calls whose results it read, and
+  the names of the tools with a main-chain result, all in memory and gone at exit. Those
   names, which come from the transcripts, and the MCP server names cut from them (the
   text between `mcp__` and the next `__`, or all of the rest when there is none) are the
   only text from them that reaches standard output, and the text report prints both

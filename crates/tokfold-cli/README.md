@@ -179,7 +179,17 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   model's count. A result is what the tables above count, one `tool_result` block as the
   transcript holds it, so a copy in another file is one more result, and the numbers are
   not those of a distribution over distinct texts or over minified input. In `--json` it
-  is the `distribution` object. `--tokenizer` takes the same
+  is the `distribution` object. Everything so far is about the main chain. The results in
+  sidechain records (`"isSidechain": true`), which are subagents', come in a last section
+  of their own, because Claude Code runs the hook inside subagents too. They are judged by
+  the same rule and reported for all their tools and for the `mcp__.*` matcher: the
+  results, tokens before and after, replacements and ratio under each profile, and the same
+  distribution. An id counts once per file, and not at all when the main chain of that file
+  holds it; a copy in another file counts again, and the report says how many counted
+  results have an id that several files hold. They are measured in tokens and not priced:
+  a subagent's requests are not in the bill. No tool or server of theirs is named. In
+  `--json` they are the `sidechain` object; `sidechainRecordsSkipped` still counts the
+  records the main-chain figures leave out, and equals `sidechain.records`. `--tokenizer` takes the same
   values as for `stats` and is reporting only; `cl100k`/`o200k` need the `tiktoken`
   feature and are refused with exit `2` otherwise, before `PATH` is read. Every number
   is printed beside its tokenizer and profile. `--json` prints the report as one line.
