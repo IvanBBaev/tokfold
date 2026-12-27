@@ -159,8 +159,9 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
      so is `bench`: it reads the \
      Claude Code transcripts (with --payloads, the saved tool results) under PATH, takes \
      no --input and no standard input, and \
-     writes nothing but its report. And so is `report`: it reads the log file LOG, on the \
-     same terms.\n\n",
+     writes nothing but its report. And so is `report`: it reads the log file LOG, takes \
+     no --input, reads standard input only when LOG names it, and writes nothing but its \
+     report.\n\n",
     exit_codes!()
 );
 
@@ -531,8 +532,10 @@ fn ensure_archive_is_not_the_input(input: Option<&Path>, archive: Option<&Path>)
 /// that command line, was the last copy of the document.
 ///
 /// Runs first in `compress`, `expand`, `stats` and `mcp`, before anything is read,
-/// cleared or written; `hook` and `bench` do not call it. Unix only, like the other
-/// same-file guards: elsewhere [`stdout_identity`] is `None` and nothing is refused.
+/// cleared or written; `hook` and `bench` do not call it. `report` makes the same
+/// comparison first, through [`stdout_is_the_input`], under a message that names its
+/// `LOG`. Unix only, like the other same-file guards: elsewhere [`stdout_identity`] is
+/// `None` and nothing is refused.
 fn ensure_output_is_not_the_input(input: Option<&Path>) -> Result<()> {
     ensure!(
         !stdout_is_the_input(input),
@@ -2081,7 +2084,8 @@ enum Command {
     Mcp,
     /// Claude Code hook run after each tool call: replace an MCP tool's result with its rendering
     /// when an encoder shrinks it. Exits 0 whatever the event holds; prints nothing
-    /// when it leaves the result alone.
+    /// when it leaves the result alone. With --dry-run, which needs --log, decide and log
+    /// but replace nothing.
     #[command(after_help = HOOK_HELP)]
     Hook(HookArgs),
     /// Measure what tokfold would save on the Claude Code transcripts under PATH, per tool,

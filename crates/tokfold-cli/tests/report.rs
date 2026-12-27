@@ -256,8 +256,13 @@ fn a_fifo_is_refused_without_being_opened() {
     use std::time::{Duration, Instant};
 
     let fifo = fresh("fifo");
-    let made = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
-    assert!(made.success());
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !made {
+        return; // no `mkfifo` on this box; nothing to assert about
+    }
     let mut child = Command::new(env!("CARGO_BIN_EXE_tokfold"))
         .args(["report", text_of(&fifo)])
         .stdin(Stdio::null())
@@ -279,6 +284,145 @@ fn a_fifo_is_refused_without_being_opened() {
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("not a regular file"),
         "{out:?}"
+    );
+}
+
+/// Run `report` on `log` with `stdout` as its standard output and nothing on its input.
+#[cfg(unix)]
+fn report_into(log: &str, stdin: Stdio, stdout: fs::File) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tokfold"))
+        .args(["report", log])
+        .stdin(stdin)
+        .stdout(stdout)
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run tokfold")
+}
+
+/// The whole refusal of a log that standard output is redirected to: it names the path as
+/// typed and promises nothing about the log's bytes, which `>` has already taken.
+#[cfg(unix)]
+fn assert_refused_as_its_own_output(out: &Output, log: &str) {
+    assert_eq!(out.status.code(), Some(2), "{log}: {out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "tokfold: LOG {log} is the file standard output is redirected to; \
+             output may not be written into the log it is read from\n"
+        )
+    );
+}
+
+#[cfg(unix)]
+const LINE: &[u8] = b"{\"tool\":\"mcp__a__b\",\"outcome\":\"not_cheaper\"}\n";
+
+/// `report x >> x` once appended the report to the log. The log is recognised by file
+/// identity, so a symlink, a hard link and a descriptor spelling are the same file.
+#[cfg(unix)]
+#[test]
+fn standard_output_redirected_into_the_log_is_refused() {
+    let log = fresh("own_output.jsonl");
+    let symlink = fresh("own_output_symlink.jsonl");
+    let hard = fresh("own_output_hard.jsonl");
+    fs::write(&log, LINE).expect("write the log");
+    std::os::unix::fs::symlink(&log, &symlink).expect("symlink");
+    fs::hard_link(&log, &hard).expect("hard link");
+    let append = |path: &Path| {
+        fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .expect("open for appending")
+    };
+
+    for (named, redirected) in [
+        (&log, &log),
+        (&symlink, &log),
+        (&log, &symlink),
+        (&hard, &log),
+        (&log, &hard),
+    ] {
+        let out = report_into(text_of(named), Stdio::null(), append(redirected));
+        assert_refused_as_its_own_output(&out, text_of(named));
+        assert_eq!(fs::read(&log).expect("read the log"), LINE);
+    }
+
+    let stdin = fs::File::open(&log).expect("open the log");
+    let out = report_into("/dev/stdin", stdin.into(), append(&log));
+    assert_refused_as_its_own_output(&out, "/dev/stdin");
+
+    let both = fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .open(&log)
+        .expect("open for reading and appending");
+    let out = report_into("/dev/stdout", Stdio::null(), both);
+    assert_refused_as_its_own_output(&out, "/dev/stdout");
+
+    // Over a write-only descriptor macOS cannot open this spelling to read it, so which
+    // step refuses depends on the platform. The log is left alone either way.
+    let out = report_into("/dev/stdout", Stdio::null(), append(&log));
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(fs::read(&log).expect("read the log"), LINE);
+}
+
+/// `report x > x`: the log is empty before tokfold starts, and is refused all the same,
+/// not reported as an empty log.
+#[cfg(unix)]
+#[test]
+fn a_log_emptied_by_its_own_redirect_is_refused() {
+    let log = fresh("own_output_truncated.jsonl");
+    fs::write(&log, LINE).expect("write the log");
+    let truncated = fs::File::create(&log).expect("truncate the log");
+    let out = report_into(text_of(&log), Stdio::null(), truncated);
+    assert_refused_as_its_own_output(&out, text_of(&log));
+    assert_eq!(fs::read_to_string(&log).expect("read the log"), "");
+}
+
+/// Another file, a device and the pipe [`tokfold`] reads the report from are not the log.
+#[cfg(unix)]
+#[test]
+fn a_standard_output_that_is_not_the_log_is_written() {
+    let log = fresh("other_output.jsonl");
+    let other = fresh("other_output_report.txt");
+    fs::write(&log, LINE).expect("write the log");
+    let expected = printed(tokfold(&["report", text_of(&log)], ""));
+
+    let file = fs::File::create(&other).expect("create the report");
+    printed(report_into(text_of(&log), Stdio::null(), file));
+    assert_eq!(fs::read_to_string(&other).expect("read"), expected);
+
+    let null = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/null")
+        .expect("open /dev/null");
+    printed(report_into(text_of(&log), Stdio::null(), null));
+    assert_eq!(fs::read(&log).expect("read the log"), LINE);
+}
+
+/// Standard input is read when `LOG` names it, and only then; the help says so.
+#[cfg(unix)]
+#[test]
+fn standard_input_is_read_only_when_log_names_it() {
+    let log = fresh("stdin.jsonl");
+    fs::write(&log, LINE).expect("write the log");
+    let named = printed(tokfold(&["report", text_of(&log)], "not a log line\n"));
+    assert!(
+        named.starts_with("log: 1 lines counted, 0 skipped"),
+        "{named}"
+    );
+
+    let out = Command::new(env!("CARGO_BIN_EXE_tokfold"))
+        .args(["report", "/dev/stdin"])
+        .stdin(fs::File::open(&log).expect("open the log"))
+        .output()
+        .expect("run tokfold");
+    assert_eq!(printed(out), named);
+
+    let help = printed(tokfold(&["report", "--help"], ""));
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        help.contains("standard input only when LOG names it"),
+        "{help}"
     );
 }
 

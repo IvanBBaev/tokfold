@@ -32,7 +32,10 @@ only timezone in which the release timestamps can be checked against anything.
   tool and MCP server, and the bytes and tokens the `replaced` lines saved, as aligned
   text or with `--json` as one line. Lines with the outcome `would_replace` have their own
   heading and are never part of that saving. An outcome or a key this build does not know
-  is counted under its own name, and a line it cannot use is counted as skipped.
+  is counted under its own name, and a line it cannot use is counted as skipped. On Unix a
+  standard output redirected into the log itself (`tokfold report x >> x`) is refused before
+  the log is read, exit `2`, as `compress` refuses its own input; after `> x` the shell has
+  emptied the log already.
 - **`tokfold bench` prints how the results spread, not only their sums.** A new
   distribution table gives, for all tools and for the `mcp__.*` matcher under each of the
   three profiles, the number of results, the median of tokens after over tokens before and

@@ -31,7 +31,9 @@
 //! is refused before the open, the opened file is checked again, and it is read to the
 //! length it had then, so a hook appending meanwhile does not extend the run. A FIFO
 //! swapped in between the check and the open blocks it, the window `bench` documents.
-//! Nothing is written but the report. Names in the log are untrusted text: the tables print
+//! Nothing is written but the report, and not into the log: a standard output that is the
+//! file `LOG` names is refused before the log is read, with the comparison `compress` makes
+//! (Unix only, like that one). Names in the log are untrusted text: the tables print
 //! them through [`bench::label`], and `--json` as JSON strings.
 
 use std::collections::BTreeMap;
@@ -49,9 +51,11 @@ use crate::bench::{self, int, label, percent, server_label};
 
 /// The contract for `report`, appended to its `--help`.
 pub const HELP: &str = "Reads LOG, the file tokfold hook --log PATH appends to, and nothing else: \
-     no standard input, no network, no file written. LOG must be a regular file and is read to \
-     the length it had when it was opened. The report prints the names in the log (tools, their \
-     servers, outcome codes and keys this build does not know) and numbers.\n\n\
+     standard input only when LOG names it, as /dev/stdin does; no network, no file written. \
+     LOG must be a regular file and is read to the length it had when it was opened. On Unix a \
+     LOG that is also the file standard output is redirected to is refused before it is read; \
+     with > the shell has emptied that file by then. The report prints the names in the log \
+     (tools, their servers, outcome codes and keys this build does not know) and numbers.\n\n\
      Saved is before minus after, summed over the replaced lines that carry both numbers; it \
      can be negative. replaced means the hook wrote its reply without an error. would_replace \
      lines, which a dry run logs, are summed under their own heading and never added to that \
@@ -60,7 +64,8 @@ pub const HELP: &str = "Reads LOG, the file tokfold hook --log PATH appends to, 
      A line that is not a JSON object with a string outcome is counted and skipped. An outcome \
      code or a key this build does not know is counted under its own name.\n\n\
      Exit codes: 0 report printed, for an empty log too; 2 a LOG that is missing, not a regular \
-     file or not readable, or a report that cannot be written.";
+     file, not readable or the file standard output is redirected to, or a report that \
+     cannot be written.";
 
 /// The outcome of a run whose reply replaced at least one text.
 const REPLACED: &str = "replaced";
@@ -100,6 +105,14 @@ const KEYS: [&str; 11] = [
 /// Print the report on `args.log`.
 pub fn run(args: &ReportArgs) -> Result<ExitCode> {
     let path = &args.log;
+    // Before the read. After `>` the log is empty already, so the message says what was
+    // compared and nothing about the bytes.
+    ensure!(
+        !crate::stdout_is_the_input(Some(path)),
+        "LOG {} is the file standard output is redirected to; \
+         output may not be written into the log it is read from",
+        path.display()
+    );
     let reading = || format!("reading {}", path.display());
     let meta = fs::metadata(path).with_context(reading)?;
     ensure!(meta.is_file(), "{} is not a regular file", path.display());

@@ -223,8 +223,12 @@ or a tool get back what was really there.
   (`a_fifo_is_refused_without_being_opened`); a symlink is followed, and the file is
   checked again after its open. The window `bench` has is here too: a regular file
   replaced by a FIFO between the check and the open blocks that open. The rustdoc of
-  `report.rs` names it; nothing closes it. `LOG` is not compared with standard output,
-  so `report run.log > run.log` finds the log already emptied by the shell.
+  `report.rs` names it; nothing closes it. On Unix a `LOG` that is the
+  regular file standard output is redirected to is refused before it is read, exit `2`,
+  by the comparison `compress` makes (`stdout_is_the_input` in
+  `crates/tokfold-cli/src/main.rs`;
+  `standard_output_redirected_into_the_log_is_refused`). With `>>` that leaves the log as
+  it was; with `>` the shell emptied it before tokfold started.
 - **What it decides.** Nothing. It compresses nothing and prices nothing: its numbers
   are the ones in the log, and a log someone else can write reports what they wrote.
 

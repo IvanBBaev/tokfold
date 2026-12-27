@@ -216,10 +216,11 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   what the `replaced` lines saved. An outcome or a key this build does not know is
   counted under its own name, and the value of such a key is not read. A line that is not
   a JSON object with a string `outcome` is counted as skipped. `--json` prints the report
-  as one line. It reads `LOG` and nothing else: no standard input, no network, no file
-  written. The text form escapes the names it takes from the log. Exit `0` with a report,
-  also for an empty log, and `2` for a `LOG` that is missing, is not a regular file or
-  cannot be read, or a report it cannot write.
+  as one line. It reads `LOG` and nothing else: standard input only when `LOG` names
+  it (`tokfold report /dev/stdin < run.log`), no network, no file written. The
+  text form escapes the names it takes from the log. Exit `0` with a report, also for an empty log, and `2` for a `LOG` that is missing, is not a regular file,
+  cannot be read or, on Unix, is the file standard output is redirected to, or a report it
+  cannot write.
 
 Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
@@ -845,6 +846,8 @@ stats < notes.txt >> notes.txt` over non-JSON is refused where `0.0.1` failed to
 compute stats (exit `2` both times). The same `>` caveat applies: `tokfold compress -i log.json > log.json` has lost
 `log.json` before tokfold runs, and the refusal only keeps a rejected empty input
 from also deleting the archive at `--archive`.
+`tokfold report run.log >> run.log` is refused by the same comparison, also on Unix and
+with exit `2`; after `tokfold report run.log > run.log` the log is empty all the same.
 
 ## Licence
 
