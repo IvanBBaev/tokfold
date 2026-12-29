@@ -60,6 +60,17 @@ only timezone in which the release timestamps can be checked against anything.
   and every main-chain table are what they were. In `--json` this is the new `sidechain`
   key. `sidechainRecordsSkipped` keeps its value, the number of records the main-chain
   figures leave out; the text report no longer calls them skipped.
+- **`tokfold bench` recognises results that are renderings already.** A transcript recorded
+  with the hook installed holds renderings where the results were, and `bench` counted each
+  as a result the engine refuses. A text that opens as a rendering and decodes now puts its
+  result in a new class, `already replaced`, in the main chain, in sidechain records and
+  with `--payloads`. The class gives the tokens as found and those of the JSON the text
+  decodes to, which is a reconstruction and not the original text. That number is in no
+  other figure: every row, profile, distribution and share counts such a result as found
+  and unchanged, as before. The class table has a new row and the server table a new
+  column; in `--json` every `classes` object has the new key `alreadyReplaced`. A result
+  that moves there leaves the class it was counted in, such as `notJson`; one that opens as
+  a rendering and does not decode stays where it was.
 
 ### Documentation
 

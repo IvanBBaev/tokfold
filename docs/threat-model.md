@@ -186,6 +186,14 @@ or a tool get back what was really there.
   results instead: every regular `*.json` file under it is read whole, up to the same
   length, and measured as one result. That report has no price, no tool and no server,
   and prints no text from the files and no file name.
+- **Renderings in the input.** A text that opens as a rendering is handed to the rendering
+  decoder under its default limits, so transcript content (A1) reaches that decoder here
+  without an `expand` by the user. `bench` adds no limit of its own. A text the decoder
+  refuses, for its form, its rebuilt size or its depth, is judged like any other text
+  (`a_rendering_over_the_limits_of_decode_is_refused`). One it reads is counted as already
+  replaced, and that says only that the text decodes: a tool can return such a text
+  itself, and `bench` then counts its result as found and does not compress it. The
+  decoded JSON is counted and dropped, and none of it is printed.
 - **Trust boundary.** The invoking user is trusted for `PATH`. The transcripts'
   *content* is not: it is tool output and conversation (A1), and a tool name is text a
   transcript supplies, so the text report escapes it and the server name cut from it

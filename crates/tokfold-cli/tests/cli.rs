@@ -5750,6 +5750,10 @@ fn bench_json_breaks_the_ratio_down_by_class_server_and_profile() {
     for empty in ["tooLarge", "tooDeep", "refusedOther", "passthrough"] {
         assert_eq!(count(&get(&total, empty)), (Some(0), Some(0)), "{empty}");
     }
+    assert_eq!(
+        get(&total, "alreadyReplaced").to_string(),
+        r#"{"results":0,"tokensFound":0,"reconstructedTokensBefore":0,"foundOverReconstructed":null}"#
+    );
     let not_shorter = get(&total, "notShorter");
     assert_eq!(count(&not_shorter), (Some(0), Some(0)));
     assert_eq!(int(&not_shorter, "renderingTokens"), Some(0));
@@ -6005,6 +6009,148 @@ fn bench_sidechain() -> String {
     ]
     .join("\n")
         + "\n"
+}
+
+/// `value` without its `classes`, at any depth.
+fn without_classes(value: &tokfold_mcp::json::Value) -> tokfold_mcp::json::Value {
+    use tokfold_mcp::json::Value;
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(key, _)| key.as_str() != "classes")
+                .map(|(key, value)| (key.clone(), without_classes(value)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(without_classes).collect()),
+        other => other.clone(),
+    }
+}
+
+/// A transcript recorded with the hook installed: the main-chain and the sidechain result
+/// are renderings. Each is in the class `alreadyReplaced`, with a reconstructed count
+/// before, and every other figure is the one the same transcript gives when the texts do
+/// not decode: the ratio rows, the servers, the distribution and the bill take them as
+/// found.
+#[test]
+fn bench_counts_a_rendering_apart_and_changes_no_other_figure() {
+    use tokfold_core::{Compressor, Config, HeuristicEstimator, TokenEstimator as _};
+    use tokfold_mcp::json::{self, Value};
+
+    let original = std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8");
+    let rendering = Compressor::new(Config::default())
+        .compress(COMPRESSIBLE_JSON)
+        .expect("the fixture compresses")
+        .rendering;
+    assert!(rendering.as_bytes().starts_with(SENTINEL_PREFIX));
+    // Another digit in the sentinel, so nothing decodes and no token count moves.
+    let broken = rendering.replacen("#tkfd1 ", "#tkfd2 ", 1);
+    assert_ne!(broken, rendering);
+    let est = |text: &str| HeuristicEstimator.estimate(text);
+    assert_eq!(est(&broken), est(&rendering));
+
+    let dir = scratch_dir("bench_already_replaced");
+    let reports = |text: &str| {
+        let transcript = (bench_transcript() + &bench_sidechain()).replace(
+            &Value::string(original).to_string(),
+            &Value::string(text).to_string(),
+        );
+        fs::write(dir.join("session.jsonl"), transcript).expect("write the transcript");
+        let run = |args: &[&str]| {
+            let out = run_bench(args);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            String::from_utf8(out.stdout).expect("utf-8")
+        };
+        (
+            json::parse(run(&["--json", path_str(&dir)]).trim_end()).expect("JSON"),
+            run(&[path_str(&dir)]),
+        )
+    };
+    let (with, text) = reports(&rendering);
+    let (without, plain) = reports(&broken);
+
+    assert_eq!(
+        without_classes(&with).to_string(),
+        without_classes(&without).to_string()
+    );
+    let (found, before) = (est(&rendering), est(original));
+    let class = |report: &Value, path: &[&str]| {
+        path.iter()
+            .chain(&["classes", "alreadyReplaced"])
+            .try_fold(report, |value, key| value.get(key))
+            .expect("the class")
+            .to_string()
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let ratio = found as f64 / before as f64;
+    for path in [
+        &["total"][..],
+        &["hookMatched"],
+        &["sidechain", "total"],
+        &["sidechain", "hookMatched"],
+    ] {
+        assert_eq!(
+            class(&with, path),
+            format!(
+                r#"{{"results":1,"tokensFound":{found},"reconstructedTokensBefore":{before},"foundOverReconstructed":{ratio}}}"#
+            ),
+            "{path:?}"
+        );
+        assert!(class(&without, path).starts_with(r#"{"results":0,"#));
+    }
+
+    // The text says that the count before is a reconstruction wherever it prints one.
+    let note = format!(
+        "  already replaced: 1 results hold a text that opens as a tokfold rendering and \
+         decodes\n    (who wrote it is not known): {found} tokens as found, {before} with the \
+         JSON it decodes to\n    in its place -- a reconstruction, not the original text -- \
+         ratio {ratio:.4}. Every other\n    figure counts them as found and unchanged, under \
+         all three profiles.\n"
+    );
+    for label in [
+        "\nall tools:\n",
+        "\nmcp__.* (hook matcher):\n",
+        "\nsidechain, all tools:\n",
+        "\nsidechain, mcp__.* (hook matcher):\n",
+    ] {
+        assert!(text.contains(&format!("{label}{note}")), "{label}: {text}");
+    }
+    assert!(!plain.contains("already replaced:"), "{plain}");
+    assert!(!text.contains("item0"), "{text}");
+}
+
+/// A saved rendering is recognised in a payload directory too, and both forms of the
+/// report say what its count before is.
+#[test]
+fn bench_payloads_counts_a_rendering_apart() {
+    let dir = scratch_dir("bench_payloads_rendering");
+    fs::write(dir.join("a.json"), "#tkfd1 min\n{\"a\":\"canary\"}\n").expect("write");
+    fs::write(dir.join("b.json"), "#tkfd1 min\n{\"a\":").expect("write");
+    let run = |args: &[&str]| {
+        let out = run_bench(args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).expect("utf-8");
+        assert!(!stdout.contains("canary"), "{stdout}");
+        stdout
+    };
+    let text = run(&["--payloads", path_str(&dir)]);
+    assert!(
+        text.contains("\nrefused:   1 by the engine under profile balanced"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nalready replaced: 1 results hold a text that opens as a tokfold"),
+        "{text}"
+    );
+    assert!(
+        text.contains("in its place -- a reconstruction, not the original text -- ratio "),
+        "{text}"
+    );
+    let json = run(&["--payloads", "--json", path_str(&dir)]);
+    assert!(
+        json.contains(r#""alreadyReplaced":{"results":1,"tokensFound":"#),
+        "{json}"
+    );
 }
 
 /// A subagent's results get rows of their own and change no other figure: every key an
@@ -6266,6 +6412,7 @@ fn bench_text_states_its_configuration_and_prints_no_content() {
     for row in [
         "not JSON or JSON Lines            1              6    9.68%              -         0              0    0.00%              -\n",
         "accepted, no encoder won          1             56   90.32%              -         1             56  100.00%              -\n",
+        "already replaced                  0              0    0.00%              -         0              0    0.00%              -\n",
         "replaced                          0              0    0.00%              0         0              0    0.00%              0\n",
     ] {
         assert!(stdout.contains(row), "{row:?} missing: {stdout}");
@@ -6275,7 +6422,7 @@ fn bench_text_states_its_configuration_and_prints_no_content() {
         "no per-encoder row without a result: {stdout}"
     );
     assert!(
-        stdout.contains("\nsrv         1         1             56             56   1.0000         0        0       1            0\n"),
+        stdout.contains("\nsrv         1         1             56             56   1.0000         0        0       1            0        0\n"),
         "{stdout}"
     );
     // The profile table measures all three whichever one is named.

@@ -133,7 +133,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 - `tokfold hook` — a Claude Code `PostToolUse` hook; see *Using it as a Claude Code
   hook* below. Run as a hook with arguments it accepts, it always exits `0`.
 - `tokfold bench <PATH>` — measures what tokfold would save on real Claude Code
-  transcripts before you install the hook. `PATH` is a directory searched recursively
+  transcripts. `PATH` is a directory searched recursively
   for `*.jsonl` (such as `~/.claude/projects`) or one transcript. A result the same file
   holds more than once counts once until the next compaction; the copies are reported as
   repeated. Every main-chain tool result is compressed with `--profile`, each of its text
@@ -156,16 +156,32 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   of requests that carry it. The shares mix units — results in the `--tokenizer`'s
   tokens, the bill in Claude's — and the report says so. Three breakdowns follow. Under
   `--profile` every result falls in one class — refused (not JSON or JSON Lines, over
-  the input size limit, nested too deep), accepted with passthrough winning, won by an
+  the input size limit, nested too deep), accepted with passthrough winning, already
+  replaced, won by an
   encoder whose rendering is not shorter in bytes, or replaced — the last two split by
   encoder with the renderings' tokens beside the results'; the classes' results and
   tokens before sum to the row's. A result of several texts is in the class of the text
   that got furthest, its rendering tokens count the texts left alone as they are, and an
   encoder entry named `mixed`, with a `null` `encoderId` in `--json`, holds the results
-  whose texts were won by different encoders. The results the hook reaches are rolled up by server (the text
+  whose texts were won by different encoders. A result is *already replaced* when a text of
+  it opens as a rendering (`#tkfd1`, or the frame of version 0.0.1) and `expand
+  --rendering`'s decoder reads it within its default limits, which is what a transcript
+  recorded with the hook installed holds; it does not show who wrote the text or under
+  which profile. No profile compresses such a text again: it is counted as found, with
+  equal tokens before and after, in every row, profile, distribution and cost, so there
+  those figures are what is still to save and not what the hook has saved. The tokens of
+  the JSON it decodes to are in this class alone, and are a reconstruction: that JSON
+  equals the original as a value tree, while its whitespace, the spelling of its string
+  escapes and the line layout of JSON Lines can differ. When another text of the result is
+  one the hook would replace, the result is in the class replaced and no reconstruction is
+  given. A text that opens so and does not decode is judged like any other. In `--json`
+  the class is `alreadyReplaced`, with `results`, `tokensFound`,
+  `reconstructedTokensBefore` and `foundOverReconstructed`; the text report explains it
+  below the class table when there is such a result. Sidechain results and `--payloads`
+  files are treated the same way. The results the hook reaches are rolled up by server (the text
   between `mcp__` and the next `__`, or all of the rest), with the number of each
-  server's tools that have one and its classes; the servers sum to the `mcp__.*` row. And every result is compressed
-  under all three profiles, each reported with its replacements, tokens after, ratio
+  server's tools that have one and its classes; the servers sum to the `mcp__.*` row. And every result not already replaced
+  is compressed under all three profiles, each reported with its replacements, tokens after, ratio
   and saving share, whichever profile `--profile` names; a rendering two profiles
   produce alike is counted once. In `--json` these are the `classes` key of every
   tool row and of `total` and `hookMatched`, and the `servers` and `profiles` arrays;

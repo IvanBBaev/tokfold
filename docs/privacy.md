@@ -421,21 +421,24 @@ here too.
   length the file had when it was opened. Symbolic links and special files inside the
   tree are counted and never opened, so a FIFO named `x.jsonl` cannot block it. It
   keeps no line after it has been counted: what survives a file is per-tool token
-  sums, the token counts of each result before and after compression, the usage figures Claude recorded for each request keyed by its request id, the
-  ids of the tool calls whose results it read, and
+  sums, the token counts of each result before and after compression, for a result that is a
+  rendering already the token count of the JSON it decodes to, the usage figures Claude recorded
+  for each request keyed by its request id, the ids of the tool calls whose results it read, and
   the names of the tools with a main-chain result, all in memory and gone at exit. Those
   names, which come from the transcripts, and the MCP server names cut from them (the
   text between `mcp__` and the next `__`, or all of the rest when there is none) are the
   only text from them that reaches standard output, and the text report prints both
-  escaped. Between the type check
+  escaped. A rendering found in a transcript is decoded, so the JSON it stands for is in
+  memory, beside the rendering, until its tokens are counted; that JSON is not printed and
+  not kept. Between the type check
   and the open a file can be replaced; the open is then checked again, so a swapped-in
   special file is counted as unreadable, but a FIFO swapped in at that instant blocks
   the open. That window is documented in the rustdoc of `bench.rs`, not closed.
   With `--payloads` the same walk opens the regular files whose name ends in `.json`
   instead (`crates/tokfold-cli/src/bench/payloads.rs`), under the same rules for links,
   special files and length, and with the same window. Each file is held in memory whole
-  while it is measured; what survives it is token counts and class totals, and neither a
-  text nor a file name from the tree reaches standard output.
+  while it is measured, and a file that is a rendering is decoded as above; what
+  survives it is token counts and class totals, and neither a text nor a file name from the tree reaches standard output.
 - **`report` reads one log** (`run` and `read_log` in
   `crates/tokfold-cli/src/report.rs`). A symlink at its `LOG` argument is followed, and
   a path that does not resolve to a regular file is refused before it is opened, exit

@@ -355,8 +355,7 @@ but replace nothing: a result it would have replaced is logged as `would_replace
 ### `tokfold bench <PATH>` — what the hook would save, on your transcripts
 
 `PATH` is a directory of Claude Code transcripts searched recursively for `*.jsonl`
-(such as `~/.claude/projects`), or one transcript. Use sessions recorded
-without the hook: with it, a transcript holds the renderings and the saving does not show. For each tool name, `bench`
+(such as `~/.claude/projects`), or one transcript. For each tool name, `bench`
 reports the main-chain tool results, their tokens before and after compression with
 `--profile`, the ratio and how many results the hook's default byte rule would
 replace, judging each text block of a result on its own as the hook does, with sums
@@ -370,12 +369,21 @@ measured with; the pricing model is in the CLI README.
 
 Three breakdowns explain each ratio. The results are split by class under
 `--profile`: refused by the engine (not JSON or JSON Lines, over the size limit,
-nested too deep), accepted with no encoder winning, won by an encoder whose rendering
-is not shorter in bytes (so the hook leaves it alone), and replaced — the last two per
-encoder. The `mcp__` results the hook reaches are rolled up by MCP server, the name between `mcp__` and
+nested too deep), accepted with no encoder winning, already replaced (below), won by an
+encoder whose rendering is not shorter in bytes (so the hook leaves it alone), and
+replaced — the last two per encoder. The `mcp__` results the hook reaches are rolled up by MCP server, the name between `mcp__` and
 the next `__` (all of the rest when there is none). And all three profiles are measured
 side by side whichever one `--profile` names, so one run shows what `aggressive` would
 add.
+
+A session recorded with the hook installed holds renderings where the results were. A
+text that opens as a rendering and decodes is not compressed again: every row, share and
+distribution counts it as found, so on such a session they show what is still to save, not
+what the hook has saved. The class of results already replaced gives their tokens as found
+beside those of the JSON they decode to. That second number is a reconstruction, not a
+measurement of the original: the JSON has the same values, and its whitespace, among other
+things, can differ. It enters no other figure. A text that decodes is not proof that the
+hook wrote it. Subagents' results and `--payloads` files are treated the same way.
 
 A sum hides whether many results shrink a little or a few shrink a lot, so a distribution
 table weighs every result the same. For all tools and for the `mcp__.*` matcher, under

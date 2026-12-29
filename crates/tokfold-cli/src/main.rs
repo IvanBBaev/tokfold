@@ -42,7 +42,8 @@
 //!   transcripts: per tool, per result class, per MCP server and per profile, and as
 //!   a share of the bill those transcripts record. It reads only, writes nothing but
 //!   its report, and prints aggregates and tool and server names, never content; see
-//!   the `bench` module. With `--payloads` it measures a directory of saved results
+//!   the `bench` module. A result that is a rendering already is counted as found, in a
+//!   class of its own. With `--payloads` it measures a directory of saved results
 //!   instead, one per `.json` file, and prints aggregates alone.
 //! * `report` — sum the lines `hook --log` wrote: per outcome, per tool and per MCP
 //!   server, with the bytes and tokens the replaced results saved. It reads that one
@@ -218,10 +219,17 @@ const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files un
      mix units: tool results in the chosen tokenizer's tokens, the bill in the tokens Claude \
      reported in each request's usage.\n\n\
      Three breakdowns explain each ratio: the results by class under --profile (refused by \
-     the engine and why, no encoder won, an encoder won but the rendering is not shorter in \
-     bytes, replaced -- the last two per encoder), the mcp__ results rolled up by server (the \
+     the engine and why, no encoder won, already replaced, an encoder won but the rendering is \
+     not shorter in bytes, replaced -- the last two per encoder), the mcp__ results rolled up by server (the \
      name between mcp__ and the next __ or the end), and all three profiles side by side \
      whichever one --profile names.\n\n\
+     A transcript recorded with the hook installed holds renderings where the results were. A \
+     text that opens as a rendering and decodes is compressed under no profile, and every row, \
+     distribution and share counts it as found: they show what is still to save, not what the \
+     hook has saved. The class already replaced holds such results, and gives beside their \
+     tokens those of the JSON they decode to. That is a reconstruction, equal to the original \
+     as JSON values and not in every byte, and it enters no other figure. That a text decodes \
+     does not show who wrote it. The same holds in sidechain records and with --payloads.\n\n\
      A distribution follows, where every result weighs the same: under each profile, the \
      number of results, the median of tokens after over tokens before (of an even number, the \
      mean of the middle two) and the share left unchanged, over all results and over those of \

@@ -9,7 +9,8 @@
 //! the result of the call that launched it, under that call's own `tool_use_id`. Nothing
 //! here depends on the file's name or place: the flag of the record decides.
 //!
-//! * **What is a result, its tokens and the replacement rule** are the main chain's.
+//! * **What is a result, its tokens and the replacement rule** are the main chain's, and so
+//!   is what is done with a text that is a rendering already.
 //! * **Its tool** is named by a sidechain `tool_use` of the same file or, failing that, by a
 //!   main-chain one. The main chain does not look at sidechain names.
 //! * **A repeated result counts once per file**, a compaction between the copies or not.
@@ -33,9 +34,9 @@ use tokfold_mcp::json::{Object, Value};
 
 use super::distribution::{self, Distribution, Side};
 use super::{
-    ALL_TOOLS, HOOK_MATCHED, Later, Outcome, PROFILES, PerProfile, Row, UNKNOWN_TOOL, hook_matches,
-    int, is_boundary, is_failed, judge_texts, profile_cells, profile_fields, profile_name,
-    result_id, result_texts, row_json, to_u64, tool_use,
+    ALL_TOOLS, HOOK_MATCHED, Later, Outcome, PROFILES, PerProfile, Row, UNKNOWN_TOOL,
+    already_replaced_note, hook_matches, int, is_boundary, is_failed, judge_texts, profile_cells,
+    profile_fields, profile_name, result_id, result_texts, row_json, to_u64, tool_use,
 };
 use crate::ProfileArg;
 
@@ -323,6 +324,12 @@ impl Sidechain {
                     row.before.total,
                     profile_cells(row, profile)
                 )?;
+            }
+        }
+        for (name, row) in [(ALL_TOOLS, &self.total), (HOOK_MATCHED, &self.hooked)] {
+            let note = already_replaced_note(&row.classes, "  ");
+            if !note.is_empty() {
+                write!(out, "sidechain, {name}:\n{note}")?;
             }
         }
         writeln!(out)?;

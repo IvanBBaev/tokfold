@@ -22,6 +22,10 @@
 //!   mode gives that refusal. A file that is not UTF-8 is refused for another reason,
 //!   `refusedOther`; its tokens before are those of its text with `U+FFFD` in place of
 //!   what does not decode, since a tokenizer counts text.
+//! * **A file that is a rendering already** is recognised as in a transcript: it is a result
+//!   left as found, and its tokens before are given as a reconstruction, apart. The opening
+//!   is looked for at the first byte, so a file with a byte order mark before it is refused
+//!   as not JSON.
 //! * **A file that cannot be read** is counted as unreadable and is not a result.
 //!
 //! Each result is judged by the rule the transcript mode uses, with the hook's allowance
@@ -53,8 +57,8 @@ use tokfold_mcp::json::{Object, Value};
 
 use super::distribution::{self, Distribution, Side};
 use super::{
-    Later, PROFILES, PerProfile, RULE, Row, collect, int, measure, open_regular, profile_cells,
-    profile_fields, profile_name, row_json, to_u64, tokenizer_line,
+    Later, PROFILES, PerProfile, RULE, Row, already_replaced_note, collect, int, measure,
+    open_regular, profile_cells, profile_fields, profile_name, row_json, to_u64, tokenizer_line,
 };
 use crate::hook::Budget;
 use crate::{BenchArgs, ProfileArg};
@@ -262,7 +266,9 @@ impl Report<'_> {
             classes.too_large.results,
             classes.too_deep.results,
             classes.refused_other.results
-        )
+        )?;
+        out.push_str(&already_replaced_note(classes, ""));
+        Ok(())
     }
 
     /// The three profiles, one row each.
@@ -349,6 +355,33 @@ mod tests {
             let at = row.profiles.get(profile);
             assert_eq!((at.replaced, at.after.total), (0, row.before.total));
             assert_eq!(payloads.spread.spread(profile, 0).unchanged, 4);
+        }
+    }
+
+    /// A saved rendering, as `tokfold compress > file.json` leaves it, is recognised, with a
+    /// newline after it or not; one behind a byte order mark is not.
+    #[test]
+    fn a_saved_rendering_is_already_replaced() {
+        let compressors = PerProfile::build(|profile| Compressor::new(crate::config_for(profile)));
+        let mut payloads = Payloads::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+        let json = r#"{"a":1,"b":[1,2,3,4]}"#;
+        let rendering = format!("#tkfd1 min\n{json}");
+        payloads.file(rendering.as_bytes());
+        payloads.file(format!("{rendering}\n").as_bytes());
+        payloads.file(format!("\u{feff}{rendering}").as_bytes());
+        let row = &payloads.row;
+        let est = |text: &str| u64::try_from(HeuristicEstimator.estimate(text)).unwrap();
+        let already = row.classes.already_replaced;
+        assert_eq!((already.results, row.classes.not_json.results), (2, 1));
+        assert_eq!(
+            already.before,
+            est(&rendering) + est(&format!("{rendering}\n"))
+        );
+        assert_eq!(already.rendering, 2 * est(json));
+        for profile in super::PROFILES {
+            let at = row.profiles.get(profile);
+            assert_eq!((at.replaced, at.after.total), (0, row.before.total));
+            assert_eq!(payloads.spread.spread(profile, 0).unchanged, 3);
         }
     }
 

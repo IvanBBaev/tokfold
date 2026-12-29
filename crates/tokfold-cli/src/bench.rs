@@ -81,9 +81,22 @@
 //!   below `1` is a saving the hook would deliver, and a ratio above `1` is possible
 //!   only under an exact tokenizer that disagrees with the heuristic the gate prices
 //!   with.
-//!   One difference from the hook remains: a transcript recorded with the hook installed holds the renderings, not the
-//!   results they replaced, so a replaced result is counted there as one the engine
-//!   refuses: measure on sessions recorded without the hook.
+//! * **A text that is a rendering already** is not judged, under any of the three profiles:
+//!   a transcript recorded with the hook installed holds the renderings, not the results
+//!   they replaced, and it does not record the profile that made them. Such a text opens
+//!   with the `#tkfd1` sentinel, or with the frame of version 0.0.1, and
+//!   [`tokfold_core::decode()`] reads it within its default limits. That is all the report
+//!   claims for it: the hook, an MCP `compress` reply and a person can each have written
+//!   it. One that opens so and does not decode is judged like any other text. The rule
+//!   holds for main-chain results, sidechain results and payload files.
+//!   * *Every row, median, share and cost counts it as found*, with its tokens after equal
+//!     to its tokens before, so no figure mixes measured texts with reconstructed ones.
+//!     On a transcript recorded with the hook a ratio is what is still to save, not what
+//!     the hook has saved.
+//!   * *The tokens before it was replaced* are in the class `already replaced` alone, and
+//!     are those of the JSON it decodes to: **a reconstruction**. That JSON equals the
+//!     original as a value tree; its whitespace, the spelling of its string escapes and,
+//!     for JSON Lines, the line layout can differ, and so can the token count.
 //! * **The hook's reach** is its default matcher, `mcp__.*`: Claude Code hands an MCP
 //!   tool's result to the hook as a string or as content blocks, which it can replace,
 //!   and a built-in tool's as an object, which it leaves alone. It is not
@@ -135,10 +148,14 @@
 //!   deep, or another reason (none today: the engine's fourth error is for bytes that are
 //!   not UTF-8, and a transcript's text is a `str`); it accepted it and passthrough won; an encoder won but
 //!   its rendering is not shorter in bytes, so the hook would leave the result alone;
-//!   or it was replaced. The last two are split by encoder, and carry the renderings'
-//!   tokens beside the results'. A result of several texts is in the class of the text
-//!   that got furthest — replaced, then won but not shorter, then passthrough, then
-//!   refused, for the first text's reason. Its rendering tokens are the whole result's
+//!   it holds a rendering already, by the rule above; or it was replaced. The class of an
+//!   encoder that won without a shorter rendering and the class of the replaced results
+//!   are split by encoder, and carry the renderings' tokens beside the results'; the class
+//!   of the results already replaced carries the reconstructed tokens. A result of several texts is in the class of the text
+//!   that got furthest — replaced, then already replaced, then won but not shorter, then
+//!   passthrough, then refused, for the first text's reason. So a result with one text
+//!   that is a rendering and one that the hook would replace is in the class `replaced`,
+//!   and no reconstruction is given for it. Its rendering tokens are the whole result's
 //!   with the renderings of that class in place, and its encoder is `mixed` when those
 //!   texts were won by different ones. The classes partition a row: their results and tokens
 //!   before sum to the row's, and the row's tokens after are its tokens before with
@@ -149,7 +166,8 @@
 //!   with such a result; a server whose every call failed is not listed.
 //! * **Profiles.** Every result is compressed under all three profiles whatever
 //!   `--profile` names, and each profile's replaced count, tokens after, ratio and
-//!   saving share are reported side by side; the classes and the tool and server
+//!   saving share are reported side by side. A text that is a rendering already is
+//!   the exception: it is left as found under all three. The classes and the tool and server
 //!   tables use the named profile. A rendering two profiles produce alike is counted
 //!   once.
 //!
@@ -165,7 +183,8 @@
 //! * **The median** of an even number of results is the mean of the middle two. A set
 //!   without a result has none.
 //! * **Unchanged** means not replaced by the rule above, so it is the results less the
-//!   replaced ones. It is not a comparison of token counts: under an exact tokenizer a
+//!   replaced ones. A result that holds a rendering already is unchanged, at a ratio of
+//!   `1`. It is not a comparison of token counts: under an exact tokenizer a
 //!   replacement can hold as many tokens as the result did.
 //! * **The size** is counted with `--tokenizer`, whose name the row carries. Under the
 //!   default that is the engine's estimate, not a model's count.
@@ -648,6 +667,10 @@ enum Outcome {
     /// An encoder won, but its rendering is not shorter in bytes than the text; the
     /// hook forwards the original. `rendering` is the rendering's token count.
     NotShorter { encoder: Winner<u8>, rendering: u64 },
+    /// The text is already a rendering: it opens as one and decodes, see
+    /// [`reconstruction`]. No profile judges it, and the hook forwards it as it is.
+    /// `reconstructed` is the token count of the JSON it decodes to.
+    AlreadyReplaced { reconstructed: u64 },
     /// An encoder won with a rendering shorter in bytes; the hook replaces the text.
     /// `rendering` is the rendering's token count, so the text's tokens after.
     Replaced { encoder: Winner<u8>, rendering: u64 },
@@ -660,7 +683,8 @@ impl Outcome {
             Self::Refused(_) => 0,
             Self::Passthrough => 1,
             Self::NotShorter { .. } => 2,
-            Self::Replaced { .. } => 3,
+            Self::AlreadyReplaced { .. } => 3,
+            Self::Replaced { .. } => 4,
         }
     }
 
@@ -668,11 +692,15 @@ impl Outcome {
     fn replacement(self) -> Option<u64> {
         match self {
             Self::Replaced { rendering, .. } => Some(rendering),
-            Self::Refused(_) | Self::Passthrough | Self::NotShorter { .. } => None,
+            Self::Refused(_)
+            | Self::Passthrough
+            | Self::NotShorter { .. }
+            | Self::AlreadyReplaced { .. } => None,
         }
     }
 
-    /// `self` with the encoder and the rendering tokens of more texts taken in.
+    /// `self` with the encoder and the rendering tokens, or the reconstructed ones, of
+    /// more texts taken in.
     fn with(self, more: Option<Winner<u8>>, tokens: u64) -> Self {
         let join = |encoder: Winner<u8>| more.map_or(encoder, |other| encoder.join(other));
         match self {
@@ -683,6 +711,9 @@ impl Outcome {
             Self::Replaced { encoder, rendering } => Self::Replaced {
                 encoder: join(encoder),
                 rendering: rendering.saturating_add(tokens),
+            },
+            Self::AlreadyReplaced { reconstructed } => Self::AlreadyReplaced {
+                reconstructed: reconstructed.saturating_add(tokens),
             },
             Self::Refused(_) | Self::Passthrough => self,
         }
@@ -699,6 +730,7 @@ impl Outcome {
                 Self::NotShorter { encoder, rendering } | Self::Replaced { encoder, rendering } => {
                     self.with(Some(encoder), rendering)
                 }
+                Self::AlreadyReplaced { reconstructed } => self.with(None, reconstructed),
                 Self::Refused(_) | Self::Passthrough => self,
             },
         }
@@ -743,8 +775,30 @@ fn judge(
     }
 }
 
-/// One text's tokens, and what every profile makes of it. A text over what is left of
-/// `budget` is not judged, as in the hook, and is refused for its size. The tokens of
+/// How a rendering opens, with the space that ends its sentinel: the `#tkfd1` sentinel,
+/// and the frame version 0.0.1 wrote.
+const RENDERING_OPENS: [&[u8]; 2] = [b"#tkfd1 ", "\u{27E6}tkfd:v1:".as_bytes()];
+
+/// The tokens of the JSON `text` decodes to, or `None` when `text` is not a rendering:
+/// it does not open as one, or [`tokfold_core::decode()`] returns an error for it. The
+/// opening is asked for because `decode` also accepts plain JSON, which it returns as it
+/// is.
+///
+/// `Some` says that the text decodes, and no more: anyone can write such a text, and the
+/// compressor need not produce it from that JSON. The JSON equals the compressed one as a
+/// value tree; it is not its text. The only bounds are the ones `decode` enforces by
+/// default. The JSON is dropped once it is counted.
+fn reconstruction(counter: &dyn TokenEstimator, text: &[u8]) -> Option<u64> {
+    if !RENDERING_OPENS.iter().any(|open| text.starts_with(open)) {
+        return None;
+    }
+    let decoded = tokfold_core::decode(text).ok()?;
+    Some(to_u64(counter.estimate(decoded.json())))
+}
+
+/// One text's tokens, and what every profile makes of it. A text that is already a
+/// rendering is not judged, whatever its size. Another text over what is left of
+/// `budget` is not judged either, as in the hook, and is refused for its size. The tokens of
 /// bytes that are not UTF-8 are those of the text with `U+FFFD` in place of what does not
 /// decode.
 fn measure(
@@ -755,6 +809,10 @@ fn measure(
 ) -> (u64, PerProfile<Outcome>) {
     let before = to_u64(counter.estimate(&String::from_utf8_lossy(text)));
     let fits = budget.take(text.len());
+    if let Some(reconstructed) = reconstruction(counter, text) {
+        let outcome = Outcome::AlreadyReplaced { reconstructed };
+        return (before, PerProfile::build(|_| outcome));
+    }
     let mut priced = Vec::new();
     let outcomes = PerProfile::build(|profile| {
         if fits {
@@ -835,6 +893,9 @@ struct Classes {
     passthrough: Count,
     /// By the encoder that won, `Mixed` last.
     not_shorter: BTreeMap<Winner<u8>, Count>,
+    /// Results that hold a rendering already. `before` is their tokens as found, and
+    /// `rendering` is the tokens of the JSON decoded from them, not of a rendering.
+    already_replaced: Count,
     /// By the encoder that won, `Mixed` last.
     replaced: BTreeMap<Winner<u8>, Count>,
 }
@@ -857,6 +918,9 @@ impl Classes {
                 .entry(encoder)
                 .or_default()
                 .add(before, rendering),
+            Outcome::AlreadyReplaced { reconstructed } => {
+                self.already_replaced.add(before, reconstructed);
+            }
             Outcome::Replaced { encoder, rendering } => self
                 .replaced
                 .entry(encoder)
@@ -871,6 +935,7 @@ impl Classes {
         self.too_deep.merge(&other.too_deep);
         self.refused_other.merge(&other.refused_other);
         self.passthrough.merge(&other.passthrough);
+        self.already_replaced.merge(&other.already_replaced);
         for (encoder, count) in &other.not_shorter {
             self.not_shorter.entry(*encoder).or_default().merge(count);
         }
@@ -1421,6 +1486,53 @@ fn by_encoder_json(by_encoder: &BTreeMap<Winner<u8>, Count>) -> Value {
         .build()
 }
 
+/// The class of results that hold a rendering already. Its keys are its own, because
+/// `tokensBefore` elsewhere is the text as found, and here the text before is known only as
+/// a reconstruction.
+fn already_replaced_json(count: &Count) -> Value {
+    Object::new()
+        .set("results", int(count.results))
+        .set("tokensFound", int(count.before))
+        .set("reconstructedTokensBefore", int(count.rendering))
+        .set(
+            "foundOverReconstructed",
+            opt_float(fraction(count.before, count.rendering)),
+        )
+        .build()
+}
+
+/// The text reports' note on the results of `classes` that hold a rendering already, as
+/// lines that start with `indent`; empty without one.
+fn already_replaced_note(classes: &Classes, indent: &str) -> String {
+    let count = &classes.already_replaced;
+    if count.results == 0 {
+        return String::new();
+    }
+    let ratio = fraction(count.before, count.rendering)
+        .map_or_else(|| "n/a".to_owned(), |ratio| format!("{ratio:.4}"));
+    format!(
+        "{indent}already replaced: {} results hold a text that opens as a tokfold rendering \
+         and decodes\n\
+         {indent}  (who wrote it is not known): {} tokens as found, {} with the JSON it \
+         decodes to\n\
+         {indent}  in its place -- a reconstruction, not the original text -- ratio {ratio}. \
+         Every other\n\
+         {indent}  figure counts them as found and unchanged, under all three profiles.\n",
+        count.results, count.before, count.rendering
+    )
+}
+
+/// The note on results already replaced for both sums; nothing for a sum without one.
+fn text_already_replaced(out: &mut String, all: &Classes, hook: &Classes) -> fmt::Result {
+    for (label, classes) in [(ALL_TOOLS, all), (HOOK_MATCHED, hook)] {
+        let note = already_replaced_note(classes, "  ");
+        if !note.is_empty() {
+            write!(out, "{label}:\n{note}")?;
+        }
+    }
+    Ok(())
+}
+
 /// A row's classes as a JSON object.
 fn classes_json(classes: &Classes) -> Value {
     let plain = |count: &Count| count_fields(Object::new(), count, false).build();
@@ -1431,6 +1543,10 @@ fn classes_json(classes: &Classes) -> Value {
         .set("refusedOther", plain(&classes.refused_other))
         .set("passthrough", plain(&classes.passthrough))
         .set("notShorter", by_encoder_json(&classes.not_shorter))
+        .set(
+            "alreadyReplaced",
+            already_replaced_json(&classes.already_replaced),
+        )
         .set("replaced", by_encoder_json(&classes.replaced))
         .build()
 }
@@ -1794,6 +1910,11 @@ impl Report<'_> {
             all.passthrough,
             hook.passthrough,
         );
+        plain(
+            "already replaced",
+            all.already_replaced,
+            hook.already_replaced,
+        );
         for (label, a, h) in [
             (
                 "encoder won, not shorter",
@@ -1866,7 +1987,7 @@ impl Report<'_> {
                 side(h, hooked.before.total, *rendering)
             )?;
         }
-        Ok(())
+        text_already_replaced(out, all, hook)
     }
 
     /// The hook-matched tools, summed per server.
@@ -1898,7 +2019,7 @@ impl Report<'_> {
         )?;
         writeln!(
             out,
-            "{:<w$}  {:>5}  {:>8}  {:>13}  {:>13}  {:>7}  {:>8}  {:>7}  {:>6}  {:>11}",
+            "{:<w$}  {:>5}  {:>8}  {:>13}  {:>13}  {:>7}  {:>8}  {:>7}  {:>6}  {:>11}  {:>7}",
             "server",
             "tools",
             "results",
@@ -1908,13 +2029,14 @@ impl Report<'_> {
             "replaced",
             "refused",
             "no win",
-            "not shorter"
+            "not shorter",
+            "already"
         )?;
         for (name, (_, tools, row)) in names.iter().zip(&servers) {
             let at = row.profiles.get(chosen);
             writeln!(
                 out,
-                "{name:<w$}  {tools:>5}  {:>8}  {:>13}  {:>13}  {:>7.4}  {:>8}  {:>7}  {:>6}  {:>11}",
+                "{name:<w$}  {tools:>5}  {:>8}  {:>13}  {:>13}  {:>7.4}  {:>8}  {:>7}  {:>6}  {:>11}  {:>7}",
                 row.results,
                 row.before.total,
                 at.after.total,
@@ -1922,7 +2044,8 @@ impl Report<'_> {
                 at.replaced,
                 row.classes.refused().results,
                 row.classes.passthrough.results,
-                sum_counts(row.classes.not_shorter.values()).results
+                sum_counts(row.classes.not_shorter.values()).results,
+                row.classes.already_replaced.results
             )?;
         }
         Ok(())
@@ -2694,7 +2817,229 @@ mod tests {
         let (_, over) = measure(&compressors, &counter, padded.as_bytes(), &mut budget);
         assert_eq!(over.balanced, Outcome::Refused(Refusal::TooLarge));
         let (_, fits) = measure(&compressors, &counter, TABLE.as_bytes(), &mut budget);
-        assert_eq!(fits.balanced.rank(), 3);
+        assert!(matches!(fits.balanced, Outcome::Replaced { .. }));
+    }
+
+    /// The rendering of `text` under `profile`.
+    fn rendering(profile: ProfileArg, text: &str) -> String {
+        let artifact = compressors()
+            .get(profile)
+            .compress(text.as_bytes())
+            .unwrap();
+        assert!(artifact.rendering.starts_with("#tkfd1 "), "{text}");
+        artifact.rendering
+    }
+
+    /// What `measure` makes of `text` under each profile, with a whole budget.
+    fn outcomes(text: &[u8]) -> [Outcome; 3] {
+        let (_, outcomes) = measure(
+            &compressors(),
+            &HeuristicEstimator,
+            text,
+            &mut Budget::new(),
+        );
+        super::PROFILES.map(|profile| *outcomes.get(profile))
+    }
+
+    /// A rendering is recognised whichever profile made it, is judged under none, and its
+    /// tokens before are those of the JSON it decodes to, not of the text compressed.
+    #[test]
+    fn a_rendering_is_already_replaced_under_every_profile() {
+        let spaced = "{ \"a\" : 1, \"b\" : [ 1, 2, 3, 4 ] ,   \"c\" : null,  \"d\":   \"x\"}";
+        let minified = r#"{"a":1,"b":[1,2,3,4],"c":null,"d":"x"}"#;
+        assert_ne!(est(spaced), est(minified));
+        let repeated = repeated();
+        for (profile, text, json) in [
+            (ProfileArg::Conservative, spaced, minified),
+            (ProfileArg::Balanced, TABLE, TABLE),
+            (ProfileArg::Aggressive, &repeated, &repeated),
+        ] {
+            let reconstructed = est(json);
+            assert_eq!(
+                outcomes(rendering(profile, text).as_bytes()),
+                [Outcome::AlreadyReplaced { reconstructed }; 3],
+                "{text}"
+            );
+        }
+        // The frame of version 0.0.1; its `raw` tag names the passthrough encoder.
+        for tag in ["raw", "min"] {
+            assert_eq!(
+                outcomes(format!("\u{27E6}tkfd:v1:{tag}\u{27E7}\n{minified}").as_bytes()),
+                [Outcome::AlreadyReplaced {
+                    reconstructed: est(minified)
+                }; 3],
+                "{tag}"
+            );
+        }
+    }
+
+    /// The report claims that a text decodes, not that the compressor wrote it: a text no
+    /// profile renders so from its JSON is in the class too.
+    #[test]
+    fn a_hand_written_text_that_decodes_is_already_replaced() {
+        let text = format!("#tkfd1 min\n{TABLE}");
+        for profile in super::PROFILES {
+            let artifact = compressors()
+                .get(profile)
+                .compress(TABLE.as_bytes())
+                .unwrap();
+            assert_ne!(artifact.rendering, text);
+        }
+        let reconstructed = est(TABLE);
+        assert_eq!(
+            outcomes(text.as_bytes()),
+            [Outcome::AlreadyReplaced { reconstructed }; 3]
+        );
+    }
+
+    /// A text that opens like a rendering and does not decode, or decodes only without its
+    /// first characters, stays in the class it had, and so does plain JSON, which `decode`
+    /// reads as well.
+    #[test]
+    fn a_text_that_does_not_open_and_decode_is_judged_as_before() {
+        let table = rendering(ProfileArg::Balanced, TABLE);
+        let cut = &table[..table.len() - 3];
+        for text in [
+            "#tkfd1",
+            "#tkfd1 ",
+            "#tkfd1 min\n{\"a\":",
+            "#tkfd1 nope\n[1]",
+            "\u{27E6}tkfd:v1:min",
+            "\u{27E6}tkfd:v1:nope\u{27E7}\n[1]",
+            cut,
+            &format!(" {table}"),
+            &format!("\u{feff}{table}"),
+            &format!("note\n{table}"),
+        ] {
+            assert_eq!(
+                outcomes(text.as_bytes()),
+                [Outcome::Refused(Refusal::NotJson); 3],
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            outcomes(b"#tkfd1 min\n\"\xff\""),
+            [Outcome::Refused(Refusal::Other); 3]
+        );
+        assert!(tokfold_core::decode(TABLE.as_bytes()).is_ok());
+        assert!(matches!(
+            outcomes(TABLE.as_bytes()),
+            [
+                Outcome::Passthrough,
+                Outcome::Replaced { .. },
+                Outcome::Replaced { .. }
+            ]
+        ));
+    }
+
+    /// A short text can ask for a long JSON. `decode` stops at its own limit, and the text
+    /// is then one that does not decode. The other bound is its size: a text longer than
+    /// `decode` takes is refused for that, as before.
+    #[test]
+    fn a_rendering_over_the_limits_of_decode_is_refused() {
+        let rows = 3000;
+        let hostile = |rows: usize| {
+            format!(
+                "#tkfd1 grid\n\n#{rows}[id,v=\"{}\"]\n{}",
+                "x".repeat(8000),
+                "+7\n".repeat(rows)
+            )
+        };
+        let text = hostile(rows);
+        assert!(text.len() < 20_000);
+        let error = tokfold_core::decode(text.as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("limit"), "{error}");
+        // The same shape within the limit decodes, so the size is what fails above.
+        assert!(tokfold_core::decode(hostile(2).as_bytes()).is_ok());
+        assert_eq!(
+            outcomes(text.as_bytes()),
+            [Outcome::Refused(Refusal::NotJson); 3]
+        );
+
+        let deep = format!("#tkfd1 min\n{}{}", "[".repeat(600), "]".repeat(600));
+        assert_eq!(
+            outcomes(deep.as_bytes()),
+            [Outcome::Refused(Refusal::NotJson); 3]
+        );
+
+        let mut long = String::from("#tkfd1 min\n[1]");
+        long.push_str(&" ".repeat(crate::hook::MAX_JUDGED_BYTES));
+        assert_eq!(
+            outcomes(long.as_bytes()),
+            [Outcome::Refused(Refusal::TooLarge); 3]
+        );
+    }
+
+    /// The hook's allowance is what it compresses, and a rendering is not compressed: one
+    /// is recognised after the allowance is spent. It still takes its bytes from it, so the
+    /// texts beside it are judged as they were.
+    #[test]
+    fn a_rendering_is_recognised_whatever_is_left_of_the_budget() {
+        let compressors = compressors();
+        let table = rendering(ProfileArg::Balanced, TABLE);
+        let mut budget = Budget::new();
+        assert!(budget.take(crate::hook::MAX_JUDGED_BYTES - table.len()));
+        let mut next = |text: &str| {
+            measure(
+                &compressors,
+                &HeuristicEstimator,
+                text.as_bytes(),
+                &mut budget,
+            )
+            .1
+            .balanced
+        };
+        let already = Outcome::AlreadyReplaced {
+            reconstructed: est(TABLE),
+        };
+        assert_eq!(next(&table), already);
+        assert_eq!(next("[1]"), Outcome::Refused(Refusal::TooLarge));
+        assert_eq!(next(&table), already);
+    }
+
+    /// A result of several texts: a rendering takes the class from a text the hook leaves
+    /// alone, and gives it up to one the hook would replace. The tokens found are those of
+    /// all its texts, and so are the reconstructed ones, with the JSON in place of the
+    /// rendering alone.
+    #[test]
+    fn a_result_of_several_texts_is_already_replaced_unless_one_is_replaced() {
+        let compressors = compressors();
+        let table = rendering(ProfileArg::Balanced, TABLE);
+        let (note, found) = ("two tables:", est(&table));
+        for blocks in [
+            vec![note, &table, "[1]", &table, SMALL_TABLE],
+            vec![SMALL_TABLE, &table, &table, "[1]", note],
+        ] {
+            let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+            feed_blocks(&mut tally, &blocks);
+            let row = &tally.tools["mcp__a__x"];
+            let rest = est(note) + est("[1]") + est(SMALL_TABLE);
+            let expected = Classes {
+                already_replaced: Count {
+                    results: 1,
+                    before: rest + 2 * found,
+                    rendering: rest + 2 * est(TABLE),
+                },
+                ..Classes::default()
+            };
+            assert_eq!(row.classes, expected);
+            assert_eq!(row.before.total, rest + 2 * found);
+            for profile in super::PROFILES {
+                let at = row.profiles.get(profile);
+                assert_eq!((at.replaced, at.after), (0, row.before));
+            }
+        }
+
+        for blocks in [[table.as_str(), TABLE], [TABLE, table.as_str()]] {
+            let mut tally = Tally::new(&compressors, ProfileArg::Balanced, &HeuristicEstimator);
+            feed_blocks(&mut tally, &blocks);
+            let row = &tally.tools["mcp__a__x"];
+            assert_eq!(row.classes.already_replaced, Count::default());
+            assert_eq!(row.profiles.balanced.replaced, 1);
+            assert_eq!(row.before.total, found + est(TABLE));
+            // The table's rendering for the table, and the rendering found as it is.
+            assert_eq!(row.profiles.balanced.after.total, 2 * found);
+        }
     }
 
     /// Counts calls, so a test can see a rendering counted once for two profiles.
