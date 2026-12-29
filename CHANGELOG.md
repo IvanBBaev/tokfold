@@ -72,6 +72,18 @@ only timezone in which the release timestamps can be checked against anything.
   that moves there leaves the class it was counted in, such as `notJson`; one that opens as
   a rendering and does not decode stays where it was.
 
+### Fixed
+
+- **`tokfold bench` refuses a standard output it would read, and its help says when it reads
+  standard input.** `tokfold bench x.jsonl >> x.jsonl` appended the report to the
+  transcript and exited `0`. On Unix a standard output redirected into `PATH`, or into a
+  file under it that the run would read, is now refused before any file is read, exit `2`,
+  with `--payloads` too; after `>` the shell has emptied that file already. Another file in
+  the tree is not refused. The help, both READMEs, `docs/privacy.md` and
+  `docs/threat-model.md` said `bench` reads no standard input, as the `0.0.2` entry below
+  does. It does when `PATH` names it: `tokfold bench /dev/stdin < x.jsonl` measures `x.jsonl`,
+  and that is unchanged. The note on results already replaced reads `1 result holds` for one.
+
 ### Documentation
 
 - `docs/privacy.md` and `docs/threat-model.md` cover `tokfold report` and `hook

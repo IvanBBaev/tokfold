@@ -89,7 +89,7 @@ here too.
 - `tokfold bench <PATH>` is the one subcommand that opens files it was not given by
   name: every regular `*.jsonl` file under the directory you name, which are Claude
   Code transcripts and hold your conversations. It only reads them, writes no file,
-  reads no standard input, and prints aggregates and tool and server names (a server
+  reads standard input only if `PATH` names it, and prints aggregates and tool and server names (a server
   name is cut from a tool name), never a result, a message or a path inside the tree. The
   transcripts of subagents are among those files; their results are measured too, and the
   names of the tools that gave them are not printed. With `--payloads` the files
@@ -436,7 +436,13 @@ here too.
   the open. That window is documented in the rustdoc of `bench.rs`, not closed.
   With `--payloads` the same walk opens the regular files whose name ends in `.json`
   instead (`crates/tokfold-cli/src/bench/payloads.rs`), under the same rules for links,
-  special files and length, and with the same window. Each file is held in memory whole
+  special files and length, and with the same window. In both modes standard input is read
+  only if `PATH` names it: `bench /dev/stdin < session.jsonl` measures `session.jsonl`,
+  and a pipe there is refused as not a regular file. On Unix a standard output that is one of
+  the files the walk found is refused before any of them is read, exit `2`
+  (`ensure_none_is_the_output` in `bench.rs`), so `>>` does not append a report to a
+  transcript; the message prints `PATH` and not the file. After `>` the shell has emptied
+  that file already. Elsewhere nothing is compared. Each file is held in memory whole
   while it is measured, and a file that is a rendering is decoded as above; what
   survives it is token counts and class totals, and neither a text nor a file name from the tree reaches standard output.
 - **`report` reads one log** (`run` and `read_log` in

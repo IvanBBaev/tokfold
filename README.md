@@ -404,8 +404,10 @@ profiles and the distribution, and no bill, tools or servers, because a file rec
 neither a request nor a tool name. An empty file is counted apart; a file the engine
 refuses, such as one that is not JSON or not UTF-8, is a result left unchanged.
 
-It reads only: no standard input, no network, no file written. Symbolic links and
-special files inside the tree are skipped and counted, never opened. It prints
+It reads only: no network, no file written, and standard input only when `PATH` names it
+(`tokfold bench /dev/stdin < session.jsonl`). Symbolic links and
+special files inside the tree are skipped and counted, never opened. On Unix it refuses,
+with exit `2`, a standard output redirected into a file it would read. It prints
 aggregates and tool and server names, never a result, a message or a path inside the
 tree. `--tokenizer` takes the values `stats` does, and `--json` prints the report as one
 line. This README quotes none of its output (see [Benchmarks](#benchmarks)): a

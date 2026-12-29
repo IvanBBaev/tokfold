@@ -40,9 +40,9 @@
 //!   `hook` module.
 //! * `bench` — measure what the engine would save on a directory of Claude Code
 //!   transcripts: per tool, per result class, per MCP server and per profile, and as
-//!   a share of the bill those transcripts record. It reads only, writes nothing but
-//!   its report, and prints aggregates and tool and server names, never content; see
-//!   the `bench` module. A result that is a rendering already is counted as found, in a
+//!   a share of the bill those transcripts record. It reads only the files its path
+//!   names, standard input when that is the path, writes nothing but its report, and
+//!   prints aggregates and tool and server names, never content; see the `bench` module. A result that is a rendering already is counted as found, in a
 //!   class of its own. With `--payloads` it measures a directory of saved results
 //!   instead, one per `.json` file, and prints aggregates alone.
 //! * `report` — sum the lines `hook --log` wrote: per outcome, per tool and per MCP
@@ -159,7 +159,7 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
      Code hook event and, run as a hook with arguments it accepts, always exits 0. And \
      so is `bench`: it reads the \
      Claude Code transcripts (with --payloads, the saved tool results) under PATH, takes \
-     no --input and no standard input, and \
+     no --input, reads standard input only when PATH names it, and \
      writes nothing but its report. And so is `report`: it reads the log file LOG, takes \
      no --input, reads standard input only when LOG names it, and writes nothing but its \
      report.\n\n",
@@ -201,12 +201,14 @@ const HOOK_HELP: &str = "Reads one Claude Code hook event (JSON) on standard inp
 
 /// The contract for `bench`, which reads a tree of transcripts rather than one input.
 const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files under PATH (or PATH itself, when it \
-     is a regular file) as Claude Code transcripts, and nothing else: no standard input, no \
-     network, no file written. Symbolic links and special files inside the tree are skipped \
-     and counted, never opened, and each file is read only up to the length it had when it \
+     is a regular file) as Claude Code transcripts; standard input only when PATH names it, \
+     as /dev/stdin does with a file redirected to it; no network, no file written. Symbolic \
+     links and special files inside the tree are skipped and counted, never opened, and each file is read only up to the length it had when it \
      was opened. The report prints counts, token sums, ratios and shares, and the names of \
      the tools whose main-chain results it measured and of the MCP servers those names carry; \
-     never a result, a message or a path inside the tree.\n\n\
+     never a result, a message or a path inside the tree. On Unix a run whose standard output \
+     is redirected into a file it would read is refused before any is read, with --payloads \
+     too; with > the shell has emptied that file by then.\n\n\
      Every main-chain tool result (a copy the same file repeats before the next compaction \
      counts once) is compressed with --profile, each of its text blocks on \
      its own, and a text is replaced only when an \
@@ -251,7 +253,8 @@ const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files un
      Exit codes: 0 report printed, with every file or subdirectory that could not be read \
      counted in it; 2 a PATH that is missing, not a directory or regular file, a directory \
      that cannot be listed or in which no .jsonl file (with --payloads, no .json file) was \
-     found, a --tokenizer this build cannot count with, or a report that cannot be written.";
+     found, a standard output redirected into a file it would read, a --tokenizer this \
+     build cannot count with, or a report that cannot be written.";
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -546,9 +549,9 @@ fn ensure_archive_is_not_the_input(input: Option<&Path>, archive: Option<&Path>)
 /// that command line, was the last copy of the document.
 ///
 /// Runs first in `compress`, `expand`, `stats` and `mcp`, before anything is read,
-/// cleared or written; `hook` and `bench` do not call it. `report` makes the same
+/// cleared or written; `hook`, `bench` and `report` do not call it. `report` makes the same
 /// comparison first, through [`stdout_is_the_input`], under a message that names its
-/// `LOG`. Unix only, like the other same-file guards: elsewhere [`stdout_identity`] is
+/// `LOG`, and `bench` makes it for each file its walk found, before it reads one. Unix only, like the other same-file guards: elsewhere [`stdout_identity`] is
 /// `None` and nothing is refused.
 fn ensure_output_is_not_the_input(input: Option<&Path>) -> Result<()> {
     ensure!(

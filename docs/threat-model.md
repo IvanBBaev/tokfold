@@ -176,8 +176,8 @@ or a tool get back what was really there.
 - **Shape.** One process per invocation (`crates/tokfold-cli/src/bench.rs`). It takes
   one `PATH`, a directory of Claude Code transcripts or one transcript, and reads every
   regular `*.jsonl` file under it line by line, read-only, each up to the length it had
-  when it was opened. It reads no standard input, writes no file and opens no network
-  connection. It compresses each tool result in memory, prices those of the main
+  when it was opened. It writes no file and opens no network connection, and reads
+  standard input only if `PATH` names it (`/dev/stdin`). It compresses each tool result in memory, prices those of the main
   chain and not those of subagents (sidechain records), and prints one report: counts, token sums, ratios and shares beside the tokenizer and
   profile they were measured with, and the name of each tool with a main-chain result and of
   each MCP server cut from those names. It keeps no
@@ -205,7 +205,13 @@ or a tool get back what was really there.
   its open, so a FIFO named `*.jsonl`, or `*.json` under `--payloads`, does not block the walk. A root that is neither a
   directory nor a regular file is refused before it is opened. One window is left: a
   regular file replaced by a FIFO between the type check and the open blocks that open.
-  The rustdoc of `bench.rs` names it; nothing closes it.
+  The rustdoc of `bench.rs` names it; nothing closes it. On Unix a standard output
+  redirected into a file the walk found, `PATH` itself or one inside the tree, is refused
+  before any file is read, exit `2`, by the comparison `compress` makes
+  (`bench_refuses_a_standard_output_it_would_read` and
+  `bench_refuses_a_standard_output_inside_the_tree`). With `>>` that leaves the file as it
+  was; with `>` the shell emptied it before tokfold started. A file in the tree that the
+  walk does not take is not compared.
 - **What it decides.** Nothing. The replacement rule it counts is `hook`'s default
   byte rule, the do-no-harm gate prices with the heuristic whichever `--tokenizer` is
   named, and the encoders, the gate and the archive format are those of every other
@@ -482,7 +488,8 @@ input as a rejected document and clear the stale archive beside it.
 - The CLI refuses to use the same regular file for the input and the archive, or for
   the output and the input (`ensure_archive_is_not_the_input` and
   `ensure_output_is_not_the_input`). On Unix these guards compare device and inode
-  numbers. Off Unix `identity_of` returns `None`, so **the guards that ask a
+  numbers. `report` and `bench` ask the same of standard output and the files they read.
+  Off Unix `identity_of` returns `None`, so **the guards that ask a
   descriptor — standard input or standard output against the archive, standard
   output against the input — do not apply on Windows**. What remains there is the
   `--input`/`--archive` pair, which `is_same_file` compares by `fs::canonicalize`

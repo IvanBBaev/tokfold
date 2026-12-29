@@ -222,13 +222,16 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   and no file name is printed. In `--json`, `mode` is `"payloads"` and `emptyFiles` is
   new; the keys that have no meaning here are absent, and the others mean what they mean
   without the flag. No `.json` file under `PATH` is exit `2`.
-  It reads only: no standard input, no network, no file written. Symbolic links and
+  With or without the flag it reads only: no network, no file written, and standard input
+  only when `PATH` names it, as in `tokfold bench /dev/stdin < session.jsonl`; a pipe there
+  is refused, because it is not a regular file. Symbolic links and
   special files inside the tree are skipped and counted, never opened. It prints
   aggregates and tool and server names, never a result, a message or a path inside the
   tree; the text form escapes both names and prints an empty server name as
   `(empty)`. Exit `0` with a report, `2` for a missing `PATH`, one that is neither a
   directory nor a regular file, a tree in which no
-  `.jsonl` file was found, a directory it cannot list, or a report it cannot write. A
+  `.jsonl` file was found, a directory it cannot list, on Unix a standard output redirected
+  into a file it would read, or a report it cannot write. A
   file or subdirectory that could not be read is counted in the report, and named by
   number in the refusal when nothing else was found.
 - `tokfold report <LOG>` — sums the log `tokfold hook --log` writes, which holds one line
@@ -874,6 +877,11 @@ compute stats (exit `2` both times). The same `>` caveat applies: `tokfold compr
 from also deleting the archive at `--archive`.
 `tokfold report run.log >> run.log` is refused by the same comparison, also on Unix and
 with exit `2`; after `tokfold report run.log > run.log` the log is empty all the same.
+`tokfold bench` compares each file it is about to read, with `--payloads` too, so
+`tokfold bench session.jsonl >> session.jsonl` and `tokfold bench sessions/ >>
+sessions/a.jsonl` are refused, and so is `tokfold bench sessions/ > sessions/new.jsonl`,
+which leaves the empty file the shell made. A file `bench` does not read is not refused,
+even inside the tree: `tokfold bench sessions/ > sessions/report.txt` works.
 
 ## Licence
 

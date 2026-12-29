@@ -11,8 +11,10 @@
 //!
 //! # What it reads, and what it prints
 //!
-//! It reads the regular `*.jsonl` files under the path it is given and nothing else:
-//! no standard input, no network, no file written. (`--payloads` reads the `*.json` files
+//! It reads the regular `*.jsonl` files under the path it is given, or that path itself when
+//! it is a regular file: no network, no file written, and standard input only when the path
+//! names it. (`bench /dev/stdin < session.jsonl` measures `session.jsonl`; a pipe there is
+//! not a regular file and is refused.) (`--payloads` reads the `*.json` files
 //! instead, by the same walk; [`payloads`] documents that mode, and the rest of this page
 //! is about transcripts.) It prints aggregates — counts, token
 //! sums, ratios, shares — and the names of the tools whose main-chain results it measured,
@@ -32,6 +34,13 @@
 //! line. So is a record holding an unpaired surrogate escape (`"\ud83d"` with no low half
 //! after it), which Claude Code can write and this crate's JSON parser refuses: its results
 //! and its usage are out of the report.
+//!
+//! On Unix a run whose standard output is redirected into a file it would read is refused
+//! before any is read, by the comparison `report` makes for its log: `>>` would append the
+//! report to a transcript, and after `>` the shell has emptied that file already. It is
+//! asked of every file the walk found and of no other, so a report written beside the
+//! transcripts under a name the walk does not take is not refused. Nor is a file that enters
+//! the tree after the walk, which is not read either.
 //!
 //! One race is narrowed, not closed: an entry classified as a regular file can be
 //! replaced between that check and the `open`. A replacement by a link to a device is
@@ -208,7 +217,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum as _;
 use tokfold_core::{CompressError, Compressor, EncoderId, HeuristicEstimator, TokenEstimator};
 use tokfold_mcp::json::{self, Object, Value};
@@ -264,7 +273,8 @@ pub struct Multipliers {
 /// `--tokenizer` is resolved first, before anything is read, so a build without the
 /// `tiktoken` feature refuses `cl100k` and `o200k` with exit `2` exactly as `stats`
 /// does. A path that is neither a directory nor a regular file, a root directory that
-/// cannot be listed, and a tree with no `*.jsonl` file in it also exit `2`. A file or
+/// cannot be listed, a tree with no `*.jsonl` file in it, and on Unix a standard output
+/// redirected into one of the files the walk found also exit `2`. A file or
 /// subdirectory that cannot be read is counted in the report, not fatal. With
 /// `--payloads` the same holds of `.json` files; see [`payloads`].
 pub fn run(args: &BenchArgs) -> Result<ExitCode> {
@@ -278,6 +288,7 @@ pub fn run(args: &BenchArgs) -> Result<ExitCode> {
         path.extension() == Some(OsStr::new("jsonl"))
     })?;
     walk.ensure_files(&args.path, ".jsonl transcript")?;
+    walk.ensure_none_is_the_output(&args.path)?;
     let mut tally = Tally::new(&compressors, args.profile, counter.as_ref());
     for path in &walk.files {
         let read = read_file(path, &mut tally);
@@ -329,6 +340,29 @@ impl Walk {
                 n => format!(" ({n} entries could not be read)"),
             }
         );
+        Ok(())
+    }
+
+    /// Refuse a walk of `root` that found the file standard output is redirected to; Unix
+    /// only, like [`crate::stdout_is_the_input`].
+    ///
+    /// Before the first read. After `>` that file is empty already, so the message says what
+    /// was compared and nothing about the bytes. A file inside the tree is not named: no
+    /// path inside the tree is printed.
+    fn ensure_none_is_the_output(&self, root: &Path) -> Result<()> {
+        let output = self
+            .files
+            .iter()
+            .find(|path| crate::stdout_is_the_input(Some(path)));
+        if let Some(path) = output {
+            // The walk of a directory never lists the directory itself.
+            let which = if path == root { "" } else { "a file under " };
+            bail!(
+                "{which}PATH {} is the file standard output is redirected to; \
+                 output may not be written into a file it is read from",
+                root.display()
+            );
+        }
         Ok(())
     }
 }
@@ -1510,15 +1544,19 @@ fn already_replaced_note(classes: &Classes, indent: &str) -> String {
     }
     let ratio = fraction(count.before, count.rendering)
         .map_or_else(|| "n/a".to_owned(), |ratio| format!("{ratio:.4}"));
+    let (results, them) = match count.results {
+        1 => ("1 result holds".to_owned(), "it"),
+        n => (format!("{n} results hold"), "them"),
+    };
     format!(
-        "{indent}already replaced: {} results hold a text that opens as a tokfold rendering \
+        "{indent}already replaced: {results} a text that opens as a tokfold rendering \
          and decodes\n\
          {indent}  (who wrote it is not known): {} tokens as found, {} with the JSON it \
          decodes to\n\
          {indent}  in its place -- a reconstruction, not the original text -- ratio {ratio}. \
          Every other\n\
-         {indent}  figure counts them as found and unchanged, under all three profiles.\n",
-        count.results, count.before, count.rendering
+         {indent}  figure counts {them} as found and unchanged, under all three profiles.\n",
+        count.before, count.rendering
     )
 }
 

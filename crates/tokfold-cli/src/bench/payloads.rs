@@ -8,8 +8,10 @@
 //! up to the length it had when it was opened. Inside a directory it takes the regular
 //! files whose name ends in `.json`, in that case and with nothing after it; a file with
 //! another name is not opened and not counted. A regular file named as `PATH` is read
-//! whatever its name. Unlike a transcript, which is read a line at a time, a payload is
-//! held in memory whole.
+//! whatever its name, `/dev/stdin` with a file redirected to it included; standard input is
+//! read in no other case. On Unix a standard output redirected into one of the files the
+//! walk took is refused before any is read. Unlike a transcript, which is read a line at a
+//! time, a payload is held in memory whole.
 //!
 //! # What a result is
 //!
@@ -144,6 +146,7 @@ pub(super) fn run(
 ) -> Result<ExitCode> {
     let mut walk = collect(&args.path, is_payload)?;
     walk.ensure_files(&args.path, ".json payload")?;
+    walk.ensure_none_is_the_output(&args.path)?;
     let mut payloads = Payloads::new(compressors, args.profile, counter);
     for path in &walk.files {
         match read(path) {

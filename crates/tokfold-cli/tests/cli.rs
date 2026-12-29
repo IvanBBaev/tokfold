@@ -6101,10 +6101,10 @@ fn bench_counts_a_rendering_apart_and_changes_no_other_figure() {
 
     // The text says that the count before is a reconstruction wherever it prints one.
     let note = format!(
-        "  already replaced: 1 results hold a text that opens as a tokfold rendering and \
+        "  already replaced: 1 result holds a text that opens as a tokfold rendering and \
          decodes\n    (who wrote it is not known): {found} tokens as found, {before} with the \
          JSON it decodes to\n    in its place -- a reconstruction, not the original text -- \
-         ratio {ratio:.4}. Every other\n    figure counts them as found and unchanged, under \
+         ratio {ratio:.4}. Every other\n    figure counts it as found and unchanged, under \
          all three profiles.\n"
     );
     for label in [
@@ -6139,7 +6139,7 @@ fn bench_payloads_counts_a_rendering_apart() {
         "{text}"
     );
     assert!(
-        text.contains("\nalready replaced: 1 results hold a text that opens as a tokfold"),
+        text.contains("\nalready replaced: 1 result holds a text that opens as a tokfold"),
         "{text}"
     );
     assert!(
@@ -6150,6 +6150,17 @@ fn bench_payloads_counts_a_rendering_apart() {
     assert!(
         json.contains(r#""alreadyReplaced":{"results":1,"tokensFound":"#),
         "{json}"
+    );
+
+    fs::copy(dir.join("a.json"), dir.join("c.json")).expect("copy the rendering");
+    let text = run(&["--payloads", path_str(&dir)]);
+    assert!(
+        text.contains("\nalready replaced: 2 results hold a text that opens as a tokfold"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\n  figure counts them as found and unchanged"),
+        "{text}"
     );
 }
 
@@ -7800,4 +7811,192 @@ fn bench_payloads_skips_what_is_not_a_regular_file() {
     );
     assert!(text.contains(&read), "{read:?}: {text}");
     assert!(!text.contains("canary"), "{text}");
+}
+
+/// Run `bench` with its standard output appended to `output`, as the shell's `>>` does.
+#[cfg(unix)]
+fn bench_appending_to(args: &[&str], stdin: Stdio, output: &Path) -> Output {
+    run_tokfold_on(&[&["bench"], args].concat(), stdin, append_to(output))
+}
+
+/// The refusal of a `bench` whose standard output it would read; `which` is what the
+/// message calls the file.
+#[cfg(unix)]
+fn assert_bench_refused_its_output(out: &Output, which: &str) {
+    assert_eq!(out.status.code(), Some(2), "{which}: {out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "tokfold: {which} is the file standard output is redirected to; \
+             output may not be written into a file it is read from\n"
+        )
+    );
+}
+
+/// `bench x.jsonl >> x.jsonl` once appended the report to the transcript. The file is
+/// recognised by identity, so a symlink, a hard link and a descriptor spelling are the same
+/// file, in both modes. Another file is not, and gets the report.
+#[cfg(unix)]
+#[test]
+fn bench_refuses_a_standard_output_it_would_read() {
+    let dir = scratch_dir("bench_own_output");
+    let file = dir.join("x.jsonl");
+    let symlink = dir.join("symlink.jsonl");
+    let hard = dir.join("hard.jsonl");
+    let other = dir.join("other.jsonl");
+    let content = bench_transcript();
+    fs::write(&file, &content).expect("write the transcript");
+    fs::write(&other, &content).expect("write a file with equal bytes");
+    std::os::unix::fs::symlink(&file, &symlink).expect("symlink");
+    fs::hard_link(&file, &hard).expect("hard link");
+    let read = |path: &Path| fs::read_to_string(path).expect("read back");
+
+    for mode in [&[][..], &["--payloads"]] {
+        for (named, output) in [
+            (&file, &file),
+            (&symlink, &file),
+            (&file, &symlink),
+            (&hard, &file),
+            (&file, &hard),
+        ] {
+            let args = [mode, &[path_str(named)]].concat();
+            let out = bench_appending_to(&args, Stdio::null(), output);
+            assert_bench_refused_its_output(&out, &format!("PATH {}", named.display()));
+        }
+        let stdin = Stdio::from(fs::File::open(&file).expect("open the transcript"));
+        let args = [mode, &["/dev/stdin"]].concat();
+        let out = bench_appending_to(&args, stdin, &file);
+        assert_bench_refused_its_output(&out, "PATH /dev/stdin");
+        assert_eq!(read(&file), content, "{mode:?}");
+
+        let args = [mode, &[path_str(&file)]].concat();
+        let out = bench_appending_to(&args, Stdio::null(), &other);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(read(&other).starts_with(&format!("{content}tokfold bench")));
+        fs::write(&other, &content).expect("reset the other file");
+
+        // After `>` the file is empty before the run, and stays so.
+        let emptied = fs::File::create(&other).expect("truncate as `>` does");
+        let args = [&["bench"], mode, &[path_str(&other)]].concat();
+        let out = run_tokfold_on(&args, Stdio::null(), emptied);
+        assert_bench_refused_its_output(&out, &format!("PATH {}", other.display()));
+        assert_eq!(read(&other), "");
+        fs::write(&other, &content).expect("reset the other file");
+
+        let null = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .expect("open /dev/null");
+        let args = [&["bench"], mode, &[path_str(&file)]].concat();
+        let out = run_tokfold_on(&args, Stdio::null(), null);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+}
+
+/// Under a directory every file the walk found is compared, and no other: a file with
+/// another extension, and one reached only by a link inside the tree, get the report. The
+/// refusal names `PATH` and not the file.
+#[cfg(unix)]
+#[test]
+fn bench_refuses_a_standard_output_inside_the_tree() {
+    for (mode, extension, ignored) in [
+        (&[][..], "jsonl", "json"),
+        (&["--payloads"][..], "json", "jsonl"),
+    ] {
+        let dir = scratch_dir(&format!("bench_output_in_tree_{extension}"));
+        let outside = scratch_dir(&format!("bench_output_off_tree_{extension}"));
+        fs::create_dir_all(dir.join("sub")).expect("create the subdirectory");
+        let named = |name: &str| dir.join(format!("{name}.{extension}"));
+        let (hard, linked) = (outside.join("hard"), outside.join("linked"));
+        for path in [
+            named("a"),
+            named("sub/canary"),
+            hard.clone(),
+            linked.clone(),
+        ] {
+            fs::write(path, bench_transcript()).expect("write a file");
+        }
+        fs::hard_link(&hard, named("hard")).expect("hard link");
+        std::os::unix::fs::symlink(&linked, named("linked")).expect("symlink");
+        let args = [mode, &[path_str(&dir)]].concat();
+        let refused = format!("a file under PATH {}", dir.display());
+
+        for output in [named("a"), named("sub/canary"), hard] {
+            let out = bench_appending_to(&args, Stdio::null(), &output);
+            assert_bench_refused_its_output(&out, &refused);
+            assert_eq!(
+                fs::read_to_string(&output).expect("read back"),
+                bench_transcript()
+            );
+        }
+        // `> new` inside the tree: the shell made the file before the walk.
+        let created = fs::File::create(named("new")).expect("create as `>` does");
+        let out = run_tokfold_on(&[&["bench"], &args[..]].concat(), Stdio::null(), created);
+        assert_bench_refused_its_output(&out, &refused);
+        assert_eq!(fs::read(named("new")).expect("read back"), b"");
+
+        let report = dir.join(format!("report.{ignored}"));
+        fs::write(&report, "").expect("create a file the mode ignores");
+        for output in [report, linked] {
+            let before = fs::read_to_string(&output).expect("read before");
+            let out = bench_appending_to(&args, Stdio::null(), &output);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let after = fs::read_to_string(&output).expect("read back");
+            assert!(
+                after.starts_with(&format!("{before}tokfold bench")),
+                "{after}"
+            );
+        }
+    }
+}
+
+/// `bench` reads standard input when `PATH` names it and in no other case, and the help
+/// says so. A pipe there is not a regular file and is refused unread.
+#[cfg(unix)]
+#[test]
+fn bench_reads_standard_input_only_when_path_names_it() {
+    let dir = scratch_dir("bench_stdin");
+    let (file, other) = (dir.join("x.jsonl"), dir.join("other.jsonl"));
+    fs::write(&file, bench_transcript()).expect("write the transcript");
+    fs::write(&other, "not json\n").expect("write the other file");
+    let run = |args: &[&str], stdin: Stdio| {
+        let report = dir.join("report.txt");
+        let stdout = fs::File::create(&report).expect("create the report");
+        let out = run_tokfold_on(&[&["bench"], args].concat(), stdin, stdout);
+        (out, fs::read_to_string(&report).expect("read the report"))
+    };
+    let open = |path: &Path| Stdio::from(fs::File::open(path).expect("open"));
+
+    for mode in [&["--json"][..], &["--json", "--payloads"]] {
+        let by_name = [mode, &[path_str(&file)]].concat();
+        let by_stdin = [mode, &["/dev/stdin"]].concat();
+        let (out, expected) = run(&by_name, Stdio::null());
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        for (args, stdin) in [(&by_stdin, &file), (&by_name, &other)] {
+            let (out, report) = run(args, open(stdin));
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+            assert_eq!(report, expected, "{args:?}");
+        }
+        let (out, report) = run(&by_stdin, Stdio::piped());
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(report, "");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "tokfold: /dev/stdin is neither a directory nor a regular file\n"
+        );
+    }
+
+    let help = flatten(&run_tokfold_without_stdin(&["bench", "--help"]).stdout);
+    assert!(
+        help.contains("standard input only when PATH names it, as /dev/stdin does"),
+        "{help}"
+    );
+    let root = flatten(&run_tokfold_without_stdin(&["--help"]).stdout);
+    assert!(
+        root.contains("takes no --input, reads standard input only when PATH names it"),
+        "{root}"
+    );
+    for text in [help, root] {
+        assert!(!text.contains("no standard input"), "{text}");
+    }
 }
