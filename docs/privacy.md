@@ -58,8 +58,8 @@ This document describes `0.0.2`. The npm `0.0.1` CLI predates some of it: it has
 below names a published binary, that is the `0.0.1` one; no `0.0.2` binary
 has been published or measured (checked 2026-12-24). `tokfold report` and `hook
 --dry-run` came after `0.0.2` was prepared (`44c32dd`, `7ad4ed6`) and are described
-here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer still (under
-*Unreleased* in the changelog).
+here too, and so are `tokfold inspect`, `tokfold doctor` and `tokfold verify`, which are
+newer still (under *Unreleased* in the changelog).
 
 ## Summary
 
@@ -74,7 +74,7 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
   directory and renamed into place (*Caches and temporary files*). It opens the one you name with `--input`, where a symlink is
   followed too, the log you name to `report`, where a symlink is followed as well, the
   archive you name to `inspect`, where one is followed too and of which it reads only the
-  header, and
+  header, the two files you name to `verify`, followed the same way, and
   the transcripts, or with `--payloads` the saved results, under `bench`'s `PATH`, and only reads them. The
   archive is read as well as written — at most four bytes of it, on the one path that
   clears a stale archive, and on one spelling of that path none at all. Until
@@ -116,6 +116,9 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
   `PATH`, compares the `tokfold` files on `PATH` with its own executable byte by byte,
   and opens a log path that is a regular file for appending and closes it with nothing
   written. It runs no other program. See *What the CLI reads*.
+- `tokfold verify <ORIGINAL> <RENDERING>` reads the two files you name and writes no
+  file. It prints one line, `equal` or `different` and the two paths as you typed them,
+  and nothing of either file. See *What the CLI reads*.
 - A redirect is the other way your data reaches disk: `tokfold expand > restored.json`
   writes your original bytes into `restored.json` verbatim. tokfold never names that
   file and never sets its mode; your shell does both.
@@ -147,9 +150,11 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
   workspace uses `std::net`, `TcpStream`, `UdpSocket` or `std::process::Command`.
   Process spawning lives entirely in the test targets, and it is more than "the
   binary under test": the source files with a `Command::new` are `cli.rs`,
-  `doctor.rs`, `hook_dry_run.rs`, `inspect.rs` and `report.rs` in `crates/tokfold-cli/tests` (`grep -rn
+  `doctor.rs`, `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`, `report.rs` and `verify.rs` in
+  `crates/tokfold-cli/tests` (`grep -rn
   'Command::new' crates --include='*.rs'`). `tokfold doctor` in particular does not run
-  the `tokfold` it finds on `PATH`. `hook_dry_run.rs` and `inspect.rs` start the
+  the `tokfold` it finds on `PATH`. `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`
+  and `verify.rs` start the
   binary under test alone, `report.rs` and `doctor.rs` that and `mkfifo`, and `cli.rs` starts four programs — the
   binary under test
   (`env!("CARGO_BIN_EXE_tokfold")`), `/bin/sh`, to arrange descriptor redirections
@@ -534,6 +539,21 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
   rustdoc of `doctor.rs` and not closed. It runs none of those programs. On Unix a
   standard output that is the settings file is refused before the file is read, exit
   `2`, as `report` refuses its log.
+- **`verify` reads two files** (`run` in `crates/tokfold-cli/src/verify.rs`), each whole
+  and into memory, through `read_source`, the reader of `--input`: a symlink is followed,
+  a directory is refused, and a FIFO or a pipe is read to its end, so a FIFO with no
+  writer blocks it as it blocks `--input`. Standard input is read only if a path names
+  it, as in `tokfold compress -i a.json | tokfold verify a.json /dev/stdin`. On Unix two
+  paths that `input_identity` in `main.rs` finds to be one file are read once, and a
+  standard output that is either file is refused before either is read, exit `2`, by the
+  comparison `report` makes. What it keeps until exit is both files, the JSON the
+  rendering decodes to, and for a JSON Lines `ORIGINAL` a copy of its records as one
+  array; none of it is printed. What reaches standard output is one line, one of six fixed
+  sentences around the two paths as typed. On standard error, a rendering that does not decode is reported with
+  the decoder's message that `expand --rendering` prints, which can quote a piece of it:
+  up to 40 characters of an unknown tag, up to 32 bytes of a reference that names no
+  legend entry (`DecodeError` in `crates/tokfold-core/src/error.rs`). An `ORIGINAL` that
+  is not JSON is reported by a byte offset and a fixed reason.
 
 ### What the CLI writes
 
@@ -542,10 +562,11 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
   the measurement report (`stats`), the JSON-RPC replies (`mcp`), the hook's reply or
   its settings fragment (`hook`; under `--dry-run` it writes no reply), the transcript
   or saved-results report (`bench`), the log report (`report`), the header report
-  (`inspect`), the installation report (`doctor`), or `--help` and
+  (`inspect`), the installation report (`doctor`), the one-line answer (`verify`), or `--help` and
   `--version` text. Every subcommand output but the JSON-RPC replies goes through
-  `write_stdout` in `main.rs` (the hook's, `bench`'s, `report`'s, `inspect`'s and `doctor`'s from
-  `hook.rs`, `bench.rs`, `report.rs`, `inspect.rs` and `doctor.rs`), the
+  `write_stdout` in `main.rs` (the hook's, `bench`'s, `report`'s, `inspect`'s, `doctor`'s and
+  `verify`'s from `hook.rs`, `bench.rs`, `report.rs`, `inspect.rs`, `doctor.rs` and
+  `verify.rs`), the
   replies through `tokfold_mcp::stdio::serve_stdio`, and the help and version text
   through clap's own printer when standard output is a terminal and `write_stdout`
   otherwise — the two writers the rustdoc of the `--help`/`--version` branch in
@@ -597,8 +618,8 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
   does not name it, create it or set its mode. Read "the `--archive` path" as *the file
   that path resolves to*: both the write and the deletion of a stale archive follow a
   symlink at that path to its target. tokfold does open other files you name, the
-  `--input` path, `report`'s `LOG`, `inspect`'s `ARCHIVE` and `doctor`'s `--settings`, and
-  only reads them (*What the CLI reads*).
+  `--input` path, `report`'s `LOG`, `inspect`'s `ARCHIVE`, `verify`'s `ORIGINAL` and
+  `RENDERING` and `doctor`'s `--settings`, and only reads them (*What the CLI reads*).
   - On Unix a new archive is asked for mode `0600`, which the umask can only narrow, so
     other local users cannot read it. `0.0.1` leaves the
     mode to the umask, and under `022` that is `0644`. On Windows nothing is set.
@@ -677,14 +698,14 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
   nowhere else. The system's temporary directory is not used.
 - **No other file, and no cache, at run time.** The CLI opens no other file than the ones you name —
   the `--archive` path, the `--input` path, the `hook --log` path, `report`'s `LOG` and
-  `inspect`'s `ARCHIVE`, or, through a
+  `inspect`'s `ARCHIVE`, and `verify`'s two paths, or, through a
   symlink at any of them, that path's target — and, for `bench`, every regular
   `*.jsonl` file (with `--payloads`, every regular `*.json` file) under the `PATH` you name, read-only;
   and, for `doctor`, the settings file, a `tokfold` on `PATH` or named by an installed
   hook and its own executable, read-only, and the log paths, opened to append and
   closed with nothing written (*What the CLI reads*). The input is only ever read;
-  `hook` only appends to the log (*What the CLI writes*), `report` only reads it, and
-  `inspect` reads only the header of its `ARCHIVE`, at most 52 bytes. The archive at `--archive` takes four verbs, not the two
+  `hook` only appends to the log (*What the CLI writes*), `report` only reads it,
+  `verify` only reads its two files, and `inspect` reads only the header of its `ARCHIVE`, at most 52 bytes. The archive at `--archive` takes four verbs, not the two
   this bullet used to give it: a successful pass opens it for writing and then replaces it; a
   rejected pass opens it and reads **at most** four bytes, the `TKFD` magic (*What the
   CLI reads*); if those four bytes are the magic the file is **deleted** (*What the CLI
@@ -722,7 +743,7 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
   places: `std::env::temp_dir`, in the `#[cfg(test)]` module `archive_identity_tests`
   in `crates/tokfold-cli/src/main.rs`, and `env!("CARGO_TARGET_TMPDIR")` — a
   directory under `target/`, not the system one — in `cli.rs`, `doctor.rs`,
-  `hook_dry_run.rs`, `inspect.rs` and `report.rs` in `crates/tokfold-cli/tests`. Neither is compiled into a released binary: one
+  `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`, `report.rs` and `verify.rs` in `crates/tokfold-cli/tests`. Neither is compiled into a released binary: one
   is behind `#[cfg(test)]`, the other is in a `tests/` target. Two more writers
   arrive with the dev-dependency graph, so "only in tests, in two places" would
   understate it: `proptest 1.11.0` and `rusty-fork 0.3.1` pull in `tempfile 3.27.0`

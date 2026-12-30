@@ -14,6 +14,18 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Added
 
+- **`tokfold verify <ORIGINAL> <RENDERING>`: does a rendering give its original back?**
+  It decodes `RENDERING` as `expand --rendering` does and compares the JSON it describes
+  with `ORIGINAL` by `tokfold_core::value_tree_eq`. Exit `0` equal, `4` different (not
+  `cmp`'s `1`, which the npm launcher gives when tokfold never ran), `2` a file that
+  cannot be read, an `ORIGINAL` that is neither one JSON text nor JSON Lines, a standard
+  output that is one of the two files or an answer it cannot write, and `3` a `RENDERING`
+  that does not decode. A JSON Lines `ORIGINAL` is compared as the array of its records,
+  the array its rendering decodes to, and an array is never taken for JSON Lines with the
+  same records, nor the other way round. Standard input is read when a path names it
+  (`/dev/stdin`), and on Unix two paths to one file are read once. Standard output gets
+  one line naming the two paths, and no content of either file. It checks the values a
+  rendering gives back; it is not a security control.
 - **`tokfold_core::value_tree_eq`: the reversibility rule as a public function.** The
   README told callers to compare a reconstruction "as a value tree" and shipped no way
   to. `value_tree_eq(first, second)` returns `Ok(true)` or `Ok(false)` when both texts

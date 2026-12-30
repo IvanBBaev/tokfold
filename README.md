@@ -118,6 +118,8 @@ Code that diffs the reconstruction against the original will pass on 0.0.2 and i
 still wrong; compare it as a value tree. The library's `tokfold_core::value_tree_eq`
 is that comparison, the rule above in code: it tells two equal texts from two that
 differ and from a text that is not JSON, and its module docs define the term.
+`tokfold verify <ORIGINAL> <RENDERING>` applies it on the command line to what a
+rendering decodes to.
 
 ## Why this is not called "lossless"
 
@@ -277,8 +279,9 @@ than doubles from its 100 KB documents to its 800 KB ones.
 
 ## Command line
 
-The `tokfold` binary has nine subcommands: `compress`, `expand`, `inspect`, `stats`,
-`mcp`, `hook`, `bench`, `report` and `doctor`. `tokfold --help` and each subcommand's `--help` are the
+The `tokfold` binary has ten subcommands: `compress`, `expand`, `inspect`, `stats`,
+`mcp`, `hook`, `bench`, `report`, `doctor` and `verify`. `tokfold --help` and each
+subcommand's `--help` are the
 reference; [`crates/tokfold-cli/README.md`](crates/tokfold-cli/README.md) documents
 every subcommand with its exit codes. This section covers the subcommands and flags
 added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept since
@@ -320,6 +323,16 @@ above too, and needs a build from this repository.
 under *Unreleased* as well: they set the engine's input limit (16 MiB by default), its depth limit (512)
 and the margin a rendering must clear. A rendering written under a raised limit is read
 back by `expand --rendering` given at least the same limit; an archive needs no flag.
+
+`tokfold verify <ORIGINAL> <RENDERING>` decodes a rendering as `expand --rendering` does
+and says by its exit code whether the JSON it describes equals the original as a value
+tree: `0` equal, `4` different, `2` or `3` when there is no answer. A JSON Lines
+original is compared as the array of its records. Like `report`, it is under
+*Unreleased* and needs a build from this repository.
+
+```sh
+tokfold compress -i result.json | tokfold verify result.json /dev/stdin
+```
 
 ### `tokfold hook` — a Claude Code `PostToolUse` hook
 

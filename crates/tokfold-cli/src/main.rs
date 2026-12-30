@@ -1,6 +1,6 @@
 //! `tokfold` — the one shipped binary for the reversible context-compression engine.
 //!
-//! Nine subcommands sit on top of [`tokfold_core`]:
+//! Ten subcommands sit on top of [`tokfold_core`]:
 //!
 //! * `compress` — read input, emit the token-reduced rendering, optionally persist a
 //!   recovery archive. Compression is an optimization, never a gate: a
@@ -56,11 +56,15 @@
 //!   `tokfold` on `PATH`, the hook in the Claude Code settings file and whether its log
 //!   can be appended to. It writes no file and runs no other program; see the `doctor`
 //!   module.
+//! * `verify` — decode a rendering as `expand --rendering` does and say by the exit code
+//!   whether the JSON it describes equals an original as a value tree. It reads the two
+//!   files it names and prints one line; see the `verify` module.
 //!
 //! Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 //! compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
-//! archive on `expand`, or a rendering `expand --rendering` cannot decode. Those
-//! are the codes the process *chooses*: a process killed by a signal returns none of
+//! archive on `expand`, a rendering `expand --rendering` or `verify` cannot decode, or
+//! an archive in whose header `inspect` finds a fault, `4` a `verify` whose two files
+//! differ. Those are the codes the process *chooses*: a process killed by a signal returns none of
 //! them, and the CLI README says what a caller should make of a code outside that
 //! set.
 //! A downstream that closes the pipe early (`… | head`) is a clean exit, never an
@@ -92,12 +96,13 @@ mod hook;
 mod inspect;
 mod replace;
 mod report;
+mod verify;
 
 /// Bad usage, an I/O failure, or an input the compressor rejects on `stats`.
 const EXIT_BAD_INPUT: u8 = 2;
 
 /// A corrupt, empty, or otherwise unrecoverable archive handed to `expand`, or a
-/// text `expand --rendering` cannot decode.
+/// text `expand --rendering` or `verify` cannot decode.
 const EXIT_CORRUPT: u8 = 3;
 
 /// Left-hand column width for the aligned `stats` report.
@@ -176,7 +181,9 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
      --input, reads standard input only when ARCHIVE names it, writes nothing but its \
      report, and exits 3 when it finds a fault in that header. And so is `doctor`: it takes no \
      --input, never reads standard input, reads the Claude Code settings file and writes \
-     nothing but its report.\n\n",
+     nothing but its report. And so is `verify`: it reads the files ORIGINAL and RENDERING, takes no \
+     --input, reads standard input only when one of them names it, writes nothing but one \
+     line, and exits 4 when the two differ and 3 when RENDERING does not decode.\n\n",
     exit_codes!()
 );
 
@@ -415,6 +422,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
         Command::Bench(args) => bench::run(args),
         Command::Report(args) => report::run(args),
         Command::Doctor(args) => doctor::run(args),
+        Command::Verify(args) => verify::run(args),
     }
 }
 
@@ -2164,6 +2172,23 @@ enum Command {
     /// program.
     #[command(after_help = doctor::HELP)]
     Doctor(DoctorArgs),
+
+    /// Check that RENDERING decodes to JSON equal to ORIGINAL as a value tree: exit 0
+    /// equal, 4 different, 2 or 3 when there is no answer.
+    #[command(after_help = verify::HELP)]
+    Verify(VerifyArgs),
+}
+
+/// Arguments for `verify`.
+#[derive(Debug, Args)]
+struct VerifyArgs {
+    /// The input that was compressed: one JSON text, or JSON Lines.
+    #[arg(value_name = "ORIGINAL")]
+    original: PathBuf,
+
+    /// The rendering of it, as `tokfold compress` printed it.
+    #[arg(value_name = "RENDERING")]
+    rendering: PathBuf,
 }
 
 /// Arguments for `bench`.

@@ -305,11 +305,36 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   refuses a duplicate key, which Claude Code may accept. It reads `HOME` and `PATH` and
   prints neither whole. Exit `0` with a report, whatever it found, and `2` for usage, a
   report it cannot write or, on Unix, a standard output that is the settings file.
+- `tokfold verify <ORIGINAL> <RENDERING>` — decodes `RENDERING` as `expand --rendering`
+  does, within the same default limits, and compares the JSON it describes with
+  `ORIGINAL` as a value tree, by `tokfold_core::value_tree_eq` (number spelling, key order
+  and duplicate keys count; whitespace and escape style do not). Exit `0` equal, `4`
+  different, and `2` or `3` when there is no answer: `2` for a file that cannot be read,
+  an `ORIGINAL` that is neither one JSON text nor JSON Lines, a standard output that is one
+  of the two files, a usage error, or an answer that cannot be written, `3` for a `RENDERING` that does not decode, which is
+  checked first. "Different" is not `cmp`'s `1`, because through the npm launcher `1`
+  means that tokfold never ran. A JSON Lines `ORIGINAL` is compared as the array of its
+  records, which is what its rendering decodes to; blank lines and the line layout are
+  not compared. Which kind of
+  input a rendering describes is compared too: a `jsonl` rendering, or JSON Lines passed
+  through, is never equal to an `ORIGINAL` that is one document, nor a rendering of one
+  document to a JSON Lines `ORIGINAL`, even where the arrays agree. An input `compress`
+  rejects is forwarded unchanged, and that text is not a rendering of it: unless the input
+  is itself a rendering, it does not decode, exit `3`. Both files
+  are read whole, as `--input` is: a symlink is followed, a pipe is read to its end, and
+  standard input only when a path names it, as in `tokfold compress -i a.json | tokfold
+  verify a.json /dev/stdin`. On Unix two paths to one file — the same path twice, a link,
+  or `/dev/stdin` and the file redirected to it — are read once. On Unix a standard output
+  that is either file is refused before either is read. It prints one line on standard
+  output, `equal: …` or `different: …` with the two paths, and nothing of either file. It
+  checks that a rendering gives back the original's values; it is not a security control,
+  and says nothing of who wrote the rendering.
 
 Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
-archive on `expand`, a rendering `expand --rendering` cannot decode, or an archive in whose
-header `inspect` finds a fault. A downstream that closes the pipe early (`… | head`) is treated
+archive on `expand`, a rendering `expand --rendering` or `verify` cannot decode, or an
+archive in whose header `inspect` finds a fault, `4` a `verify` whose two files differ.
+A downstream that closes the pipe early (`… | head`) is treated
 as a clean exit. So is a standard output that was already closed when the process
 started (`tokfold compress >&-`): Rust reopens a closed descriptor 0, 1 or 2 on
 `/dev/null` before `main` runs, so the payload is written there, nothing reports it,
@@ -341,7 +366,7 @@ ignored `SIGXFSZ`) the same write fails with `File too large` instead, and tokfo
 reports it and exits `2`. A redirected standard output keeps the part that was
 written either way; what the archive path keeps is under
 [*The `--archive` path belongs to tokfold*](#the---archive-path-belongs-to-tokfold). A caller that
-treats any code outside `0`/`2`/`3` as "tokfold misbehaved" will misread the signal
+treats any code outside `0`/`2`/`3`/`4` as "tokfold misbehaved" will misread the signal
 death; treat it as what it is, the operating system stopping the process before it
 could report anything.
 
