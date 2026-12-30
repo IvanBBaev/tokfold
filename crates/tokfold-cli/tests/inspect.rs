@@ -139,6 +139,20 @@ fn write_input(name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
+/// The second read needs the prefix again. Starting it after the first read
+/// gives EOF on a short payload and a shifted header on a long one.
+#[test]
+fn the_full_header_read_starts_at_zero_for_both_payload_sizes() {
+    for input in [
+        b"0".as_slice(),
+        br#"{"message":"a payload longer than the prefix"}"#,
+    ] {
+        let bytes = archive_of(input);
+        let (code, report) = inspect("second-read.tkfd", &bytes);
+        assert_eq!(code, 0, "{report}");
+    }
+}
+
 /// Every cut of an archive, and every header byte set to each of a few values, gets the
 /// verdict tokfold-core's reader gives. This is what pins inspect's own order of checks
 /// after `Header::decode` to `Compressor::decompress`, and its 52-byte read to the reader.

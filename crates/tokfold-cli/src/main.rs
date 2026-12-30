@@ -1350,9 +1350,11 @@ fn read_head_at_start(file: &fs::File, head: &mut [u8]) -> io::Result<()> {
     file.read_exact_at(head, 0)
 }
 
-/// No `/dev/fd` spelling is routed here off Unix; a fresh handle starts at `0`.
+/// Off Unix the handle is private. `inspect` reads the prefix and then asks the
+/// same handle for the entire header, so both reads must start at byte zero.
 #[cfg(not(unix))]
 fn read_head_at_start(mut file: &fs::File, head: &mut [u8]) -> io::Result<()> {
+    file.rewind()?;
     file.read_exact(head)
 }
 

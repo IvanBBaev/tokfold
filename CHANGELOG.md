@@ -163,6 +163,9 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- On Windows, `tokfold inspect` now reads the complete archive header from byte
+  zero after checking its prefix. Previously it could report an unexpected end
+  of file or mistake a valid archive for a damaged one.
 - The ratio benchmark now requires arrays for `corpus.documents` and `results`
   in the `--check` baseline. Objects with matching numeric keys and values could
   previously pass the comparison.
