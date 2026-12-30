@@ -296,7 +296,10 @@ fn without_home_no_settings_file_is_read() {
 #[test]
 fn other_settings_env_values_and_secrets_are_never_printed() {
     let env = Env::new("secrets");
-    let log = env.root.join("hook.jsonl");
+    let log = env.root.join("hook's log.jsonl");
+    // Quote the argument for the command parser, then encode the command as JSON.
+    // In particular, a Windows path contains backslashes at both layers.
+    let quoted = text_of(&log).replace('\'', "'\\''");
     let settings = format!(
         r#"{{
   "env": {{"API_KEY": "SECRET-ENV-VALUE"}},
@@ -306,7 +309,7 @@ fn other_settings_env_values_and_secrets_are_never_printed() {
     "PreToolUse": [{{"matcher": "Bash", "hooks": [{{"type": "command", "command": "SECRET-OTHER-HOOK"}}]}}],
     "PostToolUse": [
       {{"matcher": "mcp__.*", "hooks": [
-        {{"type": "command", "command": "TOKEN=SECRET-ASSIGNED OTHER='SECRET QUOTED' tokfold hook --log {log}"}},
+        {{"type": "command", "command": {command}}},
         {{"type": "command", "command": "tokfold hook --SECRET-UNKNOWN-FLAG"}},
         {{"type": "command", "command": "tokfold hook --profile SECRET-PROFILE"}},
         {{"type": "command", "command": "SECRET-PIPED=1 tokfold hook | cat"}},
@@ -316,7 +319,9 @@ fn other_settings_env_values_and_secrets_are_never_printed() {
     ]
   }}
 }}"#,
-        log = log.display()
+        command = tokfold_mcp::json::Value::string(format!(
+            "TOKEN=SECRET-ASSIGNED OTHER='SECRET QUOTED' tokfold hook --log '{quoted}'"
+        ))
     );
     env.write_settings(&settings);
     let out = bounded(env.command(&[], &[("SECRET_VARIABLE", "SECRET-DOCTOR-ENV")]));
@@ -791,17 +796,10 @@ fn a_program_path_in_the_hook_is_checked_itself() {
     );
 }
 
-/// The times, length and content of a log doctor opened for appending.
+/// Reading the contents before doctor runs can itself advance the access time.
+/// Take metadata only until both observations are complete.
 #[cfg(unix)]
-fn stamp(
-    path: &Path,
-) -> (
-    std::time::SystemTime,
-    std::time::SystemTime,
-    i64,
-    i64,
-    Vec<u8>,
-) {
+fn stamp(path: &Path) -> (std::time::SystemTime, std::time::SystemTime, i64, i64, u64) {
     use std::os::unix::fs::MetadataExt as _;
     let meta = fs::metadata(path).unwrap();
     (
@@ -809,7 +807,7 @@ fn stamp(
         meta.accessed().unwrap(),
         meta.ctime(),
         meta.ctime_nsec(),
-        fs::read(path).unwrap(),
+        meta.len(),
     )
 }
 
@@ -821,7 +819,8 @@ fn stamp(
 fn an_existing_log_is_opened_for_appending_and_left_untouched() {
     let env = Env::new("log_existing");
     let log = env.root.join("hook.jsonl");
-    fs::write(&log, "{\"tool\":\"x\"}\n").unwrap();
+    let contents = b"{\"tool\":\"x\"}\n";
+    fs::write(&log, contents).unwrap();
     let past = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     let times = fs::FileTimes::new().set_accessed(past).set_modified(past);
     fs::File::options()
@@ -845,6 +844,7 @@ fn an_existing_log_is_opened_for_appending_and_left_untouched() {
         "{report}"
     );
     assert_eq!(stamp(&log), before);
+    assert_eq!(fs::read(&log).unwrap(), contents);
 }
 
 /// Every log that cannot take a line is a problem, and none of them is created, opened
