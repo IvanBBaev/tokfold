@@ -443,6 +443,9 @@ still read for its structure, such as the tool name its call gives a later resul
 counted in no figure, the bill included. A `filter:` line says what was left out, by
 reason. `--top N` lists only the `N` largest tools by tokens before and sums the others in
 one row; every other table keeps them all. Without these flags the report is unchanged.
+`--base-price PRICE`, the price of one million uncached input tokens in any currency, adds
+the bill and the savings in money; no price or currency is built in, and the report says
+beside the amounts that they are a model of the bill, not an invoice.
 
 `tokfold bench --payloads <PATH>` measures saved tool results instead of transcripts:
 every regular `.json` file under `PATH` is one result, its bytes as found. It prints the

@@ -50,11 +50,12 @@ const OUTPUTS: [&str; 7] = [
 ];
 
 /// What a *Present* cell can say besides `always`.
-const CONDITIONS: [&str; 4] = [EXPLAIN, EXACT, FILTER, TOP];
+const CONDITIONS: [&str; 5] = [EXPLAIN, EXACT, FILTER, TOP, PRICE];
 const EXPLAIN: &str = "with `--explain`";
 const EXACT: &str = "with `--tokenizer cl100k` or `o200k`";
 const FILTER: &str = "with `--since` or `--project`";
 const TOP: &str = "with `--top`";
+const PRICE: &str = "with `--base-price`";
 
 /// How long one run of the binary may take. Loading an exact tokenizer takes seconds in
 /// a debug build, and more on a loaded machine; a run that hangs fails at this bound
@@ -741,6 +742,11 @@ fn bench_json_has_the_documented_keys() {
             bench(&["--tokenizer", "cl100k"])
         }),
         Run::new("bench --top 1", &[TOP], bench(&["--top", "1"])),
+        Run::new(
+            "bench --base-price 3",
+            &[PRICE],
+            bench(&["--base-price", "3"]),
+        ),
         Run::new(
             "bench --since --project",
             &[FILTER],

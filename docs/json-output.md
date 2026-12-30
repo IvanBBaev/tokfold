@@ -245,6 +245,19 @@ The transcript mode. A *result* is one main-chain `tool_result` block with text;
 | `toolResultShare` | number or null | always | What the results cost, over the bill. The units mix: results in `tokenizer` tokens, the bill in Claude's. |
 | `savingShare` | number or null | always | What `profile` would save on all tools, over the bill. |
 | `hookMatchedSavingShare` | number or null | always | The same for the hook-matched results. |
+| `money` | [Money](#money) | with `--base-price` | The bill, the results' cost and the savings in the caller's currency: a model, not an invoice. |
+
+### Money
+
+<!-- shape: Money -->
+| Key | Type | Present | Meaning |
+|---|---|---|---|
+| `basePrice` | number | always | `--base-price`: what `unitsPerBasePrice` base-input units cost, in a currency the report does not name. |
+| `unitsPerBasePrice` | number | always | `1000000`. A base-input unit is what one uncached input token costs. |
+| `bill` | number or null | always | `units × basePrice / unitsPerBasePrice`; `null` when that is not a finite number. |
+| `toolResults` | number or null | always | What the results cost, at the same price; `null` without `writeMultiplier` or when not finite. Counted in `tokenizer` tokens. |
+| `saving` | number or null | always | What `profile` would save on all tools, at the same price; `null` as for `toolResults`. |
+| `hookMatchedSaving` | number or null | always | The same for the hook-matched results. |
 
 ### Multipliers
 

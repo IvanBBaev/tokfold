@@ -271,6 +271,11 @@ const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files un
      line under the header says what was left out, by reason, and how many results and \
      requests that was. So a share is of the bill of the admitted requests. --top cuts the \
      tool table alone: the sums, the server table and every later table hold every tool.\n\n\
+     --base-price PRICE prints the bill, the tool results' cost and the savings in money as \
+     well: PRICE is what one million base-input units (uncached input tokens) cost, in any \
+     currency; no price or currency is built in. The amounts are a model, not an invoice: \
+     the recorded usage at the fixed multipliers, the results counted with --tokenizer, and \
+     nothing a transcript does not record. The sidechain section is not priced.\n\n\
      With --payloads, PATH holds saved tool results instead: every regular file whose name \
      ends in .json (or PATH itself, when it is a regular file) is one result, its bytes taken \
      as found, judged by the same rule. The same entries are skipped, and the same limits on \
@@ -283,8 +288,8 @@ const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files un
      counted in it; 2 a PATH that is missing, not a directory or regular file, a directory \
      that cannot be listed or in which no .jsonl file (with --payloads, no .json file) was \
      found, a standard output redirected into a file it would read, a --tokenizer this \
-     build cannot count with, a --since, --project or --top that is malformed or given with \
-     --payloads, or a report that cannot be written.";
+     build cannot count with, a --since, --project, --top or --base-price that is malformed \
+     or given with --payloads, or a report that cannot be written.";
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -2270,6 +2275,16 @@ struct BenchArgs {
     /// The sums and every other table still hold every tool. Not with --payloads.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "payloads")]
     top: Option<u64>,
+
+    /// Also print the bill and the saving in money: PRICE is what one million base-input
+    /// units cost, the input price per million tokens of a price list.
+    ///
+    /// A base-input unit is what one uncached input token costs; the other kinds of token
+    /// cost the multipliers the bill states times it. No currency is assumed and no price
+    /// is built in: the amounts are in the currency of PRICE. They are a model of the bill,
+    /// not an invoice. PRICE is a finite number above zero. Not with --payloads.
+    #[arg(long, value_name = "PRICE", value_parser = bench::base_price_arg, conflicts_with = "payloads")]
+    base_price: Option<f64>,
 
     /// Print the report as one line of JSON instead of the aligned text.
     #[arg(long)]

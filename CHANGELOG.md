@@ -153,6 +153,13 @@ only timezone in which the release timestamps can be checked against anything.
   `N` tools with the most tokens before and sums the others in one row, `toolsLeftOut` in
   `--json`. None of the three goes with `--payloads` (exit `2`). Without them the report
   is unchanged.
+- **`tokfold bench --base-price PRICE`: the bill and the saving in money.** `PRICE` is what
+  one million base-input units cost (one unit is one uncached input token), in a currency
+  the report does not name; no price table is built in. The bill, the tool results' cost
+  and both savings are printed as `units × PRICE / 1 000 000` under the shares, with a note
+  that they are a model of the bill and not an invoice, and in `--json` as `bill.money`.
+  An amount that cannot be computed is `n/a` (`null`). `PRICE` must be a finite number
+  above zero; the flag does not go with `--payloads`. Without it the report is unchanged.
 
 ### Fixed
 

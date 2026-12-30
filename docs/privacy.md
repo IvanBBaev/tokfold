@@ -99,7 +99,8 @@ newer still (under *Unreleased* in the changelog).
   names of the tools that gave them are not printed. With `--since` or `--project` it
   also reads each record's `timestamp` or `cwd` to decide whether to count it, prints
   back the `--since` moment and the `--project` directory you gave, and prints no `cwd`
-  or timestamp from a transcript. With `--payloads` the files
+  or timestamp from a transcript. `--base-price` adds amounts computed from the same
+  aggregates and the price you gave, and nothing else. With `--payloads` the files
   are instead every regular `*.json` file under that directory, taken as saved tool
   results; nothing is written then either, and what is printed is aggregates alone, with
   no name from the tree. See *What the CLI reads*.

@@ -259,7 +259,20 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   tokens before in the tool table and sums the others in one row, `toolsLeftOut` in
   `--json`; the sums, the server table and every later table keep every tool. Without
   these three flags the report is unchanged. None of them goes with `--payloads`, whose
-  files have no timestamp, no cwd and no tool: exit `2`.
+  files have no timestamp, no cwd and no tool: exit `2`. `--base-price PRICE` prints the
+  bill, what the tool results cost and the two savings in money as well, under the
+  shares (`bill.money` in `--json`): `PRICE` is what one million base-input units cost,
+  which is a price list's input price per million tokens, and each amount is `units ×
+  PRICE / 1 000 000`. No price table and no currency is built in, so an amount is a bare
+  number in the currency of `PRICE`. It is a model, not an invoice, and the report says
+  so beside the amounts: the usage the transcripts record at the fixed multipliers above,
+  so a price list with other ratios is priced wrong by them; nothing outside that bill
+  (tax, discounts, a subagent's requests); and the results and savings counted
+  with `--tokenizer`, as the shares are. Without a write multiplier the three result
+  amounts are `n/a` (`null`), and so is an amount that is not a finite number. `PRICE`
+  must be a finite number above zero (`NaN`, infinities, zero and negatives are refused,
+  exit `2`), and the flag does not go with `--payloads`. The sidechain section and the
+  profile table are not priced.
 - `tokfold bench --payloads <PATH>` — the same measurement on saved tool results instead
   of transcripts. Every regular file under `PATH` whose name ends in `.json` is one result
   with one text, the file's bytes as found: not minified first, and files with equal bytes

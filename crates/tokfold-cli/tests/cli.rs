@@ -8463,3 +8463,211 @@ fn bench_refuses_filters_it_cannot_apply_and_escapes_the_project() {
         assert!(help.contains(needle), "{needle}: {help}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// `bench --base-price`.
+// ---------------------------------------------------------------------------
+
+/// `--base-price` prices the four figures the shares are made of at `PRICE` per million
+/// base-input units, adds the `money` object and the amounts with their caveat, and
+/// changes nothing else.
+#[test]
+fn bench_base_price_prices_the_bill_and_says_it_is_a_model() {
+    use tokfold_mcp::json::Value;
+
+    let dir = bench_dir("bench_base_price");
+    let plain = bench_object(&[], &dir);
+    let priced = bench_object(&["--base-price", "2.5"], &dir);
+    let money = priced
+        .get("bill")
+        .and_then(|bill| bill.get("money"))
+        .expect("the money object");
+    assert!(
+        plain
+            .get("bill")
+            .and_then(|bill| bill.get("money"))
+            .is_none()
+    );
+    assert!((float_at(money, &["basePrice"]) - 2.5).abs() < 1e-12);
+    assert!((float_at(money, &["unitsPerBasePrice"]) - 1e6).abs() < 1e-12);
+    // The bill of `bench_transcript` is 330 units.
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs().max(1e-9);
+    let per_unit = 2.5 / 1e6;
+    assert!(close(float_at(money, &["bill"]), 330.0 * per_unit));
+    for (amount, share) in [
+        ("toolResults", "toolResultShare"),
+        ("saving", "savingShare"),
+        ("hookMatchedSaving", "hookMatchedSavingShare"),
+    ] {
+        let expected = float_at(&plain, &["bill", share]) * 330.0 * per_unit;
+        assert!(close(float_at(money, &[amount]), expected), "{amount}");
+        assert!(float_at(money, &[amount]) > 0.0, "{amount}");
+    }
+    // Every other key is the unpriced report's.
+    let strip = |report: &Value| {
+        let Value::Object(fields) = report else {
+            panic!("an object")
+        };
+        Value::Object(
+            fields
+                .iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("bill", Value::Object(bill)) => Value::Object(
+                            bill.iter()
+                                .filter(|(key, _)| key != "money")
+                                .cloned()
+                                .collect(),
+                        ),
+                        _ => value.clone(),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        )
+    };
+    assert_eq!(strip(&priced), plain);
+
+    let text = |args: &[&str]| {
+        let out = run_bench(&[args, &[path_str(&dir)]].concat());
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8(out.stdout).expect("utf-8")
+    };
+    let (without, with) = (text(&[]), text(&["--base-price", "2.5"]));
+    let added: Vec<&str> = with
+        .lines()
+        .skip_while(|line| !line.starts_with("in money"))
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let kept: Vec<&str> = with.lines().filter(|line| !added.contains(line)).collect();
+    assert_eq!(kept, without.lines().collect::<Vec<_>>());
+    assert_eq!(
+        added[..5],
+        [
+            "in money, at --base-price 2.5 per 1000000 base-input units (one unit = one \
+             uncached input token), in the currency of that price:",
+            "bill:                           0.0008",
+            &format!(
+                "tool results:                   {:.4}",
+                float_at(money, &["toolResults"])
+            ),
+            &format!(
+                "saving, all tools:              {:.4}",
+                float_at(money, &["saving"])
+            ),
+            &format!(
+                "saving, mcp__.* (hook matcher): {:.4}",
+                float_at(money, &["hookMatchedSaving"])
+            ),
+        ]
+    );
+    let caveat = added[5..].join("\n");
+    for needle in [
+        "a model, not an invoice",
+        "A price list with other ratios",
+        "nor a subagent's requests",
+        "counted in heuristic tokens, priced\n  as if they were Claude's.",
+    ] {
+        assert!(caveat.contains(needle), "{needle}: {caveat}");
+    }
+    let help = flatten(&run_tokfold_without_stdin(&["bench", "--help"]).stdout);
+    for needle in [
+        "a model, not an invoice",
+        "no price or currency is built in",
+    ] {
+        assert!(help.contains(needle), "{needle}: {help}");
+    }
+}
+
+/// An amount the bill cannot give is `n/a`, `null` in JSON: the results' cost and savings
+/// without a write multiplier, and an amount too large to be a finite number. A bill is
+/// priced whenever its amount is finite.
+#[test]
+fn bench_base_price_prints_no_amount_it_cannot_compute() {
+    use tokfold_mcp::json::Value;
+
+    let dir = scratch_dir("bench_base_price_na");
+    let table = std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8");
+    let usage = |usage: &str| {
+        [
+            format!(
+                r#"{{"type":"assistant","requestId":"r1","message":{{"usage":{usage},"content":[{{"type":"tool_use","id":"t1","name":"mcp__srv__list","input":{{}}}}]}}}}"#
+            ),
+            format!("{{{}}}", filtered_result("t1", table)),
+            format!(
+                r#"{{"type":"assistant","requestId":"r2","message":{{"usage":{usage},"content":[]}}}}"#
+            ),
+        ]
+        .join("\n")
+            + "\n"
+    };
+    let report = |name: &str, usage_json: &str, price: &str| {
+        let sub = dir.join(name);
+        fs::create_dir_all(&sub).expect("create the directory");
+        fs::write(sub.join("a.jsonl"), usage(usage_json)).expect("write the transcript");
+        let value = bench_object(&["--base-price", price], &sub);
+        let out = run_bench(&["--base-price", price, path_str(&sub)]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        (value, String::from_utf8(out.stdout).expect("utf-8"))
+    };
+    let money = |value: &Value, key: &str| {
+        value
+            .get("bill")
+            .and_then(|bill| bill.get("money"))
+            .and_then(|money| money.get(key))
+            .cloned()
+            .expect("a key")
+    };
+
+    // Output tokens only: 2 × 10 × 5 units, and no write multiplier.
+    let (value, text) = report("output_only", r#"{"output_tokens":10}"#, "4");
+    assert!((float_at(&value, &["bill", "money", "bill"]) - 100.0 * 4.0 / 1e6).abs() < 1e-15);
+    for key in ["toolResults", "saving", "hookMatchedSaving"] {
+        assert_eq!(money(&value, key), Value::Null, "{key}");
+    }
+    assert!(
+        text.contains("\ntool results:                   n/a\n"),
+        "{text}"
+    );
+
+    // 2 × 10^7 input tokens at the largest finite price: the bill does not fit an f64, and
+    // is `n/a` alone; the results' cost, a few hundred units, does fit.
+    let huge = format!("{:e}", f64::MAX);
+    let (value, text) = report("too_large", r#"{"input_tokens":10000000}"#, &huge);
+    assert_eq!(money(&value, "bill"), Value::Null);
+    assert!(float_at(&value, &["bill", "money", "toolResults"]).is_finite());
+    assert!(
+        text.contains("\nbill:                           n/a\n"),
+        "{text}"
+    );
+    // Dividing first keeps an amount that fits: 2 units at 10^308 per million, where
+    // `2 × 10^308` alone would overflow.
+    let (value, _) = report("fits", r#"{"input_tokens":1}"#, "1e308");
+    assert!((float_at(&value, &["bill", "money", "bill"]) / 2e302 - 1.0).abs() < 1e-12);
+}
+
+/// A price that is not a finite number above zero is refused before any file is read, and
+/// so is a price with `--payloads`, which has no bill.
+#[test]
+fn bench_refuses_a_base_price_that_is_not_a_price() {
+    let dir = bench_dir("bench_base_price_refusals");
+    let tree = path_str(&dir);
+    for (args, says) in [
+        (&["--base-price", "NaN"][..], "is not a number"),
+        (&["--base-price", "inf"], "is not finite"),
+        (&["--base-price", "1e400"], "is not finite"),
+        (&["--base-price", "0"], "is not above zero"),
+        (&["--base-price=-0"], "is not above zero"),
+        (&["--base-price", "1e-400"], "is not above zero"),
+        (&["--base-price=-3"], "is not above zero"),
+        (&["--base-price", "3,50"], "is not a number"),
+        (&["--base-price", "$3"], "is not a number"),
+        (&["--payloads", "--base-price", "3"], "cannot be used with"),
+    ] {
+        let out = run_bench(&[args, &[tree]].concat());
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    }
+}

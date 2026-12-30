@@ -129,7 +129,8 @@
 //!   `cache_creation` buckets (`ephemeral_1h_input_tokens`,
 //!   `ephemeral_5m_input_tokens`), reading `cache_creation_input_tokens` as 5-minute
 //!   writes when there is no `cache_creation` object. It is priced in base-input units
-//!   at the multipliers in [`MULTIPLIERS`].
+//!   at the multipliers in [`MULTIPLIERS`]; `--base-price` turns units into an amount in
+//!   the caller's currency, and [`price`] says what such an amount is and is not.
 //! * **Compaction** ends every earlier result's life. A record with a truthy
 //!   `isCompactSummary` or `compactMetadata`, or with `subtype` `compact_boundary`, is
 //!   a boundary; consecutive boundaries count once.
@@ -217,6 +218,7 @@
 
 mod distribution;
 mod payloads;
+mod price;
 mod select;
 mod sidechain;
 
@@ -239,6 +241,8 @@ use tokfold_mcp::tools;
 use crate::hook::{Budget, MIXED, Winner};
 use crate::{BenchArgs, ProfileArg};
 use distribution::{Distribution, Side};
+use price::Amounts;
+pub use price::base_price_arg;
 use select::Selection;
 pub use select::{Moment, project_arg, since_arg};
 use sidechain::Sidechain;
@@ -321,6 +325,7 @@ pub fn run(args: &BenchArgs) -> Result<ExitCode> {
         skipped: walk.skipped,
         unreadable: walk.unreadable,
         top: args.top.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
+        base_price: args.base_price,
         tally,
     };
     let out = if args.json {
@@ -1493,6 +1498,8 @@ struct Report<'a> {
     unreadable: u64,
     /// `--top`: how many tools the tool table lists.
     top: Option<usize>,
+    /// `--base-price`: what a million base-input units cost.
+    base_price: Option<f64>,
     tally: Tally<'a>,
 }
 
@@ -1872,40 +1879,41 @@ impl Report<'_> {
                 row_json(Object::new().set("tools", int(*count)), rest, named),
             );
         }
+        let mut bill_json = Object::new()
+            .set("requests", int(bill.requests))
+            .set("inputTokens", int(bill.usage.input))
+            .set("cacheWrite5mTokens", int(bill.usage.write_5m))
+            .set("cacheWrite1hTokens", int(bill.usage.write_1h))
+            .set("cacheReadTokens", int(bill.usage.cache_read))
+            .set("outputTokens", int(bill.usage.output))
+            .set(
+                "multipliers",
+                Object::new()
+                    .set("input", Value::Float(m.input))
+                    .set("cacheWrite5m", Value::Float(m.write_5m))
+                    .set("cacheWrite1h", Value::Float(m.write_1h))
+                    .set("cacheRead", Value::Float(m.cache_read))
+                    .set("output", Value::Float(m.output))
+                    .build(),
+            )
+            .set("units", Value::Float(bill.units))
+            .set("writeMultiplier", opt_float(bill.write_multiplier))
+            .set("meanLaterRequests", opt_float(bill.mean_later_requests))
+            .set("toolResultShare", opt_float(bill.tool_share(&total)))
+            .set("savingShare", opt_float(bill.saving_share(&total, named)))
+            .set(
+                "hookMatchedSavingShare",
+                opt_float(bill.saving_share(&hooked, named)),
+            );
+        if let Some(price) = self.base_price {
+            let amounts = Amounts::new(price, &bill, &total, &hooked, named);
+            bill_json = bill_json.set("money", amounts.json());
+        }
         let value = value
             .set("total", row_json(Object::new(), &total, named))
             .set("hookMatched", row_json(Object::new(), &hooked, named))
             .set("servers", Value::Array(servers))
-            .set(
-                "bill",
-                Object::new()
-                    .set("requests", int(bill.requests))
-                    .set("inputTokens", int(bill.usage.input))
-                    .set("cacheWrite5mTokens", int(bill.usage.write_5m))
-                    .set("cacheWrite1hTokens", int(bill.usage.write_1h))
-                    .set("cacheReadTokens", int(bill.usage.cache_read))
-                    .set("outputTokens", int(bill.usage.output))
-                    .set(
-                        "multipliers",
-                        Object::new()
-                            .set("input", Value::Float(m.input))
-                            .set("cacheWrite5m", Value::Float(m.write_5m))
-                            .set("cacheWrite1h", Value::Float(m.write_1h))
-                            .set("cacheRead", Value::Float(m.cache_read))
-                            .set("output", Value::Float(m.output))
-                            .build(),
-                    )
-                    .set("units", Value::Float(bill.units))
-                    .set("writeMultiplier", opt_float(bill.write_multiplier))
-                    .set("meanLaterRequests", opt_float(bill.mean_later_requests))
-                    .set("toolResultShare", opt_float(bill.tool_share(&total)))
-                    .set("savingShare", opt_float(bill.saving_share(&total, named)))
-                    .set(
-                        "hookMatchedSavingShare",
-                        opt_float(bill.saving_share(&hooked, named)),
-                    )
-                    .build(),
-            )
+            .set("bill", bill_json.build())
             .set("profiles", profiles_json(&bill, &total, &hooked))
             .set(
                 "distribution",
@@ -2245,6 +2253,9 @@ impl Report<'_> {
             ),
         ] {
             writeln!(out, "{label:<W$}{}", percent(share))?;
+        }
+        if let Some(price) = self.base_price {
+            Amounts::new(price, bill, total, hooked, self.named).text(out, self.tokenizer(), W)?;
         }
         Ok(())
     }
@@ -3248,6 +3259,7 @@ mod tests {
             skipped: 0,
             unreadable: 0,
             top: None,
+            base_price: None,
             tally,
         };
         let text = report.text().unwrap();
