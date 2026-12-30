@@ -16,6 +16,10 @@ CI's `bench-tools` job runs the `--check` form on every push and pull request, s
 change that moves a number has to commit the new `expected.json` with it.
 If the expected file does not contain a JSON object, `--check` exits with code 2
 before measuring the corpus or writing any output files.
+Keep the expected file separate from the report, results and corpus files.
+`--check` exits with code 2 before writing those files if one points to the
+baseline, including through a symbolic link or hard link. Use another `--out`
+directory to compare against a previous run.
 
 It needs Node 18.3 or later and no packages. `--help` lists every option.
 

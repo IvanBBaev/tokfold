@@ -38,6 +38,22 @@ function fail(msg) {
   process.exit(2);
 }
 
+// A check reads its baseline before writing the run. Following links and
+// comparing file identities also catches a hard link with a different name.
+function protectBaseline(expected, files) {
+  try {
+    const baseline = fs.statSync(expected, { bigint: true });
+    for (const file of files) {
+      const target = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+      if (target && target.dev === baseline.dev && target.ino === baseline.ino) {
+        fail(`--check would overwrite the expected results at ${expected} via ${file}; choose a different --out`);
+      }
+    }
+  } catch (e) {
+    fail(`cannot verify output paths: ${e.message}`);
+  }
+}
+
 /** Run the binary (a `.mjs` file runs under this Node). */
 function run(bin, args, input = "") {
   const [cmd, argv] = bin.endsWith(".mjs") ? [process.execPath, [bin, ...args]] : [bin, args];
@@ -120,6 +136,12 @@ function main() {
   }
 
   const docs = buildCorpus();
+  const corpus = path.join(opts.out, "corpus");
+  const inputPath = (d) => path.join(corpus, d.id + ".txt");
+  const resultsPath = path.join(opts.out, "results.json");
+  const reportPath = path.join(opts.out, "report.md");
+  const outputFiles = [resultsPath, reportPath, ...docs.map(inputPath)];
+  if (opts.check) protectBaseline(opts.expected, outputFiles);
   const tokenizer = pickTokenizer(bin, opts.tokenizer);
   if (opts.check && expected.tokenizer !== tokenizer) fail(`the expected results count ${expected.tokenizer} tokens, this run counts ${tokenizer}`);
 
@@ -144,10 +166,12 @@ function main() {
   };
 
   const report = renderReport(result);
-  fs.mkdirSync(path.join(opts.out, "corpus"), { recursive: true });
-  for (const d of docs) fs.writeFileSync(path.join(opts.out, "corpus", d.id + ".txt"), d.text);
-  fs.writeFileSync(path.join(opts.out, "results.json"), JSON.stringify(result, null, 2) + "\n");
-  fs.writeFileSync(path.join(opts.out, "report.md"), report);
+  fs.mkdirSync(corpus, { recursive: true });
+  // Creating corpus/ can also make a previously dangling link resolve.
+  if (opts.check) protectBaseline(opts.expected, outputFiles);
+  for (const d of docs) fs.writeFileSync(inputPath(d), d.text);
+  fs.writeFileSync(resultsPath, JSON.stringify(result, null, 2) + "\n");
+  fs.writeFileSync(reportPath, report);
   process.stdout.write(report);
 
   if (opts.update) fs.writeFileSync(opts.expected, JSON.stringify(comparable(result), null, 2) + "\n");

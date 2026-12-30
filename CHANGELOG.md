@@ -74,6 +74,8 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The ratio benchmark now refuses to overwrite its `--check` baseline with a
+  report, results or corpus file, even through a symbolic link or hard link.
 - The ratio benchmark now requires a JSON object for `--check`. A baseline of
   `null`, `false`, `0` or `""` could previously skip the comparison and exit `0`.
 - The cost benchmark rejects invalid counters and nonpositive costs after startup

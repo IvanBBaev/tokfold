@@ -22,8 +22,8 @@ function tmp(t) {
   return dir;
 }
 
-function bench(dir, args = [], mode = "") {
-  const r = spawnSync(process.execPath, [BENCH, "--tokfold", FAKE, "--out", dir, "--expected", path.join(dir, "expected.json"), ...args], {
+function bench(dir, args = [], mode = "", expected = path.join(dir, "expected.json")) {
+  const r = spawnSync(process.execPath, [BENCH, "--tokfold", FAKE, "--out", dir, "--expected", expected, ...args], {
     encoding: "utf8",
     env: { ...process.env, FAKE_MODE: mode },
   });
@@ -111,6 +111,49 @@ test("--check rejects non-object baselines before writing any benchmark output",
     assert.deepEqual(fs.readdirSync(dir), ["expected.json"]);
     assert.equal(fs.readFileSync(file, "utf8"), json);
   }
+});
+
+test("--check never overwrites a baseline reused as an output file", (t) => {
+  const json = JSON.stringify(EXPECTED);
+  for (const name of ["results.json", "report.md", path.join("corpus", buildCorpus()[0].id + ".txt")]) {
+    const dir = tmp(t);
+    const file = path.join(dir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, json);
+    const r = bench(dir, ["--check"], "broken", file);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /--check would overwrite the expected results/);
+    assert.equal(r.stdout, "");
+    assert.equal(fs.readFileSync(file, "utf8"), json);
+    assert.deepEqual(fs.readdirSync(dir), [name.split(path.sep)[0]]);
+  }
+});
+
+test("--check protects a hard-linked baseline before writing the corpus", (t) => {
+  const dir = tmp(t);
+  const file = path.join(dir, "expected.json");
+  const json = JSON.stringify(EXPECTED);
+  fs.writeFileSync(file, json);
+  fs.linkSync(file, path.join(dir, "report.md"));
+  const r = bench(dir, ["--check"], "broken");
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /--check would overwrite the expected results/);
+  assert.equal(fs.readFileSync(file, "utf8"), json);
+  assert.equal(fs.existsSync(path.join(dir, "corpus")), false);
+});
+
+test("--check rechecks a link resolved by creating corpus/", { skip: process.platform === "win32" }, (t) => {
+  const dir = tmp(t);
+  const file = path.join(dir, "expected.json");
+  const json = JSON.stringify(EXPECTED);
+  fs.writeFileSync(file, json);
+  fs.symlinkSync("corpus/../expected.json", path.join(dir, "report.md"));
+  const r = bench(dir, ["--check"]);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /--check would overwrite the expected results/);
+  assert.equal(fs.readFileSync(file, "utf8"), json);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "corpus")), []);
+  assert.equal(r.results, null);
 });
 
 test("a build without tiktoken is counted with the heuristic, and never checked against o200k", (t) => {
