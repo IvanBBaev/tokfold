@@ -280,6 +280,8 @@ reference; [`crates/tokfold-cli/README.md`](crates/tokfold-cli/README.md) docume
 every subcommand with its exit codes. This section covers the subcommands and flags
 added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept since
 then, is described under [Shape of the API](#shape-of-the-api-current-unstable).
+[`docs/json-output.md`](docs/json-output.md) lists the keys of every JSON object the CLI
+prints or logs.
 
 **New in `0.0.2`.** `tokfold hook`, `tokfold bench`, `stats --json`,
 `stats --tokenizer`, `stats --explain` and `expand --rendering` need `0.0.2` or later,

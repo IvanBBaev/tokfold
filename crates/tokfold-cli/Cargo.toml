@@ -21,6 +21,8 @@ documentation = "https://docs.rs/tokfold-cli"
 include = [
     "src/**/*",
     "tests/**/*",
+    # Reads docs/json-output.md, which lies outside this crate and is not packaged.
+    "!tests/json_keys.rs",
     "README.md",
     "LICENSE-MIT",
     "LICENSE-APACHE",

@@ -99,6 +99,13 @@ only timezone in which the release timestamps can be checked against anything.
   --dry-run`: which file `report` opens, which text from it is printed, and that a dry
   run writes no reply. Their statements on the files the CLI opens, on what reaches
   standard output and on what the tests start had left both out.
+- **`docs/json-output.md`: the keys of every JSON output.** `stats --json`, `bench
+  --json` with and without `--payloads`, the `hook --log` line, the hook's reply,
+  `hook --print-config` and `report --json`, each object with its keys in order, their
+  types and the flag a key needs. `crates/tokfold-cli/tests/json_keys.rs` runs the
+  binary and fails when an object holds a key the document does not list for it, lacks
+  one it lists, holds them in another order or a value of another type, or when no run
+  reaches a listed key. No output changed.
 
 ## [0.0.2] - 2026-12-23
 
