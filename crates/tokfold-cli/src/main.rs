@@ -1,6 +1,6 @@
 //! `tokfold` — the one shipped binary for the reversible context-compression engine.
 //!
-//! Eight subcommands sit on top of [`tokfold_core`]:
+//! Nine subcommands sit on top of [`tokfold_core`]:
 //!
 //! * `compress` — read input, emit the token-reduced rendering, optionally persist a
 //!   recovery archive. Compression is an optimization, never a gate: a
@@ -52,6 +52,10 @@
 //! * `report` — sum the lines `hook --log` wrote: per outcome, per tool and per MCP
 //!   server, with the bytes and tokens the replaced results saved. It reads that one
 //!   file and prints names and numbers; see the `report` module.
+//! * `doctor` — check an installation and change nothing: this build's features, the
+//!   `tokfold` on `PATH`, the hook in the Claude Code settings file and whether its log
+//!   can be appended to. It writes no file and runs no other program; see the `doctor`
+//!   module.
 //!
 //! Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 //! compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
@@ -83,6 +87,7 @@ use tokfold_core::{
 };
 
 mod bench;
+mod doctor;
 mod hook;
 mod inspect;
 mod replace;
@@ -169,7 +174,9 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
      no --input, reads standard input only when LOG names it, and writes nothing but its \
      report. And so is `inspect`: it reads the header of the archive file ARCHIVE, takes no \
      --input, reads standard input only when ARCHIVE names it, writes nothing but its \
-     report, and exits 3 when it finds a fault in that header.\n\n",
+     report, and exits 3 when it finds a fault in that header. And so is `doctor`: it takes no \
+     --input, never reads standard input, reads the Claude Code settings file and writes \
+     nothing but its report.\n\n",
     exit_codes!()
 );
 
@@ -407,6 +414,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
         Command::Hook(args) => cmd_hook(args),
         Command::Bench(args) => bench::run(args),
         Command::Report(args) => report::run(args),
+        Command::Doctor(args) => doctor::run(args),
     }
 }
 
@@ -2127,6 +2135,11 @@ enum Command {
     /// MCP server, and the bytes and tokens the replaced results saved.
     #[command(after_help = report::HELP)]
     Report(ReportArgs),
+    /// Check an installation and change nothing: this build, the tokfold on PATH, the hook
+    /// in the Claude Code settings file and its log. Writes no file and runs no other
+    /// program.
+    #[command(after_help = doctor::HELP)]
+    Doctor(DoctorArgs),
 }
 
 /// Arguments for `bench`.
@@ -2183,6 +2196,19 @@ struct ReportArgs {
     /// Print the report as one line of JSON instead of the aligned text.
     #[arg(long)]
     json: bool,
+}
+
+/// Arguments for `doctor`.
+#[derive(Debug, Args)]
+struct DoctorArgs {
+    /// The Claude Code settings file to read, instead of ~/.claude/settings.json.
+    #[arg(long, value_name = "PATH")]
+    settings: Option<PathBuf>,
+
+    /// A log path to check as `hook --log PATH` would reach it, besides the --log of any
+    /// installed hook. Nothing is created or written there.
+    #[arg(long, value_name = "PATH")]
+    log: Option<PathBuf>,
 }
 
 /// Arguments for `hook`.

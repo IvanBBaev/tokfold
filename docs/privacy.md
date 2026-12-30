@@ -58,8 +58,8 @@ This document describes `0.0.2`. The npm `0.0.1` CLI predates some of it: it has
 below names a published binary, that is the `0.0.1` one; no `0.0.2` binary
 has been published or measured (checked 2026-12-24). `tokfold report` and `hook
 --dry-run` came after `0.0.2` was prepared (`44c32dd`, `7ad4ed6`) and are described
-here too, and so is `tokfold inspect`, which is newer still (under *Unreleased* in the
-changelog).
+here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer still (under
+*Unreleased* in the changelog).
 
 ## Summary
 
@@ -69,7 +69,8 @@ changelog).
   is in the installed command.
 - It opens two files *to write*, each only when you name it: the `--archive` path and
   the `hook --log` path, which it only appends to — or, when a name is a symlink, the
-  file it resolves to. The archive is first written to a temporary file in the same
+  file it resolves to. `doctor` opens such a log for appending as well, only when it is a
+  regular file already, and writes nothing to it. The archive is first written to a temporary file in the same
   directory and renamed into place (*Caches and temporary files*). It opens the one you name with `--input`, where a symlink is
   followed too, the log you name to `report`, where a symlink is followed as well, the
   archive you name to `inspect`, where one is followed too and of which it reads only the
@@ -107,6 +108,14 @@ changelog).
   at most 52 bytes and no payload byte, and writes no file. It prints that header in
   hexadecimal and numbers, but the header's checksum is the SHA-256 of your original
   input, and it is in the report. See *What the CLI reads*.
+- `tokfold doctor` reads your Claude Code settings file, `~/.claude/settings.json` unless
+  `--settings` names another, without being given it by name, and writes no file. It
+  prints only what concerns `tokfold hook`: the event, the matcher and the flags of each
+  hook command that runs `tokfold`, and whether `disableAllHooks` is set — never another
+  setting, the rest of a command, or a variable a command sets. It reads `HOME` and
+  `PATH`, compares the `tokfold` files on `PATH` with its own executable byte by byte,
+  and opens a log path that is a regular file for appending and closes it with nothing
+  written. It runs no other program. See *What the CLI reads*.
 - A redirect is the other way your data reaches disk: `tokfold expand > restored.json`
   writes your original bytes into `restored.json` verbatim. tokfold never names that
   file and never sets its mode; your shell does both.
@@ -138,9 +147,10 @@ changelog).
   workspace uses `std::net`, `TcpStream`, `UdpSocket` or `std::process::Command`.
   Process spawning lives entirely in the test targets, and it is more than "the
   binary under test": the source files with a `Command::new` are `cli.rs`,
-  `hook_dry_run.rs`, `inspect.rs` and `report.rs` in `crates/tokfold-cli/tests` (`grep -rn
-  'Command::new' crates --include='*.rs'`). `hook_dry_run.rs` and `inspect.rs` start the
-  binary under test alone, `report.rs` that and `mkfifo`, and `cli.rs` starts four programs — the
+  `doctor.rs`, `hook_dry_run.rs`, `inspect.rs` and `report.rs` in `crates/tokfold-cli/tests` (`grep -rn
+  'Command::new' crates --include='*.rs'`). `tokfold doctor` in particular does not run
+  the `tokfold` it finds on `PATH`. `hook_dry_run.rs` and `inspect.rs` start the
+  binary under test alone, `report.rs` and `doctor.rs` that and `mkfifo`, and `cli.rs` starts four programs — the
   binary under test
   (`env!("CARGO_BIN_EXE_tokfold")`), `/bin/sh`, to arrange descriptor redirections
   the Rust API cannot express, `mkfifo`, and `sh`, which the umask test spells
@@ -155,7 +165,11 @@ changelog).
   return early when the spawn fails, saying so in a comment, so a box without
   `mkfifo` on its `PATH` reports them as passes that assert nothing (measured
   2026-10-14, macOS Darwin 27.0.0 arm64). The `mkfifo` test in `report.rs`
-  returns early in the same way (measured 2026-12-27, macOS Darwin 27.3.0 arm64).
+  returns early in the same way (measured 2026-12-27, macOS Darwin 27.3.0 arm64), and
+  so do the FIFO cases in `doctor.rs` (by reading of the code: `mkfifo` returning
+  `false` on a failed spawn; not measured without `mkfifo`). Every run of the binary
+  under test in `doctor.rs` clears its environment and sets `HOME` and `PATH` to scratch
+  directories, so none reads the real `~/.claude` or finds an installed `tokfold`.
   A `cargo test` run also forks through a
   dev-dependency: `proptest`'s default features include `fork`, which pulls in
   `rusty-fork 0.3.1` (`cargo tree -p tokfold-core -e features --all-features`). None
@@ -490,6 +504,36 @@ changelog).
   output that is the file `ARCHIVE` names is refused before it is read, exit `2`
   (`standard_output_redirected_into_the_archive_is_refused`). The window `report` has
   between the check and the open is here too: a FIFO swapped in then blocks the open.
+- **`doctor` reads the Claude Code settings file, and compares program files** (`run`,
+  `read_settings`, `check_path` and `compare` in `crates/tokfold-cli/src/doctor.rs`).
+  This is the one file the CLI reads by default without being given it: `settings.json`
+  under `.claude` in `HOME`, unless `--settings` names another. A symlink is followed; a
+  path that does not resolve to a regular file is not opened, and a FIFO there does not
+  block it (`a_settings_path_that_is_not_a_regular_file_is_not_opened`); one larger than
+  1 MiB is refused by its length before it is opened, and the opened file is checked
+  again and read to at most 1 MiB and one byte. What it keeps of the file is the parsed
+  JSON, in memory until exit, and what reaches standard output is only this: the file's
+  path, whether `disableAllHooks` is `true`, and for each hook command that runs
+  `tokfold hook`, its event, its matcher, the program path when the command names one,
+  and the `--profile`, `--tokenizer`, `--dry-run` and `--log` this build parses from it,
+  printed as parsed. No other key is read. A command is split into words as a POSIX
+  shell would split it; one holding shell syntax doctor does not interpret is counted
+  and not printed, and so is one that runs `tokfold` through another program. Leading
+  `NAME=value` words are counted, their names and values not printed; a command line
+  this build refuses is reported by clap's fixed description of the error kind, never
+  with the word behind it (`other_settings_env_values_and_secrets_are_never_printed`
+  puts a marker in every other place and finds it in neither stream). A parse error of
+  the file prints a byte offset and a fixed description, no content. Every text and
+  path is printed with control characters and the characters that reorder text
+  escaped, and cut after 1 024 characters. On `PATH` it `stat`s `tokfold` in each
+  directory and opens none but the first executable one, and a program path an
+  installed hook names, read-only, to compare their bytes with its own executable's,
+  which it opens too; only when the lengths are equal. Nothing read there is kept or
+  printed but the verdict. Each of these opens has the window `bench` has: a file
+  replaced by a FIFO between the check and the open blocks that open, documented in the
+  rustdoc of `doctor.rs` and not closed. It runs none of those programs. On Unix a
+  standard output that is the settings file is refused before the file is read, exit
+  `2`, as `report` refuses its log.
 
 ### What the CLI writes
 
@@ -498,10 +542,10 @@ changelog).
   the measurement report (`stats`), the JSON-RPC replies (`mcp`), the hook's reply or
   its settings fragment (`hook`; under `--dry-run` it writes no reply), the transcript
   or saved-results report (`bench`), the log report (`report`), the header report
-  (`inspect`), or `--help` and
+  (`inspect`), the installation report (`doctor`), or `--help` and
   `--version` text. Every subcommand output but the JSON-RPC replies goes through
-  `write_stdout` in `main.rs` (the hook's, `bench`'s, `report`'s and `inspect`'s from
-  `hook.rs`, `bench.rs`, `report.rs` and `inspect.rs`), the
+  `write_stdout` in `main.rs` (the hook's, `bench`'s, `report`'s, `inspect`'s and `doctor`'s from
+  `hook.rs`, `bench.rs`, `report.rs`, `inspect.rs` and `doctor.rs`), the
   replies through `tokfold_mcp::stdio::serve_stdio`, and the help and version text
   through clap's own printer when standard output is a terminal and `write_stdout`
   otherwise — the two writers the rustdoc of the `--help`/`--version` branch in
@@ -520,11 +564,22 @@ changelog).
   the opened file after it. A file it creates is asked for mode `0600` on Unix, which the
   umask can only narrow; one that exists
   keeps its mode. Every failure to write it is silent.
+- **`doctor` opens a log path for appending and writes nothing** (`check_log` in
+  `crates/tokfold-cli/src/doctor.rs`): the `--log PATH` given to it and the absolute
+  `--log` of each installed hook, only when it resolves to a regular file. The open has
+  neither `create` nor `truncate`, and the file is closed with nothing written, so the
+  file's content, length, modification time and access time stay as they were; on Unix
+  its change time too (`an_existing_log_is_opened_for_appending_and_left_untouched`,
+  macOS). A process watching the file for opens sees one. A missing log is not
+  created, and anything that is not a regular file is not opened. What the open shows
+  is that doctor's own process could append there at that moment, not that the hook
+  will.
 - **The `--archive` path, and nothing else tokfold opens to write** — beside the log
   above. `write_file` in `main.rs` is the only function that *writes* any other file, and it
   does so through `replace` in `replace.rs`, which writes a temporary file beside the
   archive and renames it over the path, or through `overwrite_in_place` where a rename
-  cannot do it. Two others open one to write and write nothing: `archive_identity`, which asks the archive path the way the write
+  cannot do it. Two others in `main.rs` open one to write and write nothing (a third is
+  `doctor`'s, in the bullet above): `archive_identity`, which asks the archive path the way the write
   reaches it, and the writability check in `inspect_descriptor_slot`. Both open
   write-only, without `create` and without `truncate`, so neither can bring a file into
   being, change its mode or shorten it, and neither is reached for anything but a
@@ -541,9 +596,9 @@ changelog).
   in rebuilt JSON) — but that file is the caller's: tokfold
   does not name it, create it or set its mode. Read "the `--archive` path" as *the file
   that path resolves to*: both the write and the deletion of a stale archive follow a
-  symlink at that path to its target. tokfold does open three other files you name, the
-  `--input` path, `report`'s `LOG` and `inspect`'s `ARCHIVE`, and only reads them (*What
-  the CLI reads*).
+  symlink at that path to its target. tokfold does open other files you name, the
+  `--input` path, `report`'s `LOG`, `inspect`'s `ARCHIVE` and `doctor`'s `--settings`, and
+  only reads them (*What the CLI reads*).
   - On Unix a new archive is asked for mode `0600`, which the umask can only narrow, so
     other local users cannot read it. `0.0.1` leaves the
     mode to the umask, and under `022` that is `0644`. On Windows nothing is set.
@@ -623,7 +678,10 @@ changelog).
   the `--archive` path, the `--input` path, the `hook --log` path, `report`'s `LOG` and
   `inspect`'s `ARCHIVE`, or, through a
   symlink at any of them, that path's target — and, for `bench`, every regular
-  `*.jsonl` file (with `--payloads`, every regular `*.json` file) under the `PATH` you name, read-only. The input is only ever read;
+  `*.jsonl` file (with `--payloads`, every regular `*.json` file) under the `PATH` you name, read-only;
+  and, for `doctor`, the settings file, a `tokfold` on `PATH` or named by an installed
+  hook and its own executable, read-only, and the log paths, opened to append and
+  closed with nothing written (*What the CLI reads*). The input is only ever read;
   `hook` only appends to the log (*What the CLI writes*), `report` only reads it, and
   `inspect` reads only the header of its `ARCHIVE`, at most 52 bytes. The archive at `--archive` takes four verbs, not the two
   this bullet used to give it: a successful pass opens it for writing and then replaces it; a
@@ -662,8 +720,8 @@ changelog).
   about the shipped binary.** The workspace's own sources name a temporary directory in two
   places: `std::env::temp_dir`, in the `#[cfg(test)]` module `archive_identity_tests`
   in `crates/tokfold-cli/src/main.rs`, and `env!("CARGO_TARGET_TMPDIR")` — a
-  directory under `target/`, not the system one — in `cli.rs`, `hook_dry_run.rs`,
-  `inspect.rs` and `report.rs` in `crates/tokfold-cli/tests`. Neither is compiled into a released binary: one
+  directory under `target/`, not the system one — in `cli.rs`, `doctor.rs`,
+  `hook_dry_run.rs`, `inspect.rs` and `report.rs` in `crates/tokfold-cli/tests`. Neither is compiled into a released binary: one
   is behind `#[cfg(test)]`, the other is in a `tests/` target. Two more writers
   arrive with the dev-dependency graph, so "only in tests, in two places" would
   understate it: `proptest 1.11.0` and `rusty-fork 0.3.1` pull in `tempfile 3.27.0`
@@ -739,18 +797,25 @@ decides what enters the model's context and what it logs.
 
 ## Environment variables
 
-**tokfold's own code reads no environment variable at run time** (true today). The
-workspace has exactly two `std::env`/`env!` uses outside the integration-test
-targets, and neither is a run-time read: `std::env::temp_dir` in
-`crates/tokfold-cli/src/main.rs`, which is inside the `#[cfg(test)] mod
-archive_identity_tests` and so not in a released binary at all, and
-`env!("CARGO_PKG_VERSION")` in `crates/tokfold-mcp/src/protocol.rs`, which cargo
-substitutes at compile time (`grep -rn 'std::env\|env!(' crates/*/src`). That glob
+**tokfold's own code reads two environment variables at run time, both in `tokfold
+doctor` alone** (true today): `HOME` — on Windows `USERPROFILE` when `HOME` is unset —
+to find the Claude Code settings file and to expand a `~` in a hook command, and `PATH`,
+to search it for `tokfold` (`home_dir` and `check_path` in
+`crates/tokfold-cli/src/doctor.rs`). Neither value is printed whole: `HOME` appears inside
+the settings path and an expanded `--log` path, `PATH` only as the directories that hold
+a file named `tokfold`. No other subcommand reads a variable. `grep -rn 'std::env\|env!('
+crates/*/src` finds, besides those three `std::env::var_os` calls and the
+`std::env::split_paths` over `PATH`, the uses that read no variable: `std::env::temp_dir`
+in `crates/tokfold-cli/src/main.rs`, which is inside the `#[cfg(test)] mod
+archive_identity_tests` and so not in a released binary at all; `std::env::current_exe()`
+in `doctor.rs`, which asks the loader for the binary's own path; and
+`env!("CARGO_PKG_VERSION")`, in `crates/tokfold-mcp/src/protocol.rs` and twice in
+`doctor.rs`, which cargo substitutes at compile time. That glob
 reaches no test target, so it says nothing about them; the rest of this paragraph
 comes from running it again over `crates/*/tests`. The test targets add five more
 compile-time substitutions — `env!("CARGO_BIN_EXE_tokfold")` and
 `env!("CARGO_TARGET_TMPDIR")`, and also `env!("CARGO_PKG_VERSION")` in
-`crates/tokfold-cli/tests/cli.rs`, `env!("CARGO_PKG_DESCRIPTION")` in
+`crates/tokfold-cli/tests/cli.rs` and `doctor.rs`, `env!("CARGO_PKG_DESCRIPTION")` in
 `crates/tokfold-mcp/tests/experimental_notice.rs` and `env!("CARGO_MANIFEST_DIR")` in
 `crates/tokfold-core/tests/golden.rs`. At run time they read two
 variables, not one. `PROPTEST_CASES` is read by the test code itself, with
@@ -764,6 +829,8 @@ it spawns too, as this document's
 *First-party code* bullet records. One further `std::env` call in `cli.rs` reads no
 variable at all: `std::env::current_exe()` asks the loader. None of this reaches a
 released binary, and none of it bears on the sentence this section opens with. The
+tests of `doctor` clear the environment of every run of the binary and set `HOME` and
+`PATH` themselves (`Env::command` in `crates/tokfold-cli/tests/doctor.rs`). The
 shipped binary does read some variables through its dependencies and the standard
 library:
 

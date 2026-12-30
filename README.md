@@ -276,8 +276,8 @@ than doubles from its 100 KB documents to its 800 KB ones.
 
 ## Command line
 
-The `tokfold` binary has eight subcommands: `compress`, `expand`, `inspect`, `stats`,
-`mcp`, `hook`, `bench` and `report`. `tokfold --help` and each subcommand's `--help` are the
+The `tokfold` binary has nine subcommands: `compress`, `expand`, `inspect`, `stats`,
+`mcp`, `hook`, `bench`, `report` and `doctor`. `tokfold --help` and each subcommand's `--help` are the
 reference; [`crates/tokfold-cli/README.md`](crates/tokfold-cli/README.md) documents
 every subcommand with its exit codes. This section covers the subcommands and flags
 added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept since
@@ -307,6 +307,13 @@ it: each field with its offset, bytes and value, every fault with the field it i
 the message `tokfold expand` gives for the archive. It reads at most the first 52 bytes
 and the file's length. It does not verify the checksum, so `expand` can still refuse an
 archive it finds no fault in. It is under *Unreleased* too.
+
+`tokfold doctor` checks an installation and changes nothing: whether this build can count
+with the exact tokenizers, which `tokfold` is first on `PATH` and whether it is this build,
+whether the Claude Code settings file installs `tokfold hook` and with which flags, and
+whether its `--log` can be appended to. It writes no file and runs no other program, and
+from the settings file it prints only what concerns the hook. It is newer than the list
+above too, and needs a build from this repository.
 
 ### `tokfold hook` — a Claude Code `PostToolUse` hook
 

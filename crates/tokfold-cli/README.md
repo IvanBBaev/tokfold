@@ -269,6 +269,33 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   text form escapes the names it takes from the log. Exit `0` with a report, also for an empty log, and `2` for a `LOG` that is missing, is not a regular file,
   cannot be read or, on Unix, is the file standard output is redirected to, or a report it
   cannot write.
+- `tokfold doctor` — checks an installation and changes nothing. Four sections, each
+  finding a line marked `ok`, `problem` or `note`, and a count of the problems last:
+  *this build*, its version and path and whether it was built with the `tiktoken`
+  feature; *tokfold on PATH*, the first executable `tokfold` in the `PATH` doctor was
+  started with, the later ones it shadows, and whether it is this build — the same file,
+  or a file with the same bytes; *settings*, the hook commands that run `tokfold` in the
+  Claude Code settings file (`~/.claude/settings.json`, or `--settings PATH`), each with
+  its event, its matcher and the flags this build parses from it, and whether
+  `disableAllHooks` is set; and *log*, the `--log` of each installed hook and `--log
+  PATH`. It runs no other program: a `tokfold` on `PATH` that is not this build is not run
+  to learn its version, because running it could do anything, and the report names the
+  command that prints it (`tokfold --version` does not identify a build anyway; its bytes
+  do). It writes no file. A regular log file is opened for appending, without create or
+  truncate, and closed with nothing written: that shows doctor could append to it then, as
+  the same user, not that the hook will. A missing one is not created, so whether the hook
+  could create it is not checked; doctor says whether its directory exists. A relative
+  `--log` in a settings file is not checked, because the hook resolves it against a
+  directory doctor cannot know. From the settings file it prints only what concerns the
+  hook: a command is split as a POSIX shell splits it, one with other shell syntax is
+  counted and not read, one with an `args` list is taken word by word as written, because
+  Claude Code runs it without a shell, environment assignments before `tokfold` are counted and not
+  printed, and the rest is parsed by this build's own parser, a refusal reported by its
+  kind and never with the word behind it. A settings path that is not a regular file of
+  at most 1 MiB is reported and not read; a FIFO there is not opened. The JSON parser
+  refuses a duplicate key, which Claude Code may accept. It reads `HOME` and `PATH` and
+  prints neither whole. Exit `0` with a report, whatever it found, and `2` for usage, a
+  report it cannot write or, on Unix, a standard output that is the settings file.
 
 Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable

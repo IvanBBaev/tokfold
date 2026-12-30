@@ -104,6 +104,21 @@ only timezone in which the release timestamps can be checked against anything.
   column; in `--json` every `classes` object has the new key `alreadyReplaced`. A result
   that moves there leaves the class it was counted in, such as `notJson`; one that opens as
   a rendering and does not decode stays where it was.
+- **`tokfold doctor` checks an installation and changes nothing.** It reports this build's
+  version and whether it has the `tiktoken` feature; the first executable `tokfold` on
+  `PATH`, the later ones it shadows, and whether it is this build: the same file, or a file
+  with the same bytes; the hook commands that run `tokfold` in the Claude Code settings file
+  (`~/.claude/settings.json`, or `--settings PATH`), each with its event, its matcher and
+  the flags this build parses from it; and the log of each, and `--log PATH`. A regular log
+  file is opened for appending, without create or truncate, and closed with nothing
+  written; a missing one is not created. From the settings file it prints only what
+  concerns the hook: never another setting, the rest of a command, an environment
+  assignment in a command or a word this build refuses. A settings path that is not a
+  regular file of at most 1 MiB is reported and not read, and a FIFO there is not opened.
+  It runs no other program, so the version of a `tokfold` that is not this build is not
+  checked; the report names the command that prints it. Each finding is a line marked
+  `ok`, `problem` or `note`, and the exit is `0` whatever it found; `2` for usage, a
+  report that cannot be written, or on Unix a standard output that is the settings file.
 
 ### Fixed
 
