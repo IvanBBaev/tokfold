@@ -24,7 +24,8 @@ only timezone in which the release timestamps can be checked against anything.
   the array its rendering decodes to, and an array is never taken for JSON Lines with the
   same records, nor the other way round. Standard input is read when a path names it
   (`/dev/stdin`), and on Unix two paths to one file are read once. Standard output gets
-  one line naming the two paths, and no content of either file. It checks the values a
+  one line naming the two paths, and no content of either file. `--max-input-bytes` and
+  `--max-depth` set the limits the rendering is decoded under. It checks the values a
   rendering gives back; it is not a security control.
 - **`tokfold_core::value_tree_eq`: the reversibility rule as a public function.** The
   README told callers to compare a reconstruction "as a value tree" and shipped no way
@@ -135,10 +136,11 @@ only timezone in which the release timestamps can be checked against anything.
   The engine's two limits, 16 MiB and 512 levels, and the margin a rendering must clear
   were reachable only through the library. The limits take 1 to 4 294 967 295 and the
   margin 0 to 10 000 basis points; a value outside is a usage error, exit `2`, that names
-  the range, and `0` is not read as "no limit". `expand --rendering` takes the two limits
-  too: a rendering written under a raised one can be refused at the defaults, and decodes
-  under the same values. Plain `expand` needs neither and refuses both. A raised depth
-  limit does not deepen the call stack. Without the flags every output is unchanged.
+  the range, and `0` is not read as "no limit". `expand --rendering` and `verify` take the
+  two limits too: a rendering written under a raised one can be refused at the defaults,
+  and decodes under the same values. Plain `expand` needs neither and refuses both. A
+  raised depth limit does not deepen the call stack. Without the flags every output is
+  unchanged.
   `hook`, `bench` and `mcp` take none of them.
 
 ### Fixed

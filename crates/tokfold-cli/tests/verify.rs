@@ -150,6 +150,50 @@ fn every_rendering_compress_writes_is_equal_to_its_input() {
     }
 }
 
+/// The two limits reach the decode of `RENDERING`, each at its exact boundary, and never
+/// `ORIGINAL`; and a rendering written under a raised depth needs that depth back here.
+#[test]
+fn the_limit_flags_hold_the_rendering_and_not_the_original() {
+    let with = |original: &Path, rendering: &Path, flag: &str, value: &str| {
+        tokfold(
+            &["verify", flag, value, text_of(original), text_of(rendering)],
+            b"",
+        )
+    };
+
+    // The original is longer than the limit. The seven bytes the rendering decodes to
+    // are the limit and the two bytes a records array's brackets may add.
+    let original = file("limit.json", b"[ 1 ,    2 , 3 ]\n");
+    let rendering = file("limit.rendering", b"#tkfd1 min\n[1,2,3]");
+    let equal = equal_line(&original, &rendering);
+    let out = with(&original, &rendering, "--max-input-bytes", "5");
+    assert_answer(&out, 0, &equal);
+    let out = with(&original, &rendering, "--max-input-bytes", "4");
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+
+    let levels = 600;
+    let deep = format!("{}1{}", "[ ".repeat(levels), " ]".repeat(levels));
+    let original = file("deep.json", deep.as_bytes());
+    let out = tokfold(
+        &["compress", "--max-depth", "600", "-i", text_of(&original)],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stdout.starts_with(b"#tkfd1 "), "{out:?}");
+    let rendering = file("deep.rendering", &out.stdout);
+    let equal = equal_line(&original, &rendering);
+    let out = with(&original, &rendering, "--max-depth", "600");
+    assert_answer(&out, 0, &equal);
+    for out in [
+        with(&original, &rendering, "--max-depth", "599"),
+        verify(&original, &rendering),
+    ] {
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+    }
+}
+
 /// A rendering written by hand in each grammar the decoder reads, the frame of 0.0.1
 /// included, against the original it describes.
 #[test]

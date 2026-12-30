@@ -54,7 +54,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   `--max-input-bytes BYTES` and `--max-depth LEVELS` lower or raise the engine's two
   limits, 16 777 216 bytes and 512 levels by default, and `--min-saving-bps BPS` sets
   the margin a rendering must clear; `stats` takes all three, and `expand --rendering`
-  the first two. See [the size
+  and `verify` the first two. See [the size
   ceiling](#the-size-ceiling-is-16-mib-and-reaching-it-is-quiet).
 - `tokfold expand` — reconstruct the exact original from a recovery archive.
   Fail-closed: any integrity error exits `3` and emits nothing. An empty archive is
@@ -306,7 +306,7 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   prints neither whole. Exit `0` with a report, whatever it found, and `2` for usage, a
   report it cannot write or, on Unix, a standard output that is the settings file.
 - `tokfold verify <ORIGINAL> <RENDERING>` — decodes `RENDERING` as `expand --rendering`
-  does, within the same default limits, and compares the JSON it describes with
+  does, within the same limits (`--max-input-bytes` and `--max-depth` set them here too), and compares the JSON it describes with
   `ORIGINAL` as a value tree, by `tokfold_core::value_tree_eq` (number spelling, key order
   and duplicate keys count; whitespace and escape style do not). Exit `0` equal, `4`
   different, and `2` or `3` when there is no answer: `2` for a file that cannot be read,
@@ -612,9 +612,10 @@ working-tree build, macOS arm64), holding the archive and the output in memory a
 An archive `compress` wrote under a raised `--max-input-bytes` therefore expands with
 no flag.
 
-`expand --rendering` has both, and takes both flags. A rendering `compress` wrote
+`expand --rendering` has both, and takes both flags; `verify` decodes its `RENDERING` the
+same way and takes them too, and puts no limit on its `ORIGINAL`. A rendering `compress` wrote
 decodes under the limits it was written with (the engine's decoder promises that), so
-give `expand --rendering` the same `--max-input-bytes` and `--max-depth`, or larger
+give `expand --rendering` or `verify` the same `--max-input-bytes` and `--max-depth`, or larger
 ones. At the defaults, a rendering whose JSON is longer than the number below or nests
 deeper than 512 is refused with exit `3`, whatever it was written under.
 At the defaults the number for size is **16 777 218** bytes, the

@@ -455,6 +455,14 @@ fn values_out_of_range_are_refused_with_the_range() {
             "error: unexpected argument '--min-saving-bps' found\n",
         ),
         (
+            &["verify", "a", "b", "--max-depth", "0"],
+            "error: invalid value '0' for '--max-depth <LEVELS>': 0 is not in 1..=4294967295\n",
+        ),
+        (
+            &["verify", "a", "b", "--min-saving-bps", "1"],
+            "error: unexpected argument '--min-saving-bps' found\n",
+        ),
+        (
             &["hook", "--max-depth", "100"],
             "error: unexpected argument '--max-depth' found\n",
         ),

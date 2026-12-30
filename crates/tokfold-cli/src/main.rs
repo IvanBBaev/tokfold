@@ -2189,6 +2189,23 @@ struct VerifyArgs {
     /// The rendering of it, as `tokfold compress` printed it.
     #[arg(value_name = "RENDERING")]
     rendering: PathBuf,
+
+    /// The input limit RENDERING is decoded under, in bytes: 1 to 4294967295. Default
+    /// 16777216 (16 MiB). The decoded JSON may be 2 bytes longer, the brackets of a
+    /// JSON Lines records array.
+    ///
+    /// A rendering `compress` wrote under a raised --max-input-bytes decodes under the
+    /// same value here. ORIGINAL has no limit.
+    #[arg(long, value_name = "BYTES", value_parser = limit_parser(), allow_negative_numbers = true)]
+    max_input_bytes: Option<u32>,
+
+    /// The deepest nesting the decoded JSON may have, in levels, one more for a JSON
+    /// Lines records array: 1 to 4294967295. Default 512.
+    ///
+    /// A rendering `compress` wrote under a raised --max-depth decodes under the same
+    /// value here. ORIGINAL has no limit.
+    #[arg(long, value_name = "LEVELS", value_parser = limit_parser(), allow_negative_numbers = true)]
+    max_depth: Option<u32>,
 }
 
 /// Arguments for `bench`.

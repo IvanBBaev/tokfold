@@ -1,7 +1,7 @@
 //! `tokfold verify <ORIGINAL> <RENDERING>`: whether a rendering gives its original back.
 //!
 //! RENDERING is decoded as `expand --rendering` decodes it, through
-//! [`Compressor::decode`] under the default [`Config`], and the JSON it describes is
+//! [`Compressor::decode`] under the same limits, and the JSON it describes is
 //! compared with ORIGINAL by [`value_tree_eq`], ORIGINAL first. The rule, and the term
 //! "equal as value trees", are defined once, in the module docs of
 //! [`tokfold_core::value_tree`]. The exit code says which of three answers it is:
@@ -75,8 +75,10 @@
 //!
 //! # Limits
 //!
-//! The decode runs under the default limits, 16 MiB and 512 levels, as `expand
-//! --rendering`'s does. The comparison has no limit of its own and is linear, and the
+//! The decode runs under the default limits, 16 MiB and 512 levels, or those
+//! `--max-input-bytes` and `--max-depth` give, as `expand --rendering`'s does; a
+//! rendering written under a raised limit needs at least that limit here. The limits
+//! reach RENDERING alone. The comparison has no limit of its own and is linear, and the
 //! read has none either, as for every subcommand that reads with [`crate::read_source`].
 //!
 //! This checks that a rendering gives back the values of an original. It is not a
@@ -89,7 +91,7 @@ use std::process::ExitCode;
 use anyhow::{Result, ensure};
 use tokfold_core::{Compressor, Config, Decoded, EncoderId, ValueTreeError, value_tree_eq};
 
-use crate::VerifyArgs;
+use crate::{LimitArgs, VerifyArgs};
 
 /// The contract for `verify`, appended to its `--help`.
 pub const HELP: &str = "Reads the files ORIGINAL and RENDERING whole, and nothing else: standard \
@@ -98,8 +100,8 @@ pub const HELP: &str = "Reads the files ORIGINAL and RENDERING whole, and nothin
      to it, are read once. On Unix an ORIGINAL or RENDERING that is also the file standard output is \
      redirected to is refused before either is read; with > the shell has emptied that file by \
      then.\n\n\
-     RENDERING is decoded as expand --rendering decodes it, within the default limits (16 MiB, \
-     512 levels), and the JSON it describes is compared with ORIGINAL as a value tree, the \
+     RENDERING is decoded as expand --rendering decodes it, within --max-input-bytes and \
+     --max-depth (16 MiB and 512 levels by default), and the JSON it describes is compared with ORIGINAL as a value tree, the \
      rule of tokfold_core::value_tree_eq: the shape, the order of array elements and of object \
      members, duplicate keys, the spelling of every number and the characters of every string \
      count; whitespace between tokens and escape style do not. An input compress rejects is \
@@ -173,7 +175,12 @@ pub fn run(args: &VerifyArgs) -> Result<ExitCode> {
         crate::read_source(Some(rendering_path))?
     };
 
-    let decoded = match Compressor::new(Config::default()).decode(&rendering) {
+    let limits = LimitArgs {
+        max_input_bytes: args.max_input_bytes,
+        max_depth: args.max_depth,
+    };
+    let compressor = Compressor::new(limits.apply(Config::builder()).build());
+    let decoded = match compressor.decode(&rendering) {
         Ok(decoded) => decoded,
         Err(err) => {
             crate::warn(format_args!(

@@ -322,7 +322,8 @@ above too, and needs a build from this repository.
 `--max-input-bytes`, `--max-depth` and `--min-saving-bps` on `compress` and `stats` are
 under *Unreleased* as well: they set the engine's input limit (16 MiB by default), its depth limit (512)
 and the margin a rendering must clear. A rendering written under a raised limit is read
-back by `expand --rendering` given at least the same limit; an archive needs no flag.
+back by `expand --rendering` and `verify` given at least the same limit; an archive needs
+no flag.
 
 `tokfold verify <ORIGINAL> <RENDERING>` decodes a rendering as `expand --rendering` does
 and says by its exit code whether the JSON it describes equals the original as a value
