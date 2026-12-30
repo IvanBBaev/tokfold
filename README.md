@@ -435,6 +435,15 @@ sidechain records, are in none of those tables: a last section gives their token
 and distribution under each profile, for all tools and for the `mcp__.*` matcher. They are
 not priced, and the bill stays the main chain's.
 
+`--since WHEN` and `--project DIR` count only the records whose own `timestamp` is at or
+after `WHEN` and whose `cwd` is `DIR` or below it, on the main chain and in sidechains
+alike; the file's modification time is not read. `WHEN` is a date (midnight UTC) or an
+RFC 3339 time with `Z` or an offset, and no time zone is assumed. A record left out is
+still read for its structure, such as the tool name its call gives a later result, and
+counted in no figure, the bill included. A `filter:` line says what was left out, by
+reason. `--top N` lists only the `N` largest tools by tokens before and sums the others in
+one row; every other table keeps them all. Without these flags the report is unchanged.
+
 `tokfold bench --payloads <PATH>` measures saved tool results instead of transcripts:
 every regular `.json` file under `PATH` is one result, its bytes as found. It prints the
 profiles and the distribution, and no bill, tools or servers, because a file records

@@ -142,6 +142,17 @@ only timezone in which the release timestamps can be checked against anything.
   raised depth limit does not deepen the call stack. Without the flags every output is
   unchanged.
   `hook`, `bench` and `mcp` take none of them.
+- **`tokfold bench --since`, `--project` and `--top`.** `--since WHEN` and `--project DIR`
+  count only the records whose own `timestamp` is at or after `WHEN` and whose `cwd` is
+  `DIR` or below it, main chain and sidechain alike. `WHEN` is a date, midnight UTC, or an
+  RFC 3339 time with `Z` or an offset; one without either is refused. `DIR` is absolute and
+  compared as text. A record without a timestamp or a `cwd` is left out. A left-out record
+  still names its calls, ends lives at its compaction and makes later copies repeats, and is
+  counted in no figure, the bill included. A `filter:` line, `filter` in `--json`, says what
+  was left out by reason and how many results and requests that was. `--top N` lists the
+  `N` tools with the most tokens before and sums the others in one row, `toolsLeftOut` in
+  `--json`. None of the three goes with `--payloads` (exit `2`). Without them the report
+  is unchanged.
 
 ### Fixed
 

@@ -102,7 +102,9 @@ The transcript mode. A *result* is one main-chain `tool_result` block with text;
 | `repeatedResults` | integer | always | Results skipped as a repeat of an id in the same file before the next compaction. |
 | `failedMcpResults` | integer | always | Results of `mcp__` tools with `"is_error": true`, out of the hook-matched side. |
 | `compactions` | integer | always | Compaction boundaries; consecutive ones count once. |
-| `tools` | array of [ToolRow](#toolrow) | always | One row per tool name, most tokens first. |
+| `filter` | [Filter](#filter) | with `--since` or `--project` | The filters, and what they left out. With them, `records`, `sidechainRecordsSkipped`, `repeatedResults`, `failedMcpResults`, `compactions` and every figure after them count admitted records alone. |
+| `tools` | array of [ToolRow](#toolrow) | always | One row per tool name, most tokens first; with `--top N`, the first `N` of them. |
+| `toolsLeftOut` | [ToolsLeftOut](#toolsleftout) | with `--top` | The tools `--top` left out of `tools`, summed. |
 | `total` | [Row](#row) | always | The sum over all tools. |
 | `hookMatched` | [Row](#row) | always | The sum over the results the `mcp__.*` matcher reaches. |
 | `servers` | array of [ServerRow](#serverrow) | always | The hook-matched results by MCP server; they sum to `hookMatched`. |
@@ -110,6 +112,30 @@ The transcript mode. A *result* is one main-chain `tool_result` block with text;
 | `profiles` | array of [BenchProfile](#benchprofile) | always | The two sums under each of the three profiles. |
 | `distribution` | [Distribution](#distribution) | always | How the results spread, every result weighing the same. |
 | `sidechain` | [Sidechain](#sidechain) | always | The sidechain (subagent) results, judged by the same rule and not priced. |
+
+### Filter
+
+<!-- shape: Filter -->
+| Key | Type | Present | Meaning |
+|---|---|---|---|
+| `since` | string or null | always | `--since` as the moment it names, in RFC 3339 and UTC (`2026-12-01T00:00:00Z`); `null` without it. |
+| `project` | string or null | always | `--project` as given; `null` without it. |
+| `recordsLeftOut` | integer | always | Records left out, main chain and sidechain: the sum of the next four. |
+| `beforeSince` | integer | always | Records whose `timestamp` is before `since`. |
+| `withoutTimestamp` | integer | always | Records with no `timestamp` the grammar of `--since` reads, under `--since`. |
+| `otherProject` | integer | always | Records whose `cwd` is neither `project` nor below it. |
+| `withoutCwd` | integer | always | Records with no string `cwd`, under `--project`. |
+| `resultsLeftOut` | integer | always | Main-chain results the left-out records hold, after the repeat rule: what the unfiltered report would add to `total.results`. |
+| `sidechainResultsLeftOut` | integer | always | The same for `sidechain.total.results`. |
+| `requestsLeftOut` | integer | always | Requests met only in left-out records, so not in `bill`. |
+
+### ToolsLeftOut
+
+<!-- shape: ToolsLeftOut -->
+| Key | Type | Present | Meaning |
+|---|---|---|---|
+| `tools` | integer | always | The tools left out of `tools`; `0` when `--top` is not below their number. |
+| ... | [Row](#row) | always | |
 
 ### ToolRow
 

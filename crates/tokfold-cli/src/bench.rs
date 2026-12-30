@@ -19,10 +19,11 @@
 //! is about transcripts.) It prints aggregates — counts, token
 //! sums, ratios, shares — and the names of the tools whose main-chain results it measured,
 //! which come from the transcripts. It never prints a tool result, a message, a path inside
-//! the tree, or any other content. A tool name is untrusted text, so the text report
+//! the tree, or any other content; with `--project` it prints back the directory it was
+//! given. A tool name is untrusted text, so the text report
 //! prints it through [`str::escape_debug`]: a control character in a name cannot move
 //! the terminal's cursor or change its colours. A server name is cut from a tool name
-//! and printed the same way.
+//! and printed the same way, and so is the `--project` directory.
 //!
 //! The walk opens nothing that is not a regular file. Entries are classified with
 //! [`fs::DirEntry::file_type`], which does not follow symbolic links, so a link is
@@ -148,6 +149,17 @@
 //!   results are counted with the chosen tokenizer, the bill is in the tokens Claude
 //!   reported.
 //!
+//! # Filters, and the largest tools
+//!
+//! `--since` and `--project` test each record, main chain and sidechain alike, by its own
+//! `timestamp` and `cwd`. [`select`] defines both tests, what a left-out record still does
+//! (its structure applies, nothing of it is counted) and what the report says about the
+//! records left out. With them every figure below counts the admitted records alone, the
+//! bill included; without them every record is admitted and the report says nothing of
+//! filters. `--top N` lists the `N` tools with the most tokens before in the tool table and
+//! sums the others in one row; the sums, the server table and every later table still hold
+//! every tool. None of the three goes with `--payloads`.
+//!
 //! # Why a ratio is what it is
 //!
 //! Three breakdowns explain the ratio instead of only stating it.
@@ -205,6 +217,7 @@
 
 mod distribution;
 mod payloads;
+mod select;
 mod sidechain;
 
 use std::cmp::Ordering;
@@ -226,6 +239,8 @@ use tokfold_mcp::tools;
 use crate::hook::{Budget, MIXED, Winner};
 use crate::{BenchArgs, ProfileArg};
 use distribution::{Distribution, Side};
+use select::Selection;
+pub use select::{Moment, project_arg, since_arg};
 use sidechain::Sidechain;
 
 /// The most characters of an escaped name a table prints; `--json` prints it whole.
@@ -290,6 +305,7 @@ pub fn run(args: &BenchArgs) -> Result<ExitCode> {
     walk.ensure_files(&args.path, ".jsonl transcript")?;
     walk.ensure_none_is_the_output(&args.path)?;
     let mut tally = Tally::new(&compressors, args.profile, counter.as_ref());
+    tally.select = Selection::new(args.since, args.project.as_deref());
     for path in &walk.files {
         let read = read_file(path, &mut tally);
         tally.end_file();
@@ -304,6 +320,7 @@ pub fn run(args: &BenchArgs) -> Result<ExitCode> {
         files: walk.files.len(),
         skipped: walk.skipped,
         unreadable: walk.unreadable,
+        top: args.top.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
         tally,
     };
     let out = if args.json {
@@ -1116,6 +1133,8 @@ struct Tally<'a> {
     compactions: u64,
     /// The results a request has written to the cache, as [`Pending::origin`] names them.
     written: HashSet<(String, String)>,
+    /// `--since` and `--project`, and what they left out.
+    select: Selection,
     // Per-file state, reset by `end_file`.
     names: HashMap<String, Rc<str>>,
     requests_seen: HashSet<String>,
@@ -1156,6 +1175,7 @@ impl<'a> Tally<'a> {
             failed_mcp: 0,
             compactions: 0,
             written: HashSet::new(),
+            select: Selection::default(),
             names: HashMap::new(),
             requests_seen: HashSet::new(),
             results_seen: HashSet::new(),
@@ -1184,21 +1204,32 @@ impl<'a> Tally<'a> {
             self.unparsed += 1;
             return;
         }
+        // A record the filters leave out is read for its structure and not counted; see
+        // the docs of `select`.
+        let admitted = self.select.admits(&record);
         if truthy(record.get("isSidechain")) {
-            self.sidechain
-                .record(&record, &self.names, self.compressors, self.counter);
+            self.sidechain.record(
+                &record,
+                admitted,
+                &self.names,
+                self.compressors,
+                self.counter,
+                &mut self.select,
+            );
             return;
         }
-        self.records += 1;
+        if admitted {
+            self.records += 1;
+        }
         if is_boundary(&record) {
-            self.boundary();
+            self.boundary(admitted);
             return;
         }
         let Some(message) = record.get("message").filter(|m| m.as_object().is_some()) else {
             return;
         };
         if record.get("type").and_then(Value::as_str) == Some("assistant") {
-            self.request(&record, message);
+            self.request(&record, message, admitted);
         }
         let Some(content) = message.get("content").and_then(Value::as_array) else {
             return;
@@ -1213,14 +1244,15 @@ impl<'a> Tally<'a> {
                         self.names.insert(id.to_owned(), Rc::from(name));
                     }
                 }
-                Some("tool_result") if from_user => self.result(block),
+                Some("tool_result") if from_user => self.result(block, admitted),
                 _ => {}
             }
         }
     }
 
-    /// Record an assistant record's request, if it carries usage and an identifier.
-    fn request(&mut self, record: &Value, message: &Value) {
+    /// Record an assistant record's request, if it carries usage and an identifier. A
+    /// left-out record's is still the request before a later result, and is not billed.
+    fn request(&mut self, record: &Value, message: &Value, admitted: bool) {
         let Some(usage) = message.get("usage").filter(|u| u.as_object().is_some()) else {
             return;
         };
@@ -1241,14 +1273,19 @@ impl<'a> Tally<'a> {
             self.at_boundary = false;
         }
         self.last_request = Some(id.to_owned());
+        if !admitted {
+            self.select.left_out_request(id);
+            return;
+        }
         let known = self.usage.insert(id.to_owned(), Usage::from_value(usage));
         if known.is_none() {
             self.requests += 1;
         }
     }
 
-    /// Measure one `tool_result` block under every profile.
-    fn result(&mut self, block: &Value) {
+    /// Measure one `tool_result` block under every profile; of a left-out record, only
+    /// note its id and count it.
+    fn result(&mut self, block: &Value, admitted: bool) {
         let texts = result_texts(block);
         if texts.is_empty() {
             return;
@@ -1257,9 +1294,16 @@ impl<'a> Tally<'a> {
         if let Some(id) = id {
             self.sidechain.main_result(id);
             if !self.results_seen.insert(id.to_owned()) {
-                self.repeated += 1;
+                if admitted {
+                    self.repeated += 1;
+                }
                 return;
             }
+        }
+        if !admitted {
+            self.select.left_out_result(false);
+            self.at_boundary = false;
+            return;
         }
         let tool = id
             .and_then(|id| self.names.get(id))
@@ -1284,10 +1328,13 @@ impl<'a> Tally<'a> {
         self.at_boundary = false;
     }
 
-    /// A compaction boundary: every pending result's life ends here.
-    fn boundary(&mut self) {
+    /// A compaction boundary: every pending result's life ends here, whether the filters
+    /// admit the boundary or not; only an admitted one is counted.
+    fn boundary(&mut self, admitted: bool) {
         if !self.at_boundary {
-            self.compactions += 1;
+            if admitted {
+                self.compactions += 1;
+            }
             self.at_boundary = true;
         }
         self.results_seen.clear();
@@ -1316,7 +1363,7 @@ impl<'a> Tally<'a> {
     /// The end of a file: settle what is pending and forget the file's state.
     fn end_file(&mut self) {
         self.settle();
-        self.sidechain.end_file(self.named);
+        self.sidechain.end_file(self.named, &mut self.select);
         self.names.clear();
         self.requests_seen.clear();
         self.results_seen.clear();
@@ -1444,6 +1491,8 @@ struct Report<'a> {
     files: usize,
     skipped: u64,
     unreadable: u64,
+    /// `--top`: how many tools the tool table lists.
+    top: Option<usize>,
     tally: Tally<'a>,
 }
 
@@ -1638,6 +1687,18 @@ pub fn server_label(server: &str) -> String {
 const ALL_TOOLS: &str = "all tools";
 /// The label of the hook-matched sum.
 const HOOK_MATCHED: &str = "mcp__.* (hook matcher)";
+
+/// The number of the tools `--top` leaves out of the tool table, and their sum.
+type Others = (u64, Row);
+
+/// The label of the row that sums the tools `--top` leaves out of the tool table.
+fn other_tools_label(count: u64) -> String {
+    match count {
+        1 => "(1 other tool)".to_owned(),
+        n => format!("({n} other tools)"),
+    }
+}
+
 /// What one result of the distribution is, as both report forms state it.
 const RESULT: &str = "one main-chain tool_result block with text, counted as the transcript holds it (not \
                       minified first); a repeat of its id in one file before the next \
@@ -1735,14 +1796,34 @@ impl Report<'_> {
         tools
     }
 
+    /// The tools the tool table lists, in its order, and with `--top` the number of the
+    /// others and their sum; `None` without `--top`.
+    fn listed_tools(&self) -> (Vec<(&str, &Row)>, Option<Others>) {
+        let mut tools = self.tools();
+        let Some(top) = self.top else {
+            return (tools, None);
+        };
+        let others = tools.split_off(top.min(tools.len()));
+        let mut rest = Row::default();
+        for (_, row) in &others {
+            rest.merge(row);
+        }
+        (tools, Some((to_u64(others.len()), rest)))
+    }
+
+    /// Whether the request `id` is in the bill.
+    fn billed(&self) -> impl Fn(&str) -> bool + '_ {
+        |id| self.tally.usage.contains_key(id)
+    }
+
     /// One line of JSON.
     fn json(&self) -> String {
         let named = self.named;
         let (total, hooked) = (sum(&self.tally.tools), sum(&self.tally.hooked));
         let bill = Bill::new(&self.tally, &total);
         let m = &MULTIPLIERS;
-        let tools = self
-            .tools()
+        let (listed, others) = self.listed_tools();
+        let tools = listed
             .into_iter()
             .map(|(tool, row)| {
                 row_json(
@@ -1768,7 +1849,7 @@ impl Report<'_> {
                 )
             })
             .collect();
-        let value = Object::new()
+        let mut value = Object::new()
             .set("tokenizer", Value::string(self.tokenizer()))
             .set("tokenizerId", Value::Int(i64::from(self.tokenizer_id)))
             .set("profile", Value::string(self.profile.as_str()))
@@ -1780,8 +1861,18 @@ impl Report<'_> {
             .set("unparsedLines", int(self.tally.unparsed))
             .set("repeatedResults", int(self.tally.repeated))
             .set("failedMcpResults", int(self.tally.failed_mcp))
-            .set("compactions", int(self.tally.compactions))
-            .set("tools", Value::Array(tools))
+            .set("compactions", int(self.tally.compactions));
+        if self.tally.select.is_active() {
+            value = value.set("filter", self.tally.select.json(self.billed()));
+        }
+        value = value.set("tools", Value::Array(tools));
+        if let Some((count, rest)) = &others {
+            value = value.set(
+                "toolsLeftOut",
+                row_json(Object::new().set("tools", int(*count)), rest, named),
+            );
+        }
+        let value = value
             .set("total", row_json(Object::new(), &total, named))
             .set("hookMatched", row_json(Object::new(), &hooked, named))
             .set("servers", Value::Array(servers))
@@ -1878,23 +1969,33 @@ impl Report<'_> {
             self.skipped,
             self.unreadable,
             self.tally.compactions
-        )
+        )?;
+        if self.tally.select.is_active() {
+            self.tally.select.text(out, self.billed())?;
+        }
+        Ok(())
     }
 
-    /// One row per tool, then the two sums.
+    /// One row per tool, or with `--top` per listed tool and one for the others, then the
+    /// two sums.
     fn text_table(&self, out: &mut String, total: &Row, hooked: &Row) -> fmt::Result {
         let chosen = self.named;
-        let tools = self.tools();
+        let (tools, others) = self.listed_tools();
         let names: Vec<String> = tools.iter().map(|(tool, _)| label(tool)).collect();
+        let others = others.map(|(count, row)| (other_tools_label(count), row));
         let w = names
             .iter()
+            .chain(others.iter().map(|(name, _)| name))
             .map(|name| name.chars().count())
             .chain([4, ALL_TOOLS.len(), HOOK_MATCHED.len()])
             .max()
             .unwrap_or(4);
+        let top = self.top.map_or_else(String::new, |top| {
+            format!(", the {top} with the most tokens before (--top) and the others in one row")
+        });
         writeln!(
             out,
-            "tool results, counted with {}, profile {}:",
+            "tool results, counted with {}, profile {}{top}:",
             self.tokenizer(),
             self.profile
         )?;
@@ -1918,6 +2019,9 @@ impl Report<'_> {
         for (name, (tool, row)) in names.iter().zip(&tools) {
             let hook = if hook_matches(tool) { "yes" } else { "no" };
             line(out, name, row, hook)?;
+        }
+        if let Some((name, row)) = &others {
+            line(out, name, row, "")?;
         }
         line(out, ALL_TOOLS, total, "")?;
         line(out, HOOK_MATCHED, hooked, "")
@@ -3143,6 +3247,7 @@ mod tests {
             files: 1,
             skipped: 0,
             unreadable: 0,
+            top: None,
             tally,
         };
         let text = report.text().unwrap();

@@ -50,9 +50,11 @@ const OUTPUTS: [&str; 7] = [
 ];
 
 /// What a *Present* cell can say besides `always`.
-const CONDITIONS: [&str; 2] = [EXPLAIN, EXACT];
+const CONDITIONS: [&str; 4] = [EXPLAIN, EXACT, FILTER, TOP];
 const EXPLAIN: &str = "with `--explain`";
 const EXACT: &str = "with `--tokenizer cl100k` or `o200k`";
+const FILTER: &str = "with `--since` or `--project`";
+const TOP: &str = "with `--top`";
 
 /// How long one run of the binary may take. Loading an exact tokenizer takes seconds in
 /// a debug build, and more on a loaded machine; a run that hangs fails at this bound
@@ -678,7 +680,9 @@ fn stats_json_has_the_documented_keys() {
 
 /// A transcript whose main chain and sidechain each hold an MCP result that is replaced,
 /// one an encoder wins without a shorter rendering, and a built-in tool's text that is
-/// not JSON; with a bill, a compaction and a line that is not JSON.
+/// not JSON; with a bill, a compaction and a line that is not JSON. The largest main-chain
+/// result is a text, so that `--top 1` leaves a replaced and a not-shorter result out of
+/// the tool table.
 fn transcript() -> String {
     let call = |side: bool, request: &str, id: &str, name: &str| {
         format!(
@@ -698,6 +702,8 @@ fn transcript() -> String {
         result(false, "t2", SMALL_TABLE),
         call(false, "r3", "t3", "Bash"),
         result(false, "t3", "listing.txt"),
+        call(false, "r5", "t5", "Read"),
+        result(false, "t5", &"a long text that is not JSON. ".repeat(20)),
         call(true, "s1", "u1", "mcp__side__list"),
         result(true, "u1", TABLE),
         call(true, "s2", "u2", "mcp__side__grep"),
@@ -734,6 +740,12 @@ fn bench_json_has_the_documented_keys() {
         Run::exact("bench --tokenizer cl100k", &[], || {
             bench(&["--tokenizer", "cl100k"])
         }),
+        Run::new("bench --top 1", &[TOP], bench(&["--top", "1"])),
+        Run::new(
+            "bench --since --project",
+            &[FILTER],
+            bench(&["--since", "2026-12-01", "--project", "/work/app"]),
+        ),
     ];
     check_output("bench", &runs);
 }

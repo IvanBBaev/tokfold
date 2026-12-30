@@ -96,7 +96,10 @@ newer still (under *Unreleased* in the changelog).
   reads standard input only if `PATH` names it, and prints aggregates and tool and server names (a server
   name is cut from a tool name), never a result, a message or a path inside the tree. The
   transcripts of subagents are among those files; their results are measured too, and the
-  names of the tools that gave them are not printed. With `--payloads` the files
+  names of the tools that gave them are not printed. With `--since` or `--project` it
+  also reads each record's `timestamp` or `cwd` to decide whether to count it, prints
+  back the `--since` moment and the `--project` directory you gave, and prints no `cwd`
+  or timestamp from a transcript. With `--payloads` the files
   are instead every regular `*.json` file under that directory, taken as saved tool
   results; nothing is written then either, and what is printed is aggregates alone, with
   no name from the tree. See *What the CLI reads*.
@@ -449,8 +452,11 @@ newer still (under *Unreleased* in the changelog).
   keeps no line after it has been counted: what survives a file is per-tool token
   sums, the token counts of each result before and after compression, for a result that is a
   rendering already the token count of the JSON it decodes to, the usage figures Claude recorded
-  for each request keyed by its request id, the ids of the tool calls whose results it read, and
-  the names of the tools with a main-chain result, all in memory and gone at exit. Those
+  for each request keyed by its request id, the ids of the tool calls whose results it read,
+  the names of the tools with a main-chain result, and under `--since` or `--project` the
+  request ids met in the records those filters left out, all in memory and gone at exit.
+  Under those filters each record's `timestamp` and `cwd` are compared with the flag and
+  not kept. Those
   names, which come from the transcripts, and the MCP server names cut from them (the
   text between `mcp__` and the next `__`, or all of the rest when there is none) are the
   only text from them that reaches standard output, and the text report prints both

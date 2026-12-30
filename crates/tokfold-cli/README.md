@@ -237,6 +237,29 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   values as for `stats` and is reporting only; `cl100k`/`o200k` need the `tiktoken`
   feature and are refused with exit `2` otherwise, before `PATH` is read. Every number
   is printed beside its tokenizer and profile. `--json` prints the report as one line.
+  `--since WHEN` and `--project DIR` count only the records whose own `timestamp` is at
+  or after `WHEN` and whose `cwd` is `DIR` or a directory below it, main chain and
+  sidechain alike; the file's modification time is not read, because one file holds
+  records of many days. `WHEN` is `YYYY-MM-DD`, that day's midnight in UTC, or an RFC
+  3339 date and time with `Z` or an offset (`2026-12-01T09:30:00+02:00`); one without
+  either is refused, because no time zone is assumed. `DIR` must be absolute, and is
+  compared as text with the directory the transcript records, case included, and not
+  resolved on this machine. Under `--since` a record without a timestamp the same grammar
+  reads is left out, and under `--project` one without a `cwd`. A left-out record is still read for its structure (its
+  `tool_use` names a call, its compaction ends the life of earlier results, its result ids
+  make a later copy a repeat) and is counted in no figure: its results are not measured
+  and its request is neither billed nor charged to a result. So a result the filtered
+  report counts is one the unfiltered report counts too, with the same tool, tokens and
+  class; its cost is counted over the admitted requests after it alone. A result from before `WHEN` is not counted even when
+  requests after `WHEN` carry it, and those requests are in the bill, so at the edge of the
+  window a share is that of the results inside it. A `filter:` line under the header,
+  `filter` in `--json`, gives `WHEN` in UTC and says what was left out: the records by
+  their first failing test (`--since` before `--project`), and the results (after the
+  repeat rule) and requests they held. `--top N` lists only the `N` tools with the most
+  tokens before in the tool table and sums the others in one row, `toolsLeftOut` in
+  `--json`; the sums, the server table and every later table keep every tool. Without
+  these three flags the report is unchanged. None of them goes with `--payloads`, whose
+  files have no timestamp, no cwd and no tool: exit `2`.
 - `tokfold bench --payloads <PATH>` — the same measurement on saved tool results instead
   of transcripts. Every regular file under `PATH` whose name ends in `.json` is one result
   with one text, the file's bytes as found: not minified first, and files with equal bytes

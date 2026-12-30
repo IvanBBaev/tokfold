@@ -8000,3 +8000,466 @@ fn bench_reads_standard_input_only_when_path_names_it() {
         assert!(!text.contains("no standard input"), "{text}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// `bench --since`, `--project` and `--top`.
+// ---------------------------------------------------------------------------
+
+/// One transcript line: a record's object with an optional `timestamp` and `cwd` before
+/// `body`, the rest of its fields.
+fn dated(timestamp: Option<&str>, cwd: Option<&str>, body: &str) -> String {
+    use tokfold_mcp::json::Value;
+    let field = |key: &str, value: Option<&str>| {
+        value.map_or_else(String::new, |value| {
+            format!(r#""{key}":{},"#, Value::string(value))
+        })
+    };
+    format!(
+        "{{{}{}{body}}}",
+        field("timestamp", timestamp),
+        field("cwd", cwd)
+    )
+}
+
+/// The body of an assistant record whose request is `request`, calling `tool` as `id`.
+fn filtered_call(request: &str, tool: Option<(&str, &str)>) -> String {
+    let content = tool.map_or_else(String::new, |(id, name)| {
+        format!(r#"{{"type":"tool_use","id":"{id}","name":"{name}","input":{{}}}}"#)
+    });
+    format!(
+        r#""type":"assistant","requestId":"{request}","message":{{"usage":{{"input_tokens":10,"output_tokens":2,"cache_read_input_tokens":100,"cache_creation":{{"ephemeral_1h_input_tokens":40,"ephemeral_5m_input_tokens":0}}}},"content":[{content}]}}"#
+    )
+}
+
+/// The body of a user record holding the result `id` with the one text `text`.
+fn filtered_result(id: &str, text: &str) -> String {
+    use tokfold_mcp::json::Value;
+    format!(
+        r#""type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}","content":{}}}]}}"#,
+        Value::string(text)
+    )
+}
+
+/// A transcript for `--since 2026-12-01 --project /w/app`, each record annotated with
+/// what those filters do with it. Every request has the usage of [`bench_transcript`].
+fn filtered_transcript() -> String {
+    let table = std::str::from_utf8(COMPRESSIBLE_JSON).expect("utf-8");
+    let (app, sub, other) = (Some("/w/app"), Some("/w/app/sub"), Some("/w/other"));
+    let day = |time: &str| format!("2026-12-01T{time}Z");
+    let side = |body: String| format!(r#""isSidechain":true,{body}"#);
+    [
+        // Before --since: a call, its result, and the call of a result admitted later.
+        dated(
+            Some("2026-11-30T10:00:00Z"),
+            app,
+            &filtered_call("r0", Some(("t0", "mcp__old__list"))),
+        ),
+        dated(
+            Some("2026-11-30T10:00:01Z"),
+            app,
+            &filtered_result("t0", table),
+        ),
+        dated(
+            Some("2026-11-30T23:59:59.999Z"),
+            app,
+            &filtered_call("r1", Some(("t1", "mcp__srv__list"))),
+        ),
+        // Admitted, and named by the call above.
+        dated(Some(&day("00:00:00")), app, &filtered_result("t1", table)),
+        // Admitted, and a repeat of a result left out.
+        dated(Some(&day("00:00:01")), app, &filtered_result("t0", table)),
+        // Another project.
+        dated(
+            Some(&day("01:00:00")),
+            other,
+            &filtered_call("r2", Some(("t2", "Bash"))),
+        ),
+        dated(
+            Some(&day("01:00:01")),
+            other,
+            &filtered_result("t2", "ls output"),
+        ),
+        // Admitted below the project; its result has no timestamp.
+        dated(
+            Some(&day("02:00:00")),
+            sub,
+            &filtered_call("r3", Some(("t3", "mcp__srv__get"))),
+        ),
+        dated(None, sub, &filtered_result("t3", table)),
+        // Admitted.
+        dated(
+            Some(&day("03:00:00")),
+            app,
+            &filtered_call("r4", Some(("t4", "Read"))),
+        ),
+        dated(
+            Some(&day("03:00:01")),
+            app,
+            &filtered_result("t4", "file text"),
+        ),
+        // A compaction in another project: left out, and still the end of every life.
+        dated(
+            Some(&day("04:00:00")),
+            other,
+            r#""type":"system","subtype":"compact_boundary""#,
+        ),
+        dated(Some(&day("05:00:00")), app, &filtered_call("r5", None)),
+        // No cwd.
+        dated(Some(&day("06:00:00")), None, r#""type":"summary""#),
+        // Sidechain: one admitted call, a result before --since, an admitted result.
+        dated(
+            Some(&day("07:00:00")),
+            app,
+            &side(filtered_call("r6", Some(("u1", "mcp__side__x")))),
+        ),
+        dated(
+            Some("2026-11-01T00:00:00Z"),
+            app,
+            &side(filtered_result("u1", table)),
+        ),
+        dated(
+            Some(&day("07:00:02")),
+            app,
+            &side(filtered_result("u2", "side text")),
+        ),
+    ]
+    .join("\n")
+        + "\n"
+}
+
+/// `bench --json` with `args` on `dir`, as an object.
+fn bench_object(args: &[&str], dir: &Path) -> tokfold_mcp::json::Value {
+    use tokfold_mcp::json;
+    let out = run_bench(&[&["--json"], args, &[path_str(dir)]].concat());
+    assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+    json::parse(String::from_utf8(out.stdout).expect("utf-8").trim_end()).expect("JSON")
+}
+
+/// The integer at `path` under `value`.
+fn int_at(value: &tokfold_mcp::json::Value, path: &[&str]) -> i64 {
+    path.iter()
+        .try_fold(value, |value, key| value.get(key))
+        .and_then(tokfold_mcp::json::Value::as_i64)
+        .unwrap_or_else(|| panic!("no integer at {path:?} in {value}"))
+}
+
+/// The number at `path` under `value`.
+fn float_at(value: &tokfold_mcp::json::Value, path: &[&str]) -> f64 {
+    use tokfold_mcp::json::Value;
+    match path.iter().try_fold(value, |value, key| value.get(key)) {
+        Some(Value::Float(x)) => *x,
+        Some(Value::Int(n)) => f64::from(i32::try_from(*n).expect("a small integer")),
+        _ => panic!("no number at {path:?} in {value}"),
+    }
+}
+
+/// The tool rows of a report, by name.
+fn tool_rows(report: &tokfold_mcp::json::Value) -> Vec<(String, tokfold_mcp::json::Value)> {
+    use tokfold_mcp::json::Value;
+    report
+        .get("tools")
+        .and_then(Value::as_array)
+        .expect("tools")
+        .iter()
+        .map(|row| {
+            let name = row.get("tool").and_then(Value::as_str).expect("a name");
+            (name.to_owned(), row.clone())
+        })
+        .collect()
+}
+
+/// The filters count what they admit and say what they left out: every left-out record by
+/// its first failing test, the results it held after the repeat rule, the requests only it
+/// carried. A result they admit is the unfiltered report's result, with its tool, tokens and
+/// class, even when its call or a first copy was left out; and a left-out compaction still
+/// ends the life of the results before it.
+#[test]
+#[allow(clippy::too_many_lines)] // one fixture, every count the filters change
+fn bench_filters_count_what_they_admit_and_say_what_they_left_out() {
+    use tokfold_core::{HeuristicEstimator, TokenEstimator as _};
+    use tokfold_mcp::json::Value;
+
+    let dir = scratch_dir("bench_filters");
+    fs::write(dir.join("a.jsonl"), filtered_transcript()).expect("write the transcript");
+    let all = bench_object(&[], &dir);
+    let some = bench_object(&["--since", "2026-12-01", "--project", "/w/app/"], &dir);
+    assert!(
+        all.get("filter").is_none(),
+        "no filter key without a filter"
+    );
+
+    let filter = some.get("filter").expect("the filter object");
+    assert_eq!(
+        filter.get("since").and_then(Value::as_str),
+        Some("2026-12-01T00:00:00Z")
+    );
+    assert_eq!(
+        filter.get("project").and_then(Value::as_str),
+        Some("/w/app/")
+    );
+    let counts = |keys: &[&str]| {
+        keys.iter()
+            .map(|key| int_at(filter, &[key]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        counts(&[
+            "beforeSince",
+            "withoutTimestamp",
+            "otherProject",
+            "withoutCwd",
+            "recordsLeftOut"
+        ]),
+        [4, 1, 3, 1, 9]
+    );
+    assert_eq!(
+        counts(&[
+            "resultsLeftOut",
+            "sidechainResultsLeftOut",
+            "requestsLeftOut"
+        ]),
+        [3, 1, 3]
+    );
+
+    // What is admitted plus what is left out is what the unfiltered report counts.
+    let records = |report: &Value| {
+        int_at(report, &["records"]) + int_at(report, &["sidechainRecordsSkipped"])
+    };
+    assert_eq!((int_at(&all, &["records"]), records(&all)), (14, 17));
+    assert_eq!((int_at(&some, &["records"]), records(&some)), (6, 8));
+    assert_eq!(
+        records(&some) + int_at(filter, &["recordsLeftOut"]),
+        records(&all)
+    );
+    for (path, left) in [
+        (&["total", "results"][..], "resultsLeftOut"),
+        (
+            &["sidechain", "total", "results"],
+            "sidechainResultsLeftOut",
+        ),
+        (&["bill", "requests"], "requestsLeftOut"),
+    ] {
+        assert_eq!(
+            int_at(&some, path) + int_at(filter, &[left]),
+            int_at(&all, path),
+            "{path:?}"
+        );
+    }
+    assert_eq!(int_at(&some, &["total", "results"]), 2);
+    assert_eq!(int_at(&some, &["bill", "requests"]), 3);
+    // The admitted copy of `t0` is a repeat in both reports, its first copy left out or
+    // not. The compaction is counted only where it is admitted.
+    assert_eq!(int_at(&some, &["repeatedResults"]), 1);
+    assert_eq!(int_at(&all, &["repeatedResults"]), 1);
+    assert_eq!(int_at(&all, &["compactions"]), 1);
+    assert_eq!(int_at(&some, &["compactions"]), 0);
+
+    // An admitted result keeps the tool its left-out call named, and its row is the
+    // unfiltered one; no row is made of a left-out result.
+    let (all_rows, some_rows) = (tool_rows(&all), tool_rows(&some));
+    let names: Vec<&str> = some_rows.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["mcp__srv__list", "Read"]);
+    for (name, row) in &some_rows {
+        let unfiltered = all_rows
+            .iter()
+            .find(|(other, _)| other == name)
+            .expect("a row");
+        assert_eq!(row, &unfiltered.1, "{name}");
+    }
+    assert_eq!(all_rows.len(), 5);
+
+    // The bill holds the three admitted requests: 3 × (10 + 2 × 5 + 100 × 0.1 + 40 × 2).
+    assert!((float_at(&some, &["bill", "units"]) - 330.0).abs() < 1e-9);
+    // Only admitted requests carry a result, and the left-out compaction ends the life of
+    // `t4`: `t1` is carried by `r3` and `r4`, `t4` by none (`r5` is after the compaction).
+    let est = |text: &[u8]| {
+        let tokens = HeuristicEstimator.estimate(std::str::from_utf8(text).unwrap());
+        f64::from(u32::try_from(tokens).unwrap())
+    };
+    let (t1, t4) = (est(COMPRESSIBLE_JSON), est(b"file text"));
+    let mean = float_at(&some, &["bill", "meanLaterRequests"]);
+    assert!((mean - 2.0 * t1 / (t1 + t4)).abs() < 1e-12, "{mean}");
+}
+
+/// A filter that admits every record changes no figure: the report is the unfiltered one
+/// with the `filter` key, or the `filter:` line, added.
+#[test]
+fn bench_filters_that_admit_everything_change_no_number() {
+    use tokfold_mcp::json::Value;
+
+    let dir = scratch_dir("bench_filters_admit_all");
+    let stamped: String = bench_transcript()
+        .lines()
+        .map(|line| {
+            line.replacen('{', r#"{"timestamp":"2026-12-01T00:00:00Z","cwd":"/w","#, 1) + "\n"
+        })
+        .collect();
+    fs::write(dir.join("a.jsonl"), stamped).expect("write the transcript");
+    let flags = ["--since", "2026-12-01T01:00:00+01:00", "--project", "/w"];
+    let all = bench_object(&[], &dir);
+    let some = bench_object(&flags, &dir);
+    let Value::Object(fields) = some else {
+        panic!("an object")
+    };
+    let (filter, rest): (Vec<_>, Vec<_>) = fields.into_iter().partition(|(key, _)| key == "filter");
+    assert_eq!(Value::Object(rest), all);
+    let filter = &filter.first().expect("a filter key").1;
+    assert_eq!(int_at(filter, &["recordsLeftOut"]), 0);
+    assert_eq!(int_at(filter, &["requestsLeftOut"]), 0);
+
+    let text = |args: &[&str]| {
+        let out = run_bench(&[args, &[path_str(&dir)]].concat());
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8(out.stdout).expect("utf-8")
+    };
+    let (plain, filtered) = (text(&[]), text(&flags));
+    let (lines, extra): (Vec<&str>, Vec<&str>) = filtered
+        .lines()
+        .partition(|line| !line.starts_with("filter:"));
+    assert_eq!(lines, plain.lines().collect::<Vec<_>>());
+    assert_eq!(
+        extra,
+        [
+            "filter:    records with a timestamp at or after 2026-12-01T00:00:00Z (UTC; records' \
+          own timestamps) and a cwd of /w or below it (compared as text); left out: 0 records \
+          (0 before --since, 0 without a timestamp, 0 in another project, 0 without a cwd), 0 \
+          main-chain and 0 sidechain results, 0 requests (not in the bill)"
+        ]
+    );
+}
+
+/// `--top N` cuts the tool table to its first `N` rows and sums the rest in one, in both
+/// forms; the sums and the other tables keep every tool.
+#[test]
+fn bench_top_lists_the_largest_tools_and_sums_the_others() {
+    use tokfold_mcp::json::Value;
+
+    let dir = scratch_dir("bench_top");
+    fs::write(dir.join("a.jsonl"), filtered_transcript()).expect("write the transcript");
+    let all = bench_object(&[], &dir);
+    let top = bench_object(&["--top", "2"], &dir);
+    let rows = tool_rows(&all);
+    // Results of one size tie and are listed by name.
+    let names: Vec<&str> = rows.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "mcp__old__list",
+            "mcp__srv__get",
+            "mcp__srv__list",
+            "Bash",
+            "Read"
+        ]
+    );
+    assert_eq!(tool_rows(&top), rows[..2]);
+    let others = top.get("toolsLeftOut").expect("toolsLeftOut");
+    assert_eq!(int_at(others, &["tools"]), 3);
+    for key in ["results", "tokensBefore", "tokensAfter", "replaced"] {
+        let sum: i64 = rows[2..].iter().map(|(_, row)| int_at(row, &[key])).sum();
+        assert_eq!(int_at(others, &[key]), sum, "{key}");
+    }
+    let Value::Object(fields) = &top else {
+        panic!("an object")
+    };
+    let rest: Vec<_> = fields
+        .iter()
+        .filter(|(key, _)| key != "toolsLeftOut" && key != "tools")
+        .cloned()
+        .collect();
+    let Value::Object(fields) = &all else {
+        panic!("an object")
+    };
+    let plain: Vec<_> = fields
+        .iter()
+        .filter(|(key, _)| key != "tools")
+        .cloned()
+        .collect();
+    assert_eq!(rest, plain, "every other key is unchanged");
+    assert!(all.get("toolsLeftOut").is_none());
+    let wide = bench_object(&["--top", "9"], &dir);
+    assert_eq!(tool_rows(&wide), rows);
+    assert_eq!(
+        int_at(wide.get("toolsLeftOut").expect("toolsLeftOut"), &["tools"]),
+        0
+    );
+
+    let out = run_bench(&["--top", "2", path_str(&dir)]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    assert!(
+        text.contains("profile balanced, the 2 with the most tokens before (--top) and the others in one row:\n"),
+        "{text}"
+    );
+    let table: Vec<&str> = text
+        .lines()
+        .skip_while(|line| !line.starts_with("tool results"))
+        .skip(2)
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.split("  ").next().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        table,
+        [
+            "mcp__old__list",
+            "mcp__srv__get",
+            "(3 other tools)",
+            "all tools",
+            "mcp__.* (hook matcher)"
+        ]
+    );
+}
+
+/// What cannot be read, or means nothing, is refused before any file is read: a moment
+/// without a time zone, a day the calendar lacks, a relative project, `--top 0`, and any
+/// of the three with `--payloads`, which reads files with no timestamp, no cwd and no
+/// tool. A project is printed escaped.
+#[test]
+fn bench_refuses_filters_it_cannot_apply_and_escapes_the_project() {
+    let dir = bench_dir("bench_filter_refusals");
+    let tree = path_str(&dir);
+    for (args, says) in [
+        (
+            &["--since", "2026-12-01T09:00:00"][..],
+            "no Z and no offset",
+        ),
+        (&["--since", "2026-02-30"], "names no day of the calendar"),
+        (&["--since", "last week"], "is not a moment"),
+        (&["--project", "w/app"], "is not absolute"),
+        (&["--top", "0"], "0 is not in 1.."),
+        (
+            &["--payloads", "--since", "2026-12-01"],
+            "cannot be used with",
+        ),
+        (&["--payloads", "--project", "/w"], "cannot be used with"),
+        (&["--payloads", "--top", "1"], "cannot be used with"),
+    ] {
+        let out = run_bench(&[args, &[tree]].concat());
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    }
+
+    let out = run_bench(&["--project", "/w/\u{1b}[31m", tree]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).expect("utf-8");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(
+        text.contains("a cwd of /w/\\u{1b}[31m or below it"),
+        "{text}"
+    );
+    // `bench_transcript` records no cwd: every record is left out and says why.
+    assert!(
+        text.contains("left out: 6 records (0 in another project, 6 without a cwd)"),
+        "{text}"
+    );
+
+    let help = flatten(&run_tokfold_without_stdin(&["bench", "--help"]).stdout);
+    for needle in [
+        "the file's modification time is not read",
+        "no time zone is assumed",
+        "--top cuts the tool table alone",
+    ] {
+        assert!(help.contains(needle), "{needle}: {help}");
+    }
+}

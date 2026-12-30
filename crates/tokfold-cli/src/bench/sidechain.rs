@@ -24,6 +24,11 @@
 //!   either chain, which is what such copies would show as.
 //! * **Not priced.** The requests of a sidechain stay out of the bill, so there is nothing
 //!   to divide a cost by: these results are reported in tokens, with no share.
+//! * **Filters.** `--since` and `--project` test a sidechain record as they test a
+//!   main-chain one ([`super::select`]). A left-out record is not among the records, and a
+//!   result in it is not measured; it still names its calls and still makes a later copy of
+//!   its id a repeat. A result left out is counted apart, after the repeat rule, so that a
+//!   copy the main chain of its file holds is not counted as left out.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write as _};
@@ -33,6 +38,7 @@ use tokfold_core::{Compressor, TokenEstimator};
 use tokfold_mcp::json::{Object, Value};
 
 use super::distribution::{self, Distribution, Side};
+use super::select::Selection;
 use super::{
     ALL_TOOLS, HOOK_MATCHED, Later, Outcome, PROFILES, PerProfile, Row, UNKNOWN_TOOL,
     already_replaced_note, hook_matches, int, is_boundary, is_failed, judge_texts, profile_cells,
@@ -52,13 +58,14 @@ const NOT_PRICED: Later = Later {
     writes: false,
 };
 
-/// A judged result waiting for the end of its file, which tells whether the main chain
-/// holds it too.
+/// A result waiting for the end of its file, which tells whether the main chain holds it
+/// too.
 #[derive(Debug)]
 struct Waiting {
     id: Option<String>,
-    before: u64,
-    outcomes: PerProfile<Outcome>,
+    /// Its tokens before and what each profile makes of it; `None` for a result of a
+    /// record the filters left out, which is not judged.
+    judged: Option<(u64, PerProfile<Outcome>)>,
     /// Whether its tool is one the hook matches, and whether the call failed.
     matched: bool,
     failed: bool,
@@ -100,16 +107,20 @@ pub(super) struct Sidechain {
 }
 
 impl Sidechain {
-    /// Take one sidechain record. `main_names` are the tool names the main chain of the
-    /// file has given so far.
+    /// Take one sidechain record, which the filters admitted or left out. `main_names` are
+    /// the tool names the main chain of the file has given so far.
     pub(super) fn record(
         &mut self,
         record: &Value,
+        admitted: bool,
         main_names: &HashMap<String, Rc<str>>,
         compressors: &PerProfile<Compressor>,
         counter: &dyn TokenEstimator,
+        select: &mut Selection,
     ) {
-        self.records += 1;
+        if admitted {
+            self.records += 1;
+        }
         if is_boundary(record) {
             return;
         }
@@ -129,7 +140,7 @@ impl Sidechain {
                     }
                 }
                 Some("tool_result") if from_user => {
-                    self.result(block, main_names, compressors, counter);
+                    self.result(block, admitted, main_names, compressors, counter, select);
                 }
                 _ => {}
             }
@@ -139,9 +150,11 @@ impl Sidechain {
     fn result(
         &mut self,
         block: &Value,
+        admitted: bool,
         main_names: &HashMap<String, Rc<str>>,
         compressors: &PerProfile<Compressor>,
         counter: &dyn TokenEstimator,
+        select: &mut Selection,
     ) {
         let texts = result_texts(block);
         if texts.is_empty() {
@@ -151,7 +164,9 @@ impl Sidechain {
         if let Some(id) = id {
             self.hold(id);
             if !self.seen.insert(id.to_owned()) {
-                self.repeated += 1;
+                if admitted {
+                    self.repeated += 1;
+                }
                 return;
             }
         }
@@ -159,13 +174,21 @@ impl Sidechain {
             .and_then(|id| self.names.get(id).or_else(|| main_names.get(id)))
             .map_or(UNKNOWN_TOOL, |name| name);
         let matched = hook_matches(tool);
-        let Some((before, outcomes)) = judge_texts(compressors, counter, &texts) else {
+        let judged = if admitted {
+            let Some(judged) = judge_texts(compressors, counter, &texts) else {
+                return;
+            };
+            Some(judged)
+        } else if id.is_none() {
+            // Nothing at the end of the file can make it the main chain's.
+            select.left_out_result(true);
             return;
+        } else {
+            None
         };
         self.waiting.push(Waiting {
             id: id.map(str::to_owned),
-            before,
-            outcomes,
+            judged,
             matched,
             failed: is_failed(block),
         });
@@ -198,21 +221,28 @@ impl Sidechain {
         }
     }
 
-    /// The end of a file: count what waits, and forget the file's state.
-    pub(super) fn end_file(&mut self, named: ProfileArg) {
+    /// The end of a file: count what waits, and forget the file's state. A result left
+    /// out by the filters is counted in `select`, unless the main chain holds it.
+    pub(super) fn end_file(&mut self, named: ProfileArg, select: &mut Selection) {
         for waiting in self.waiting.drain(..) {
             let Waiting {
                 id,
-                before,
-                outcomes,
+                judged,
                 matched,
                 failed,
             } = waiting;
-            if let Some(id) = id {
-                if self.main_seen.contains(&id) {
-                    self.repeated += 1;
-                    continue;
+            let main = id.as_ref().is_some_and(|id| self.main_seen.contains(id));
+            let Some((before, outcomes)) = judged else {
+                if !main {
+                    select.left_out_result(true);
                 }
+                continue;
+            };
+            if main {
+                self.repeated += 1;
+                continue;
+            }
+            if let Some(id) = id {
                 self.counted.push(id);
             }
             self.total.add(before, &outcomes, NOT_PRICED, named);

@@ -263,6 +263,14 @@ const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files un
      id counts once per file, and not when the main chain of that file holds it too; a copy \
      in another file counts again. They are measured in tokens and not priced: the bill and \
      its shares are the main chain's.\n\n\
+     --since and --project test each record, main chain and sidechain alike, by its own \
+     timestamp and cwd; the file's modification time is not read. A record that fails either \
+     is read for its structure only (its tool_use names a call, its compaction ends earlier \
+     results' lives, its result ids make later copies repeats) and counted in no figure: its \
+     results are not measured, and its request is not billed nor charged to any result. A \
+     line under the header says what was left out, by reason, and how many results and \
+     requests that was. So a share is of the bill of the admitted requests. --top cuts the \
+     tool table alone: the sums, the server table and every later table hold every tool.\n\n\
      With --payloads, PATH holds saved tool results instead: every regular file whose name \
      ends in .json (or PATH itself, when it is a regular file) is one result, its bytes taken \
      as found, judged by the same rule. The same entries are skipped, and the same limits on \
@@ -275,7 +283,8 @@ const BENCH_HELP: &str = "Without --payloads: reads the regular *.jsonl files un
      counted in it; 2 a PATH that is missing, not a directory or regular file, a directory \
      that cannot be listed or in which no .jsonl file (with --payloads, no .json file) was \
      found, a standard output redirected into a file it would read, a --tokenizer this \
-     build cannot count with, or a report that cannot be written.";
+     build cannot count with, a --since, --project or --top that is malformed or given with \
+     --payloads, or a report that cannot be written.";
 
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -2238,6 +2247,29 @@ struct BenchArgs {
     /// exit 2.
     #[arg(long, value_enum, default_value = "heuristic")]
     tokenizer: TokenizerArg,
+
+    /// Count only the records whose own `timestamp` is at or after WHEN.
+    ///
+    /// WHEN is YYYY-MM-DD, midnight UTC, or an RFC 3339 date and time with Z or an offset,
+    /// such as 2026-12-01T09:30:00+02:00; no time zone is assumed. A record without a
+    /// timestamp is left out. Not with --payloads.
+    #[arg(long, value_name = "WHEN", value_parser = bench::since_arg, conflicts_with = "payloads")]
+    since: Option<bench::Moment>,
+
+    /// Count only the records whose `cwd` is DIR or a directory below it.
+    ///
+    /// DIR is absolute and compared as text with the directory the transcript records,
+    /// case included; it is not resolved on this machine. A record without a cwd is left
+    /// out. Not with --payloads.
+    #[arg(long, value_name = "DIR", value_parser = bench::project_arg, conflicts_with = "payloads")]
+    project: Option<String>,
+
+    /// List only the N tools with the most tokens before in the tool table, and the
+    /// others summed in one row.
+    ///
+    /// The sums and every other table still hold every tool. Not with --payloads.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "payloads")]
+    top: Option<u64>,
 
     /// Print the report as one line of JSON instead of the aligned text.
     #[arg(long)]
