@@ -40,8 +40,10 @@ What each one keeps:
   an escape to an equivalent one (`"\u00e9"` to `"é"`).
 - A JSON Lines input decodes to one array of its records. Blank lines are not kept.
 
-tokfold 0.0.1 wrote a different first line, `⟦tkfd:v1:<tag>⟧` with the tag `raw`,
-`min`, `tbl` or `jsonl`. The bodies read the same way; `raw` is the unchanged input.
+tokfold 0.0.1 wrote a different first line, `⟦tkfd:v1:<tag>⟧`, with the tag `raw`,
+`min` or `tbl`. An input it could not parse as one JSON document, JSON Lines included,
+it printed unchanged, with no first line. Builds after 0.0.1 and before `#tkfd1` also
+wrote the tag `jsonl`. The bodies read the same way; `raw` is the unchanged input.
 
 ### `min`
 
@@ -87,6 +89,12 @@ A path is one or more key segments joined by `.`; more than one means nested obj
 so `user.name` is the key `name` inside the key `user`. A segment is written without
 quotes if it matches `[A-Za-z_][A-Za-z0-9_-]*`, and otherwise as the JSON string it was
 in the input. A key that contains a dot is therefore always quoted.
+
+In a header no two columns have the same path, and no column's path goes on below
+another column's path: `a` and `a.b` are never both columns, and neither are `a` and `"a"`,
+which name one key. The columns below one key stand next to each other, so
+`a.b,c,a.d` is not a header. A reader refuses a header that breaks either rule. A
+column `<path>=~` adds nothing to any row and is left out of both rules.
 
 A **cell** is a JSON value in minified form, or `~` when the element does not have that
 key.
@@ -254,9 +262,14 @@ $=["9f2c41d07ab8e6135c0d4be2917fa368","03be7d15c9f6482ab07e51d3c86a2f94"]
 ### What the crate's own reader also does
 
 `tokfold_core::decode`, and `tokfold expand --rendering` on the command line, return
-the document as minified JSON. The reader accepts a rendering whose final newline was
-trimmed or added on the way, except a `grid` or `refs` text that then ends in a digit:
-the number may have been cut, so it is refused. It limits the size and the nesting of
+minified JSON for a rendering as `compress` wrote it, except for a passthrough
+rendering, which comes back as written: one document as the whole text,
+JSON Lines as `[`, then every line that is not blank as written without its LF
+(spaces, tabs and a CR included), joined by `,`, then `]`. The reader accepts a
+rendering whose final newline was trimmed or added on the way, except a `grid` or
+`refs` text that then ends in a digit: the number may have been cut, so it is refused.
+What was added can come back with the document: a `min` rendering comes back as its
+body, a newline added after its end included. It limits the size and the nesting of
 what it reads and writes. A reader for untrusted text should do the same, because a
 short reference can stand for a long string many times over.
 
@@ -268,7 +281,7 @@ All integers are little-endian.
 |---|---|---|
 | magic | 4 | `TKFD` |
 | version | 1 | `1` |
-| encoder id | 1 | how the payload is encoded, from the table above |
+| encoder id | 1 | `0`: the payload is the input itself |
 | tokenizer id | 2 | `0` |
 | flags | 2 | `0` |
 | original length | 1 to 10 | length of the input in bytes, unsigned LEB128 |
@@ -282,7 +295,9 @@ archive is the size of the input plus its header.
 A reader should refuse:
 
 - another magic, or a version other than 1;
-- an encoder id it does not know;
+- an encoder id other than `0`, the only one written. The table under "Renderings"
+  gives ids 1 to 5 to renderings, but no archive payload is defined for them, and this
+  crate's reader refuses every id but `0`;
 - a tokenizer id or a flag other than `0`. Bits 0 to 2 of the flags have names in the
   code and no writer; bits 3 to 15 are reserved;
 - an LEB128 length that is longer than it needs to be, or does not fit in 64 bits;

@@ -23,8 +23,9 @@
 //!
 //! A second way back starts from the rendering alone: [`decode`](fn@decode) rebuilds
 //! the JSON a rendering describes, for a caller that kept only what the model saw. It
-//! returns the same semantically identical document — minified unless the rendering
-//! was passthrough, and for JSON Lines the array of its records — and, unlike an
+//! returns the same semantically identical document — minified, except that a
+//! passthrough rendering comes back as written and a `min` one as its body, a newline
+//! added after its end included; for JSON Lines the array of its records — and, unlike an
 //! archive, a rendering carries no checksum, so an edited rendering that is still
 //! well formed decodes to what it now describes. See [`decode`](mod@crate::decode).
 //!

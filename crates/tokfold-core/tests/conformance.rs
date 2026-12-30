@@ -420,7 +420,7 @@ fn every_refused_rendering_is_refused_with_its_message() {
         refused += 1;
     }
     assert!(wrong.is_empty(), "other messages:\n{}", wrong.join("\n"));
-    assert_eq!(refused, 15);
+    assert_eq!(refused, 17);
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn every_refused_archive_is_refused_with_its_message() {
         refused += 1;
     }
     assert!(wrong.is_empty(), "other messages:\n{}", wrong.join("\n"));
-    assert_eq!(refused, 12);
+    assert_eq!(refused, 13);
 }
 
 /// Every refused archive is the archive of `{"a":1}` with one run of bytes changed: at

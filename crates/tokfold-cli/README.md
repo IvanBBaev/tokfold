@@ -63,7 +63,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   (every value lexeme as the input wrote it, except a string escape a `min` rendering
   has already canonicalized — `"\u0041"` comes back as `"A"` — and key order kept)
   and minified — except a passthrough
-  rendering, which is the input itself and comes back as written — and for a JSON
+  rendering, which is the input itself and comes back as written, and a `min`
+  rendering, whose body comes back as it stands, a newline added after its end
+  included — and for a JSON
   Lines input the array of its records, each record as the rendering holds it. It is not byte-exact and checks no checksum, since
   a rendering carries none; only the archive gives the original bytes back. The newline
   a rendering ends in may be missing (a shell's `$(…)` trims it) or doubled (`echo`

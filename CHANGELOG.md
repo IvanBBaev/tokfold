@@ -28,7 +28,7 @@ only timezone in which the release timestamps can be checked against anything.
 - **Conformance fixtures for a second reader of the formats.** `tokfold-core` has a
   new `tests/conformance/` directory with a `manifest.json`: 16 renderings to decode,
   each with its input, the encoder that wrote it, the JSON this crate reads back and,
-  for 14 of them, the archive; 15 renderings and 12 archives to refuse, each with the
+  for 14 of them, the archive; 17 renderings and 13 archives to refuse, each with the
   rule it breaks and this crate's message. The decoded cases cover every encoder, the
   three profiles and the four old `⟦tkfd:v1:<tag>⟧` frame tags. `FORMAT.md` has a new
   section that describes the manifest. `tests/conformance.rs` fails when `compress`
@@ -154,6 +154,17 @@ only timezone in which the release timestamps can be checked against anything.
   binary and fails when an object holds a key the document does not list for it, lacks
   one it lists, holds them in another order or a value of another type, or when no run
   reaches a listed key. No output changed.
+- **`FORMAT.md` says what the reader and the old builds did, where the conformance
+  fixtures showed it did not.** The `0.0.1` frame tags were `raw`, `min` and `tbl`:
+  `0.0.1` printed JSON Lines unchanged, with no frame line, and `jsonl` came from later
+  builds. `decode` returns a passthrough rendering as written and a `min` rendering as
+  its body, a newline added after it included; the READMEs and the rustdoc of
+  `tokfold_core`, `decode` and `expand --rendering` had said "minified unless
+  passthrough". The grid section states the two header rules the reader enforces (no
+  column path at or below another, the columns under one key side by side), and the
+  archive section says that `0` is the only encoder id written and that every other id
+  is refused. Two grid headers and an archive with encoder id `1` are new refusal
+  fixtures. Nothing in the engine changed.
 
 ## [0.0.2] - 2026-12-23
 

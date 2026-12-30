@@ -1387,8 +1387,9 @@ fn cmd_expand(args: &ExpandArgs) -> Result<ExitCode> {
 /// added. Fail-closed like the archive path — a
 /// [`DecodeError`](tokfold_core::DecodeError) exits `3` and emits nothing — but not
 /// byte-exact: what comes back is semantically equal to the compressed input,
-/// minified unless the rendering was passthrough, and for JSON Lines it is the
-/// records array.
+/// minified unless the rendering was passthrough (returned as written) or `min`
+/// (returned as its body, a newline added after its end included), and for JSON Lines
+/// it is the records array.
 fn expand_rendering(compressor: &Compressor, rendering: &[u8], source: &str) -> Result<ExitCode> {
     match compressor.decode(rendering) {
         Ok(decoded) => {

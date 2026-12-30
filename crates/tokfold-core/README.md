@@ -87,8 +87,9 @@ let decoded = engine.decode(artifact.rendering.as_bytes())?; // Result<Decoded, 
 `decode` (also a free function, `tokfold_core::decode`, under the default limits)
 reads a rendering back without its archive, for a caller that kept only what the
 model saw: it returns the encoder that wrote it and the JSON it describes —
-semantically equal to the input, not necessarily its bytes (every rendering but
-passthrough comes back minified), and for JSON Lines the array of its records. It reads every tag listed below and the `0.0.1` frames, and returns a
+semantically equal to the input, not necessarily its bytes (minified, except that a
+passthrough rendering comes back as written and a `min` one as its body, a newline
+added after its end included), and for JSON Lines the array of its records. It reads every tag listed below and the `⟦tkfd:v1:<tag>⟧` frames written before `#tkfd1`, and returns a
 `DecodeError` for anything it cannot read back, never a panic. The archive stays
 the only byte-exact path; the `decode` module docs say what is checked and what is
 not.

@@ -16,7 +16,8 @@
 //! `tokfold-darwin-arm64` 0.0.1 binary (SHA-1 of `bin/tokfold`:
 //! `8e2ed283eb205aca9cf34051a7b3ede6f4f70508`) wrote byte-identical files for the
 //! five `.json` inputs. It rejects `records.jsonl` (JSON Lines support postdates
-//! it) and wrote nothing for it, so those two outputs come from `a21a26a` alone.
+//! it): it prints that input unchanged, with no frame line, and writes no archive, so
+//! those two outputs come from `a21a26a` alone.
 //!
 //! The fixtures pin five things:
 //!

@@ -24,7 +24,7 @@
 //! | rendering | [`Decoded::encoder`] | [`Decoded::json`] |
 //! |---|---|---|
 //! | no sentinel (passthrough) | [`EncoderId::PASSTHROUGH`] | the text itself when it is one JSON document; the records array when it is JSON Lines |
-//! | `#tkfd1 min` | [`EncoderId::E1_MINIFY`] | the body, which is the minified input with its string escapes canonicalized |
+//! | `#tkfd1 min` | [`EncoderId::E1_MINIFY`] | the body as it stands, which is the minified input with its string escapes canonicalized, and a newline added after the rendering's end if one was |
 //! | `#tkfd1 tbl` | [`EncoderId::E2_TABULAR`] | the minified input |
 //! | `#tkfd1 jsonl` | [`EncoderId::E4_JSONL`] | the minified records array |
 //! | `#tkfd1 grid` | [`EncoderId::E5_GRID`] | the minified input |

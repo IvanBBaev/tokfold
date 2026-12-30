@@ -149,8 +149,9 @@ a model reads the rendering.
 A rendering can also be read back without its archive, and that is a third path,
 not a stronger first one: `tokfold expand --rendering` (`tokfold_core::decode` in
 the library, both new in `0.0.2`) rebuilds the JSON a rendering describes — semantically
-equal to the input, minified unless the rendering was passthrough, and for JSON
-Lines the array of its records. It is a
+equal to the input, minified unless the rendering was passthrough (which comes back
+as written) or `min` (which comes back as its body, a newline added after its end
+included), and for JSON Lines the array of its records. It is a
 parser's reading of the rendering, so a rendering that decodes shows the text holds
 the whole value tree, not that a model reads it correctly.
 
