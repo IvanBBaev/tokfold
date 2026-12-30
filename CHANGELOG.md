@@ -119,6 +119,15 @@ only timezone in which the release timestamps can be checked against anything.
   checked; the report names the command that prints it. Each finding is a line marked
   `ok`, `problem` or `note`, and the exit is `0` whatever it found; `2` for usage, a
   report that cannot be written, or on Unix a standard output that is the settings file.
+- **`--max-input-bytes`, `--max-depth` and `--min-saving-bps` on `compress` and `stats`.**
+  The engine's two limits, 16 MiB and 512 levels, and the margin a rendering must clear
+  were reachable only through the library. The limits take 1 to 4 294 967 295 and the
+  margin 0 to 10 000 basis points; a value outside is a usage error, exit `2`, that names
+  the range, and `0` is not read as "no limit". `expand --rendering` takes the two limits
+  too: a rendering written under a raised one can be refused at the defaults, and decodes
+  under the same values. Plain `expand` needs neither and refuses both. A raised depth
+  limit does not deepen the call stack. Without the flags every output is unchanged.
+  `hook`, `bench` and `mcp` take none of them.
 
 ### Fixed
 

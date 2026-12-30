@@ -316,6 +316,11 @@ whether its `--log` can be appended to. It writes no file and runs no other prog
 from the settings file it prints only what concerns the hook. It is newer than the list
 above too, and needs a build from this repository.
 
+`--max-input-bytes`, `--max-depth` and `--min-saving-bps` on `compress` and `stats` are
+under *Unreleased* as well: they set the engine's input limit (16 MiB by default), its depth limit (512)
+and the margin a rendering must clear. A rendering written under a raised limit is read
+back by `expand --rendering` given at least the same limit; an archive needs no flag.
+
 ### `tokfold hook` — a Claude Code `PostToolUse` hook
 
 It reads one hook event on standard input. An MCP tool's result reaches a hook as an

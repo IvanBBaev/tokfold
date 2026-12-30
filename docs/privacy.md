@@ -633,11 +633,12 @@ here too, and so are `tokfold inspect` and `tokfold doctor`, which are newer sti
 
 ### What the archive contains
 
-- The archive is a header of 43–46 bytes followed by the original input
+- The archive is a header of 43–46 bytes (47 at most; see below) followed by the original input
   **verbatim** — not encrypted, not encoded (`tokfold compress --help`, `--archive`).
-  The range is the ULEB128 length field's ladder cut off by this binary's 16 MiB
-  input ceiling: 43 bytes while the original is under 128, a byte more for every 7
-  further bits, 46 from 2 097 152 up to the ceiling.
+  The range is the ULEB128 length field's ladder cut off by this binary's default
+  16 MiB input ceiling: 43 bytes while the original is under 128, a byte more for every 7
+  further bits, 46 from 2 097 152 up to the ceiling. `compress --max-input-bytes`
+  raises the ceiling, and an original of 2^28 bytes or more gets a 47-byte header.
   `crates/tokfold-cli/README.md` derives that ladder and gives the five measured
   sizes. Do not read the range off `crates/tokfold-core/src/format.rs`'s module
   docs: they give the field layout, in which the length is 1 to 10 bytes, so the

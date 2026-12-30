@@ -190,7 +190,7 @@ Standard error redirected into the archive path is not compared.
 ## The size ceiling is 16 MiB
 
 The engine refuses an input larger than 16 MiB (16 777 216 bytes, inclusive), and
-the binary has no flag to raise it. JSON nested deeper than 512 levels is refused
+`0.0.2` has no flag to raise it. JSON nested deeper than 512 levels is refused
 the same way. `compress` then forwards the input unchanged
 and exits `0`, writing no archive and explaining itself on standard error; `stats`
 exits `2`, and `hook` leaves the result alone. So a payload that seems not to compress

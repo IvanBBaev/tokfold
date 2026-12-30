@@ -51,6 +51,11 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   standard output, on any I/O error that does not mean the reader has gone —
   `BrokenPipe`, and `ConnectionReset` on a platform that reports a socket peer's reset
   that way.
+  `--max-input-bytes BYTES` and `--max-depth LEVELS` lower or raise the engine's two
+  limits, 16 777 216 bytes and 512 levels by default, and `--min-saving-bps BPS` sets
+  the margin a rendering must clear; `stats` takes all three, and `expand --rendering`
+  the first two. See [the size
+  ceiling](#the-size-ceiling-is-16-mib-and-reaching-it-is-quiet).
 - `tokfold expand` — reconstruct the exact original from a recovery archive.
   Fail-closed: any integrity error exits `3` and emits nothing. An empty archive is
   reported as empty rather than as corruption, and every *decoding* failure names the
@@ -75,9 +80,10 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   a rendering: unknown rendering tag "nope"`), and emits nothing.
   What `compress` prints for an input it *rejects* is that input unchanged, not a
   rendering, and `expand --rendering` refuses it the same way: text that is not JSON
-  or JSON Lines, bytes that are not UTF-8, and nesting deeper than 512 each exit `3`.
-  The rejected inputs it does read back are JSON and JSON Lines of 16 777 217 or
-  16 777 218 bytes, refused by `compress` for their size alone: a JSON document
+  or JSON Lines, bytes that are not UTF-8, and nesting deeper than 512 (or than
+  `--max-depth`) each exit `3`.
+  The rejected inputs it does read back are, under the default limits, JSON and JSON
+  Lines of 16 777 217 or 16 777 218 bytes, refused by `compress` for their size alone: a JSON document
   always comes back as itself, a JSON Lines text only when the records array it
   rebuilds fits the 16 777 218-byte limit (see
   [the size ceiling](#the-size-ceiling-is-16-mib-and-reaching-it-is-quiet)).
@@ -127,12 +133,13 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   without it the line is the MCP object exactly. A rejected input still exits `2`
   with nothing on stdout.
   `--explain` lists every encoder the profile offered, in the order it was tried,
-  and what became of it. The text report gains a `min saving:` row (the gate's margin,
-  always `0 bps` from this command) and one row per encoder, such as
+  and what became of it. The text report gains a `min saving:` row (the gate's margin:
+  `0 bps` unless `--min-saving-bps` sets one) and one row per encoder, such as
   `candidate:          e2-tabular (id 2): lost, est 32 tokens, 64 bytes`. The verdict is
   `declined` (the encoder does not apply to this input; no numbers follow), `not a win`
   (refused by the do-no-harm gate: estimated at least as many tokens as the input),
-  `under the margin` (refused too: estimated less than 3 tokens below the input, or a
+  `under the margin` (refused too: estimated less than 3 tokens below the input, or by
+  less than `--min-saving-bps` of it, or a
   table, grid or value dictionary not estimated at least 3 tokens plus 2% below the
   minified text),
   `lost` (cleared the gate; another encoder was preferred, with a lower estimate or an
@@ -557,17 +564,35 @@ original output.
 ## The size ceiling is 16 MiB, and reaching it is quiet
 
 The engine refuses an input larger than **16 MiB** — 16 777 216 bytes, inclusive:
-that exact size is accepted and one byte more is not. The binary exposes no flag to
-raise it; only the library does, through `ConfigBuilder::max_input_bytes`. It also
-refuses JSON nested deeper than **512** levels: 512 is accepted and 513 is not, and
-again only the library can raise it, through `ConfigBuilder::max_depth`.
+that exact size is accepted and one byte more is not. It also refuses JSON nested
+deeper than **512** levels: 512 is accepted and 513 is not. Those are the defaults.
+`--max-input-bytes BYTES` and `--max-depth LEVELS` on `compress` and `stats` set
+either limit from 1 to 4 294 967 295, lower or higher; the library sets them through
+`ConfigBuilder::max_input_bytes` and `ConfigBuilder::max_depth`. A value out of that
+range is a usage error, exit `2`, that names the range, and `0` is refused rather than
+read as "no limit". The top is the parser's own: its offsets are 32-bit, so it refuses
+a longer input whatever the limit says. Raising the size limit does not change what is
+read: the input is read into memory whole before any limit applies, and a raised limit
+lets the engine work on all of it, the rendering and the archive held beside it.
+Raising the depth limit does not move nesting onto the call stack: the parser and the
+decoder keep their own, and 200 000 nested arrays compress, are measured by
+`stats --explain` and decode at `--max-depth 4294967295` (pinned by
+`the_highest_depth_limit_does_not_overflow_the_stack` in `tests/limits.rs`, on a debug
+build).
 
-Both ceilings apply to what `compress` and `stats` take in. `expand` of an archive
-has neither: it decodes an archive of any size the machine can hold, and an archive
-of a 20 MiB original expands at exit `0` (measured 2026-11-08 on a working-tree build,
-macOS arm64), holding the archive and the output in memory at once.
+Both limits apply to what `compress` and `stats` take in. `expand` of an archive
+has neither, and takes neither flag: it decodes an archive of any size the machine can
+hold, and an archive of a 20 MiB original expands at exit `0` (measured 2026-11-08 on a
+working-tree build, macOS arm64), holding the archive and the output in memory at once.
+An archive `compress` wrote under a raised `--max-input-bytes` therefore expands with
+no flag.
 
-`expand --rendering` has both, with one number for size: **16 777 218** bytes, the
+`expand --rendering` has both, and takes both flags. A rendering `compress` wrote
+decodes under the limits it was written with (the engine's decoder promises that), so
+give `expand --rendering` the same `--max-input-bytes` and `--max-depth`, or larger
+ones. At the defaults, a rendering whose JSON is longer than the number below or nests
+deeper than 512 is refused with exit `3`, whatever it was written under.
+At the defaults the number for size is **16 777 218** bytes, the
 ceiling plus the two brackets a JSON Lines input's records array adds. It refuses
 rebuilt JSON longer than that, and a passthrough text — one with no sentinel line, or
 the body after a legacy `⟦tkfd:v1:raw⟧` line — longer than that on its own length,
@@ -575,7 +600,8 @@ before parsing it, so a JSON Lines text whose blank lines would drop out of a sh
 records array is refused too. A passthrough JSON Lines text within it is then held to
 the limit on the array it rebuilds as well, which can be up to two bytes longer than
 the text. Nesting is refused deeper than 512 levels, or 513 for a records array,
-whose records are each held to 512. Every refusal exits `3` and emits nothing.
+whose records are each held to 512; under `--max-depth N`, deeper than `N` or `N + 1`.
+Every refusal exits `3` and emits nothing.
 Measured 2026-11-29 on a debug build of the working tree on top of commit `84200d8`,
 macOS arm64: a passthrough rendering of 16 777 218 bytes comes back whole and one of
 16 777 219 is refused ("passthrough body is 16777219 bytes, over the 16777218-byte
@@ -662,7 +688,8 @@ writes at v0.0.2 is a passthrough blob: the header above followed by the origina
 bytes verbatim — not encrypted, not encoded, not obfuscated. An archive is exactly
 as sensitive as the input it came from, so choose its path with the same care you
 would choose one for the input itself. It is not smaller than the input either: it
-is the input plus a header of 43 to 46 bytes, so `--archive` puts the input's own
+is the input plus a header of 43 to 46 bytes (47 for an original of 2^28 bytes or
+more, which needs a raised `--max-input-bytes`), so `--archive` puts the input's own
 size on disk once more rather than saving anything there. The saving is in tokens,
 on stdout. On Unix a new archive is readable by its owner only (mode `0600`), and an
 existing file keeps its mode. `0.0.1` leaves the mode of a new
@@ -716,10 +743,11 @@ outcome of the pass:
   checksum. Forty-three is a floor, not a size: the length in the table above is a
   ULEB128, so the header gains a byte for every 7 bits the original grows — 43 bytes
   while the original is under 128, 44 under 16 384, 45 under 2 097 152, and 46 from
-  there up to this binary's 16 MiB input ceiling, which is where the ladder ends. The
+  there up to the default 16 MiB input ceiling, which is where the ladder ends unless
+  `--max-input-bytes` raises it: 46 up to 268 435 455 bytes, and 47 from 2^28. The
   field can occupy ten bytes, but the tenth needs a declared length of 2^63, and no
-  input to this binary produces one: an embedder who raises the engine's
-  `max_input_bytes` stops at 47, because the parser refuses anything past `u32::MAX`.
+  input to this binary produces one: the flag, like the engine's `max_input_bytes`,
+  stops at 47, because the parser refuses anything past `u32::MAX`.
   An embedder who builds a header through `Header::new` instead passes that length
   directly and can write any width up to 52, which `expand` refuses at the length
   field. Subtracting the input size from

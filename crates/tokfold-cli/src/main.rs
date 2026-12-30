@@ -436,7 +436,7 @@ fn cmd_compress(args: &CompressArgs) -> Result<ExitCode> {
     ensure_archive_is_not_the_input(args.input.as_deref(), args.archive.as_deref())?;
 
     let input = read_source(args.input.as_deref())?;
-    let compressor = Compressor::new(config_for(args.profile));
+    let compressor = Compressor::new(tuned_config(args.profile, args.limits, args.min_saving_bps));
 
     match compressor.compress(&input) {
         Ok(artifact) => {
@@ -1364,7 +1364,14 @@ fn cmd_expand(args: &ExpandArgs) -> Result<ExitCode> {
         return Ok(ExitCode::from(EXIT_CORRUPT));
     }
 
-    let compressor = Compressor::new(Config::default());
+    // The limits reach only the rendering decoder: `decompress` applies none, so an
+    // archive written under any `--max-input-bytes` expands without the flag, and clap
+    // refuses the two flags without `--rendering`.
+    let limits = LimitArgs {
+        max_input_bytes: args.max_input_bytes,
+        max_depth: args.max_depth,
+    };
+    let compressor = Compressor::new(limits.apply(Config::builder()).build());
 
     if args.rendering {
         return expand_rendering(&compressor, &archive, &source);
@@ -1416,7 +1423,7 @@ fn cmd_stats(args: &StatsArgs) -> Result<ExitCode> {
     let counter = exact_tokenizer(args.tokenizer)?;
     ensure_output_is_not_the_input(args.input.as_deref())?;
     let input = read_source(args.input.as_deref())?;
-    let compressor = Compressor::new(config_for(args.profile));
+    let compressor = Compressor::new(tuned_config(args.profile, args.limits, args.min_saving_bps));
 
     match compressor.compress(&input) {
         Ok(artifact) => {
@@ -1556,9 +1563,24 @@ fn push_flag<T: ValueEnum>(command: &mut String, flag: &str, value: &T) {
 }
 
 /// Build a [`Config`] from the shared profile flag; all other knobs stay at their
-/// defaults (16 MiB input ceiling, depth 512, heuristic estimator).
+/// defaults (16 MiB input ceiling, depth 512, heuristic estimator, and the margin that
+/// estimator declares, which is 0). `bench` builds its compressors here: it takes none
+/// of the limit flags.
 fn config_for(profile: ProfileArg) -> Config {
-    Config::builder().profile(profile.into()).build()
+    tuned_config(profile, LimitArgs::default(), None)
+}
+
+/// Build a [`Config`] from the profile, the limit flags and `--min-saving-bps`.
+///
+/// A flag that was not given leaves its setter uncalled, so a run without any of them
+/// builds the configuration [`config_for`] builds, and the margin stays the one the
+/// estimator declares rather than an explicit `0`.
+fn tuned_config(profile: ProfileArg, limits: LimitArgs, min_saving_bps: Option<u32>) -> Config {
+    let mut builder = limits.apply(Config::builder().profile(profile.into()));
+    if let Some(bps) = min_saving_bps {
+        builder = builder.min_saving_bps(bps);
+    }
+    builder.build()
 }
 
 /// Read the whole input from `path`, or from standard input when `path` is `None`.
@@ -1906,9 +1928,10 @@ fn format_exact_counts(exact: &ExactCounts) -> Result<String> {
 /// then one `candidate:` row per encoder the profile offered, in the order they were
 /// tried, or one `candidates: none offered` row when the profile offered none (a JSON
 /// Lines input under `conservative`). The estimates are the heuristic's, the one the
-/// pass was priced with, whatever `--tokenizer` names. The margin is always `0 bps`
-/// here — [`config_for`] sets none and the heuristic declares none — so a row that reads
-/// `under the margin` was refused by the heuristic's framing or re-encoding margin.
+/// pass was priced with, whatever `--tokenizer` names. The margin is `0 bps` unless
+/// `--min-saving-bps` sets one — the heuristic declares none — so without that flag a
+/// row that reads `under the margin` was refused by the heuristic's framing or
+/// re-encoding margin.
 fn format_candidates(stats: &Stats) -> Result<String> {
     let mut out = String::new();
     let w = STATS_LABEL_WIDTH;
@@ -2327,7 +2350,8 @@ struct CompressArgs {
     /// interrupted write there loses what the file held.
     ///
     /// What lands there is not a protective wrapper. An archive is a header of 43 to
-    /// 46 bytes followed by the original bytes verbatim -- not encrypted, not
+    /// 46 bytes (47 for an original of 2^28 bytes or more, which needs a raised
+    /// --max-input-bytes) followed by the original bytes verbatim -- not encrypted, not
     /// encoded, not obfuscated -- so it is exactly as sensitive as the input it came
     /// from, and larger than it by exactly that header: the saving is in tokens, on
     /// stdout, never on disk. Choose its path with the care you would give the
@@ -2339,6 +2363,90 @@ struct CompressArgs {
     /// Which encoders may compete for the rendering.
     #[arg(long, value_enum, default_value = "balanced")]
     profile: ProfileArg,
+
+    #[command(flatten)]
+    limits: LimitArgs,
+
+    /// The smallest estimated token saving a rendering must show to be kept, in basis
+    /// points of the input's estimate: 0 to 10000, where 100 is 1%.
+    ///
+    /// Without the flag the margin is the one the heuristic declares, 0: any strict
+    /// win is kept. The heuristic's framing and re-encoding margins apply either way.
+    /// A candidate under the margin is not kept, and when none clears it the pass
+    /// falls back to passthrough. 10000 asks for a rendering estimated at zero tokens, which no
+    /// rendering with a sentinel line reaches, so every input passes through. The
+    /// archive is the same whatever the margin.
+    #[arg(long, value_name = "BPS", value_parser = min_saving_bps_parser(), allow_negative_numbers = true)]
+    min_saving_bps: Option<u32>,
+}
+
+/// The engine limits `compress` and `stats` take, both unset by default.
+///
+/// `expand` has its own two fields, because there they apply only with `--rendering`
+/// and clap's `requires` belongs to one argument, not to a flattened struct.
+#[derive(Debug, Clone, Copy, Default, Args)]
+struct LimitArgs {
+    /// The largest input the engine accepts, in bytes: 1 to 4294967295. Default
+    /// 16777216 (16 MiB).
+    ///
+    /// The engine refuses a longer input as it refuses any input it cannot read:
+    /// `compress` passes it through unchanged and `stats` exits 2. The input is read
+    /// into memory whole before the limit applies, so the flag bounds what the engine
+    /// works on, not what is read. An archive written under a raised limit expands
+    /// with plain `expand`; its rendering decodes with `expand --rendering` given the
+    /// same --max-input-bytes, and can be refused without it. 0 is refused, not read as
+    /// no limit.
+    #[arg(long, value_name = "BYTES", value_parser = limit_parser(), allow_negative_numbers = true)]
+    max_input_bytes: Option<u32>,
+
+    /// The deepest nesting the engine accepts, in levels of objects and arrays: 1 to
+    /// 4294967295. Default 512.
+    ///
+    /// Deeper input is refused like a longer one. The parser and the decoder keep
+    /// their own stack, so deeper input costs heap memory, not call stack. A rendering
+    /// of input nested deeper than 512 is refused by `expand --rendering` unless its
+    /// --max-depth is at least that deep. 0 is refused, not read as no limit.
+    #[arg(long, value_name = "LEVELS", value_parser = limit_parser(), allow_negative_numbers = true)]
+    max_depth: Option<u32>,
+}
+
+impl LimitArgs {
+    /// Set each limit that was given on `builder`, and leave the others at the
+    /// builder's defaults.
+    fn apply(self, mut builder: tokfold_core::ConfigBuilder) -> tokfold_core::ConfigBuilder {
+        if let Some(bytes) = self.max_input_bytes {
+            builder = builder.max_input_bytes(widen(bytes));
+        }
+        if let Some(levels) = self.max_depth {
+            builder = builder.max_depth(widen(levels));
+        }
+        builder
+    }
+}
+
+/// A `u32` limit as the `usize` the engine takes. Lossless on every target with
+/// pointers of 32 bits or more; on a narrower one it saturates.
+fn widen(value: u32) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
+}
+
+/// The values `--max-input-bytes` and `--max-depth` take: 1 to `u32::MAX`.
+///
+/// The top is the parser's: its offsets are `u32`, so it refuses an input longer
+/// than `u32::MAX` bytes whatever the limit says, and no input that fits nests deeper
+/// than it is long. The range is spelled out rather than left open, so that a value
+/// above it is refused with the range (`… is not in 1..=4294967295`) and not with the
+/// text of a failed integer conversion. 0 is refused because many tools read it as
+/// "no limit", and here it would refuse every input.
+fn limit_parser() -> clap::builder::RangedI64ValueParser<u32> {
+    clap::value_parser!(u32).range(1..=i64::from(u32::MAX))
+}
+
+/// The values `--min-saving-bps` takes: 0 to 10 000. The engine clamps a larger value
+/// to 10 000; the command line refuses it instead, so that what was asked for is
+/// what `stats` reports as the margin.
+fn min_saving_bps_parser() -> clap::builder::RangedI64ValueParser<u32> {
+    clap::value_parser!(u32).range(0..=10_000)
 }
 
 /// Arguments for `expand`.
@@ -2352,6 +2460,24 @@ struct ExpandArgs {
     /// semantically equal to the compressed input, not its exact bytes.
     #[arg(long)]
     rendering: bool,
+
+    /// With --rendering: the input limit the rendering is decoded under, in bytes: 1
+    /// to 4294967295. Default 16777216 (16 MiB). The decoded JSON may be 2 bytes
+    /// longer, the brackets of a JSON Lines records array.
+    ///
+    /// A rendering `compress` wrote under a raised --max-input-bytes decodes under the
+    /// same value here. An archive needs none: it expands at any size, so the flag is
+    /// refused without --rendering.
+    #[arg(long, value_name = "BYTES", value_parser = limit_parser(), allow_negative_numbers = true, requires = "rendering")]
+    max_input_bytes: Option<u32>,
+
+    /// With --rendering: the deepest nesting the decoded JSON may have, in levels, one
+    /// more for a JSON Lines records array: 1 to 4294967295. Default 512.
+    ///
+    /// A rendering `compress` wrote under a raised --max-depth decodes under the same
+    /// value here. Refused without --rendering, like --max-input-bytes.
+    #[arg(long, value_name = "LEVELS", value_parser = limit_parser(), allow_negative_numbers = true, requires = "rendering")]
+    max_depth: Option<u32>,
 }
 
 /// Arguments for `stats`.
@@ -2384,7 +2510,8 @@ struct StatsArgs {
     /// Also list every encoder the profile offered and what became of it: declined
     /// (it does not apply to this input), not a win (refused by the do-no-harm gate:
     /// estimated at least as many tokens as the input), under the margin (refused too:
-    /// estimated less than 3 tokens below the input, or a table, grid or value dictionary
+    /// estimated less than 3 tokens below the input, or by less than --min-saving-bps
+    /// of it, or a table, grid or value dictionary
     /// not estimated at least 3 tokens plus 2% below the minified text), lost (cleared the gate; another
     /// was preferred, with a lower estimate or an equal one and fewer bytes) or won, with
     /// its estimate and byte length.
@@ -2394,6 +2521,18 @@ struct StatsArgs {
     /// applied, and one `candidate:` row per encoder; --json adds a `candidates` array.
     #[arg(long)]
     explain: bool,
+
+    #[command(flatten)]
+    limits: LimitArgs,
+
+    /// The smallest estimated token saving a rendering must show to be kept, in basis
+    /// points of the input's estimate: 0 to 10000, where 100 is 1%.
+    ///
+    /// As for `compress`: without the flag the margin is the heuristic's, 0. The
+    /// margin is a share of the heuristic estimate, whatever --tokenizer names, and
+    /// it is the `min saving` row of --explain and the minSavingBps key of --json.
+    #[arg(long, value_name = "BPS", value_parser = min_saving_bps_parser(), allow_negative_numbers = true)]
+    min_saving_bps: Option<u32>,
 }
 
 /// The tokenizer `stats --tokenizer` and `bench --tokenizer` count with, and the one
