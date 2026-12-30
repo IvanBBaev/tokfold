@@ -133,6 +133,9 @@ function main() {
     if (expected === null || typeof expected !== "object" || Array.isArray(expected)) {
       fail(`invalid expected results in ${opts.expected}: expected a JSON object`);
     }
+    for (const [field, rows] of [["corpus.documents", expected.corpus?.documents], ["results", expected.results]]) {
+      if (!Array.isArray(rows)) fail(`invalid expected results in ${opts.expected}: ${field} must be an array`);
+    }
   }
 
   const docs = buildCorpus();

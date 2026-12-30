@@ -76,6 +76,13 @@ test("a difference names the document and profile", () => {
   assert.equal(differences(row(1), { results: [] }).length, 1);
 });
 
+test("comparison distinguishes arrays from objects with the same keys and values", () => {
+  const rows = [{ document: "d", profile: "p", tokensAfter: 7 }];
+  const object = { ...rows };
+  assert.deepEqual(differences({ results: object }, { results: rows }), ["results: expected an object, got an array"]);
+  assert.deepEqual(differences({ results: rows }, { results: object }), ["results: expected an array, got an object"]);
+});
+
 test("two runs write the same bytes, with losses and declined inputs shown", (t) => {
   const [a, b] = [tmp(t), tmp(t)];
   const r = bench(a);
@@ -107,6 +114,24 @@ test("--check rejects non-object baselines before writing any benchmark output",
     const r = bench(dir, ["--check"]);
     assert.equal(r.status, 2, `baseline ${json}: ${r.stderr}`);
     assert.match(r.stderr, /expected\.json: expected a JSON object/);
+    assert.equal(r.stdout, "");
+    assert.deepEqual(fs.readdirSync(dir), ["expected.json"]);
+    assert.equal(fs.readFileSync(file, "utf8"), json);
+  }
+});
+
+test("--check rejects a document or result list converted to an object before measuring", (t) => {
+  for (const [field, baseline] of [
+    ["corpus.documents", { ...EXPECTED, corpus: { ...EXPECTED.corpus, documents: { ...EXPECTED.corpus.documents } } }],
+    ["results", { ...EXPECTED, results: { ...EXPECTED.results } }],
+  ]) {
+    const dir = tmp(t);
+    const file = path.join(dir, "expected.json");
+    const json = JSON.stringify(baseline);
+    fs.writeFileSync(file, json);
+    const r = bench(dir, ["--check"], "broken");
+    assert.equal(r.status, 2, r.stderr);
+    assert.ok(r.stderr.includes(`${file}: ${field} must be an array`), r.stderr);
     assert.equal(r.stdout, "");
     assert.deepEqual(fs.readdirSync(dir), ["expected.json"]);
     assert.equal(fs.readFileSync(file, "utf8"), json);

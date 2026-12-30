@@ -163,6 +163,9 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The ratio benchmark now requires arrays for `corpus.documents` and `results`
+  in the `--check` baseline. Objects with matching numeric keys and values could
+  previously pass the comparison.
 - The ratio benchmark now refuses to overwrite its `--check` baseline with a
   report, results or corpus file, even through a symbolic link or hard link.
 - The ratio benchmark now requires a JSON object for `--check`. A baseline of

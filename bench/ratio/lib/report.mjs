@@ -24,6 +24,10 @@ export function differences(expected, actual, at = "") {
   if (Object.is(expected, actual)) return [];
   const isObject = (x) => x !== null && typeof x === "object";
   if (!isObject(expected) || !isObject(actual)) return [`${at}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`];
+  // An object with numeric keys can have exactly the same enumerable keys as an array.
+  if (Array.isArray(expected) !== Array.isArray(actual)) {
+    return [`${at}: ${Array.isArray(expected) ? "expected an array, got an object" : "expected an object, got an array"}`];
+  }
   // Name a result row by its document and profile, not by its index.
   const name = (x, k) => (x[k]?.document ? `${x[k].document}/${x[k].profile}` : k);
   const keys = new Set([...Object.keys(expected), ...Object.keys(actual)]);
