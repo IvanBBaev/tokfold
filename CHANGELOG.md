@@ -74,6 +74,8 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The cost benchmark rejects invalid counters and nonpositive costs after startup
+  subtraction. A negative growth ratio could previously pass `--check`.
 - The cost benchmark now rejects an archive expansion that changes the input bytes,
   even on a repetition that would not contribute the selected instruction count or
   latency. Expanding a rendering still permits differences in presentation.

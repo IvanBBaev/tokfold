@@ -32,7 +32,7 @@ macOS uses /usr/bin/time -l; Linux needs valgrind. Other systems are not support
   -h, --help          this text
 
 Exit codes: 0 done, and with --check no growth past the limit; 1 --check found one;
-2 usage error, no counter, or a tokfold run that failed.`;
+2 usage error, missing or invalid measurement, or a tokfold run that failed.`;
 
 function fail(msg) {
   process.stderr.write(`cost: ${msg}\n`);
@@ -93,7 +93,7 @@ function main() {
     for (let i = 0; i < counter.runs; i++) {
       const r = run(counter.cmd, [...counter.args, bin, ...args], input);
       const instructions = parseCount(r.stderr.toString());
-      if (instructions === null) fail(`${counter.cmd} reported no instruction count: ${r.stderr.toString().trim()}`);
+      if (instructions === null) fail(`${counter.cmd} reported no valid instruction count: ${r.stderr.toString().trim()}`);
       // measureAll checks the winning sample against the input. Reject a bad
       // non-winning sample too, even when a faster trial restored every byte.
       if (best && args[0] === "expand" && args.length === 1 && !best.stdout.equals(r.stdout)) {

@@ -49,8 +49,11 @@ export function buildDocuments(bytes, seed = SEED) {
 
 /** The instruction count in what `/usr/bin/time -l` or cachegrind wrote, or null. */
 export function parseCount(stderr) {
-  const m = /^\s*(\d+)\s+instructions retired\s*$/m.exec(stderr) ?? /\bI\s+refs:\s+([\d,]+)/.exec(stderr);
-  return m ? Number(m[1].replaceAll(",", "")) : null;
+  const m = /^[ \t]*(\d+)[ \t]+instructions retired[ \t]*$/m.exec(stderr)
+    ?? /\bI[ \t]+refs:[ \t]+(\d+|\d{1,3}(?:,\d{3})+)[ \t]*$/m.exec(stderr);
+  if (!m) return null;
+  const count = Number(m[1].replaceAll(",", ""));
+  return Number.isSafeInteger(count) && count > 0 ? count : null;
 }
 
 // Only an archive promises exact recovery. A rendering can legitimately drop
@@ -73,9 +76,15 @@ export function measureAll(count, archive) {
   for (const [size, docs] of [["small", buildDocuments(SMALL)], ["large", buildDocuments(LARGE)]]) {
     for (const { id, text } of docs) {
       const note = (operation, bytes, instructions) => {
+        // A nonpositive net cost can make growth negative, or even look flat
+        // when both sizes are below startup. Neither is a valid measurement.
+        const net = instructions - startup;
+        if (!Number.isFinite(net) || net <= 0) {
+          throw new Error(`${id}, ${operation} (${size}): expected a positive instruction count after subtracting startup`);
+        }
         const key = `${id} ${operation}`;
         const row = cost.get(key) ?? { document: id, operation };
-        row[size] = { bytes, instructions, perByte: (instructions - startup) / bytes };
+        row[size] = { bytes, instructions, perByte: net / bytes };
         cost.set(key, row);
       };
       // Per byte of the JSON document for every operation, so the rows compare.

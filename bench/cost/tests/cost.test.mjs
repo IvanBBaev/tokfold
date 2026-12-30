@@ -33,6 +33,28 @@ test("counts are read from both counters, and anything else is no count", () => 
   assert.equal(parseCount("sh: valgrind: not found\n"), null);
 });
 
+test("a broken counter cannot contribute a partial or rounded instruction count", () => {
+  for (const invalid of ["0", ",", "1,23", "1,234,", "1.25", "9e6", "1000 bytes", "9007199254740993"]) {
+    assert.equal(parseCount(`==17== I refs: ${invalid}\n`), null, invalid);
+  }
+  assert.equal(parseCount("0 instructions retired\n"), null);
+  assert.equal(parseCount("==17== I refs: 1,234,567\r\n"), 1234567);
+  assert.equal(parseCount("==17== I refs: 1234567\n"), 1234567);
+});
+
+test("the cost check cannot pass on zero or negative startup-adjusted samples", () => {
+  // A negative denominator used to hide a large increase, and a zero numerator
+  // made the larger run appear free.
+  assert.throws(
+    () => measured((bytes) => (bytes < LARGE / 2 ? -1 : bytes)),
+    /uniform, compress balanced \(small\): expected a positive instruction count/,
+  );
+  assert.throws(
+    () => measured((bytes) => (bytes < LARGE / 2 ? bytes : 0)),
+    /uniform, compress balanced \(large\): expected a positive instruction count/,
+  );
+});
+
 test("a proportional cost passes and startup is not part of it", () => {
   const { rows } = measured((bytes) => 500 * bytes);
   assert.equal(rows.length, 30);

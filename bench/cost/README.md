@@ -19,6 +19,10 @@ It needs Node 18.3 or later and, except with `--latency`, an instruction counter
 systems. CI's `bench-tools` job runs the `--check` form on Linux on every push and pull
 request.
 
+An unreadable, zero or imprecise instruction count makes the command exit 2. The same
+applies when subtracting startup leaves zero or fewer instructions for an operation.
+In both cases the benchmark stops before printing a growth comparison.
+
 ## Results
 
 Instructions per byte of the JSON document, startup subtracted. Default-feature release
