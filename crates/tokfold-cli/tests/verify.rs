@@ -411,7 +411,8 @@ fn what_cannot_be_compared_exits_2_or_3() {
 
 /// The rendering arrives on a pipe, and a file named twice is read once: a second read
 /// of a pipe would find it empty, and a passthrough rendering of one document is that
-/// document.
+/// document. Windows has no `/dev/stdin`.
+#[cfg(unix)]
 #[test]
 fn standard_input_is_read_when_named_and_once_when_named_twice() {
     let original = file("stdin.json", TABLE.as_bytes());
@@ -427,11 +428,21 @@ fn standard_input_is_read_when_named_and_once_when_named_twice() {
         0,
         &equal_line(stdin, stdin),
     );
+}
+
+/// One regular file named twice equals itself, on every platform.
+#[test]
+fn a_file_named_twice_equals_itself() {
+    let original = file("twice.json", TABLE.as_bytes());
     assert_answer(
         &verify(&original, &original),
         0,
         &equal_line(&original, &original),
     );
+}
+
+#[test]
+fn the_help_states_its_input_and_its_exit_codes() {
     let help = tokfold(&["verify", "--help"], b"");
     assert_eq!(help.status.code(), Some(0), "{help:?}");
     let help = String::from_utf8_lossy(&help.stdout);
