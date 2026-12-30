@@ -123,6 +123,11 @@ newer still (under *Unreleased* in the changelog).
 - `tokfold verify <ORIGINAL> <RENDERING>` reads the two files you name and writes no
   file. It prints one line, `equal` or `different` and the two paths as you typed them,
   and nothing of either file. See *What the CLI reads*.
+- `tokfold expand --rendering --tool-use-id ID` reads a Claude Code transcript, which
+  holds your conversation, from `--input` or standard input, and writes no file. On
+  standard output it prints the JSON that the rendering in one tool result describes, so
+  the values of that result reach it, and nothing else of the transcript. See *What the
+  CLI reads*.
 - A redirect is the other way your data reaches disk: `tokfold expand > restored.json`
   writes your original bytes into `restored.json` verbatim. tokfold never names that
   file and never sets its mode; your shell does both.
@@ -154,10 +159,10 @@ newer still (under *Unreleased* in the changelog).
   workspace uses `std::net`, `TcpStream`, `UdpSocket` or `std::process::Command`.
   Process spawning lives entirely in the test targets, and it is more than "the
   binary under test": the source files with a `Command::new` are `cli.rs`,
-  `doctor.rs`, `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`, `report.rs` and `verify.rs` in
+  `doctor.rs`, `expand_transcript.rs`, `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`, `report.rs` and `verify.rs` in
   `crates/tokfold-cli/tests` (`grep -rn
   'Command::new' crates --include='*.rs'`). `tokfold doctor` in particular does not run
-  the `tokfold` it finds on `PATH`. `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`
+  the `tokfold` it finds on `PATH`. `expand_transcript.rs`, `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`
   and `verify.rs` start the
   binary under test alone, `report.rs` and `doctor.rs` that and `mkfifo`, and `cli.rs` starts four programs — the
   binary under test
@@ -401,7 +406,8 @@ newer still (under *Unreleased* in the changelog).
 ### What the CLI reads
 
 - The input, from `--input <path>` or standard input (`read_source` in
-  `crates/tokfold-cli/src/main.rs`). It reads the whole input into memory.
+  `crates/tokfold-cli/src/main.rs`). It reads the whole input into memory, except the
+  transcript `expand --tool-use-id` reads a line at a time (below).
 - When `--archive` is given, the CLI inspects the named path's metadata on every pass,
   to decide whether that path is the same file as the input or the output
   (`ensure_archive_is_not_the_input` and `ensure_output_is_not_the_input` in `main.rs`).
@@ -561,11 +567,31 @@ newer still (under *Unreleased* in the changelog).
   up to 40 characters of an unknown tag, up to 32 bytes of a reference that names no
   legend entry (`DecodeError` in `crates/tokfold-core/src/error.rs`). An `ORIGINAL` that
   is not JSON is reported by a byte offset and a fixed reason.
+- **`expand --rendering --tool-use-id` reads a transcript** (`rendering` and `open` in
+  `crates/tokfold-cli/src/transcript.rs`). It is the input of `expand`, from `--input` or
+  standard input: a symlink is followed, a directory is refused, a regular file is read
+  up to the length it had when it was opened, and a FIFO or a pipe to its end, so a FIFO
+  with no writer blocks it as it blocks `--input`. It is read a line at a time. Memory
+  holds one line and its parse at a time, the `content` of the first `tool_result` block
+  with that id (every block of it, an image included) until the transcript is read,
+  then a copy of the rendering and the JSON it decodes to, until exit. Every line that
+  parses is searched; nothing else of it is kept.
+  What reaches standard output is that decoded JSON alone: the values of the tool's
+  result, exactly as sensitive as the result. On standard error a refusal names the
+  source as `--input` was typed, the id as typed, line numbers and block positions; a
+  line that does not parse is reported by the JSON parser's byte offset and fixed
+  reason, and a rendering that does not decode by the decoder's message that `expand
+  --rendering` prints, which can quote a piece of it (above). No other text from the
+  transcript is printed. On Unix a standard output that is the transcript is refused
+  before it is read, exit `2`, as for any `--input`
+  (`standard_output_redirected_into_the_transcript_is_refused` in
+  `crates/tokfold-cli/tests/expand_transcript.rs`).
 
 ### What the CLI writes
 
 - **Standard output:** the rendering (`compress`), the restored original (`expand`), or with `--rendering` the JSON a
-  rendering describes, every value in it as the input wrote it,
+  rendering describes (with `--tool-use-id`, the rendering in one result of a
+  transcript), every value in it as the input wrote it,
   the measurement report (`stats`), the JSON-RPC replies (`mcp`), the hook's reply or
   its settings fragment (`hook`; under `--dry-run` it writes no reply), the transcript
   or saved-results report (`bench`), the log report (`report`), the header report
@@ -750,7 +776,7 @@ newer still (under *Unreleased* in the changelog).
   places: `std::env::temp_dir`, in the `#[cfg(test)]` module `archive_identity_tests`
   in `crates/tokfold-cli/src/main.rs`, and `env!("CARGO_TARGET_TMPDIR")` — a
   directory under `target/`, not the system one — in `cli.rs`, `doctor.rs`,
-  `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`, `report.rs` and `verify.rs` in `crates/tokfold-cli/tests`. Neither is compiled into a released binary: one
+  `expand_transcript.rs`, `hook_dry_run.rs`, `inspect.rs`, `json_keys.rs`, `limits.rs`, `report.rs` and `verify.rs` in `crates/tokfold-cli/tests`. Neither is compiled into a released binary: one
   is behind `#[cfg(test)]`, the other is in a `tests/` target. Two more writers
   arrive with the dev-dependency graph, so "only in tests, in two places" would
   understate it: `proptest 1.11.0` and `rusty-fork 0.3.1` pull in `tempfile 3.27.0`

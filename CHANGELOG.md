@@ -14,6 +14,22 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Added
 
+- **`tokfold expand --rendering --tool-use-id ID`: a replaced result, read back from the
+  transcript.** The hook keeps no archive, so the way back from a result it replaced
+  was to cut the rendering out of the session's transcript by hand. With
+  `--tool-use-id`, `expand --rendering` reads a Claude Code transcript from `--input` or
+  standard input, a line at a time, finds the `tool_result` block with that
+  `tool_use_id` in the `message.content` of a `user` record (what the model was sent;
+  `toolUseResult` is not read), and prints exactly what `expand --rendering` prints for
+  its rendering: JSON equal to the original result as a value tree, not its bytes. It
+  refuses rather than guess, exit `2` and nothing on standard output, when no result
+  has the id, when copies of it differ, when a line that does not parse holds the id,
+  when no text of the result opens as a rendering (a result the hook left alone is not
+  passed through as if decoded), and when several text blocks are renderings and
+  `--block N` does not choose one by its position in the content array. A rendering
+  that does not decode exits `3`. `--max-input-bytes` and `--max-depth` bound the
+  rendering's decode, not the transcript. The exit codes on the root, `compress`,
+  `expand` and `stats` help screens now list that refusal under `2`.
 - **`tokfold verify <ORIGINAL> <RENDERING>`: does a rendering give its original back?**
   It decodes `RENDERING` as `expand --rendering` does and compares the JSON it describes
   with `ORIGINAL` by `tokfold_core::value_tree_eq`. Exit `0` equal, `4` different (not

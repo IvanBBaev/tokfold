@@ -335,6 +335,20 @@ original is compared as the array of its records. Like `report`, it is under
 tokfold compress -i result.json | tokfold verify result.json /dev/stdin
 ```
 
+`tokfold expand --rendering --tool-use-id <ID>` reads a Claude Code transcript from
+`--input` or standard input, finds the result of the tool call `<ID>`, and prints what
+`expand --rendering` prints for the rendering `tokfold hook` left there. The hook keeps
+no archive, so this is the way back from a replaced result, and it is reversible as a
+value tree, not byte for byte. It refuses rather than guess, exit `2` with nothing
+printed: when no result has that id, when copies of it differ, when a line that does not
+parse holds the id, when the result holds no rendering, and when several of its blocks do
+and `--block N` does not choose one. It is under
+*Unreleased* and needs a build from this repository.
+
+```sh
+tokfold expand --rendering --tool-use-id toolu_01AbC -i ~/.claude/projects/<project>/<session>.jsonl
+```
+
 ### `tokfold hook` — a Claude Code `PostToolUse` hook
 
 It reads one hook event on standard input. An MCP tool's result reaches a hook as an
@@ -359,7 +373,8 @@ read. The tool call itself is not at stake either way: Claude Code's hooks refer
 run, and that the standard error of a hook that exits `2` is shown to the model.
 Both were seen in a real session of
 Claude Code 2.1.355 on 2026-12-23. It writes no
-recovery archive: what it replaces is what the model is shown.
+recovery archive: what it replaces is what the model is shown. The session's transcript
+keeps that rendering, and `expand --rendering --tool-use-id` reads it back from there.
 
 "Cheaper" is what `--tokenizer` says. Under `heuristic`, the default, the rendering
 must be shorter in bytes, so a replacement can cost more tokens than the result it

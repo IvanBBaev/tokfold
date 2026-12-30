@@ -512,7 +512,7 @@ fn result_texts(block: &Value) -> Vec<&str> {
 }
 
 /// The `tool_use_id` of a `tool_result` block, unless it is empty.
-fn result_id(block: &Value) -> Option<&str> {
+pub fn result_id(block: &Value) -> Option<&str> {
     block
         .get("tool_use_id")
         .and_then(Value::as_str)
@@ -833,7 +833,7 @@ fn judge(
 
 /// How a rendering opens, with the space that ends its sentinel: the `#tkfd1` sentinel,
 /// and the frame version 0.0.1 wrote.
-const RENDERING_OPENS: [&[u8]; 2] = [b"#tkfd1 ", "\u{27E6}tkfd:v1:".as_bytes()];
+pub const RENDERING_OPENS: [&[u8]; 2] = [b"#tkfd1 ", "\u{27E6}tkfd:v1:".as_bytes()];
 
 /// The tokens of the JSON `text` decodes to, or `None` when `text` is not a rendering:
 /// it does not open as one, or [`tokfold_core::decode()`] returns an error for it. The

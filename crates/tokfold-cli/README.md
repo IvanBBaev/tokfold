@@ -87,6 +87,32 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   always comes back as itself, a JSON Lines text only when the records array it
   rebuilds fits the 16 777 218-byte limit (see
   [the size ceiling](#the-size-ceiling-is-16-mib-and-reaching-it-is-quiet)).
+  `tokfold expand --rendering --tool-use-id ID` reads a Claude Code transcript instead,
+  from `--input` or standard input, finds the result of the tool call `ID`, and prints
+  exactly what `expand --rendering` prints for the rendering `tokfold hook` left there,
+  under the same `--max-input-bytes` and `--max-depth`. The hook keeps no archive, so this
+  is its way back, and it is reversible as a value tree, not byte for byte: the JSON
+  printed equals the result the tool returned as a value tree, while its whitespace and
+  the spelling of its string escapes can differ, and a JSON Lines result comes back as
+  the array of its records. The
+  result is the `tool_result` block with that `tool_use_id` in the `message.content` of a
+  record whose `type` is `user`, as `bench` reads one: what the model was sent. The
+  record's `toolUseResult` is not read, and what Claude Code writes there for a result a
+  hook replaced has not been measured. A sidechain record is read like any other; a
+  subagent's results are in a file of its own (`<session>/subagents/agent-<id>.jsonl`
+  in the layout seen on 2026-12-30). The
+  transcript is read a line at a time, a regular file up to the length it had when it
+  was opened, and `--max-input-bytes` and `--max-depth` bound the rendering's decode,
+  not the transcript. It refuses rather than guess, exit `2` with nothing on standard
+  output: when no result has the id; when two copies of it differ (equal copies, as when
+  one result is written twice, are one result); when a line that does not parse holds
+  the id as typed, since it may be a copy (a line that does not parse and does not hold
+  it is skipped); when no text of the result opens with the `#tkfd1` sentinel or the
+  0.0.1 frame, so neither a result the hook left alone nor a text with anything before
+  its rendering is passed off as decoded; and when more than one text block of the
+  result is a rendering. `--block N` then decodes the block at position `N` of the
+  result's content array, counted from 0. A text that opens as a rendering and does not
+  decode exits `3`, as through `expand --rendering`.
 - `tokfold inspect <ARCHIVE>` — prints the header of a recovery archive without
   expanding it: each field with its byte offset, its bytes in hexadecimal and its value,
   then every fault it finds, with the field it is in and why, and last the message
@@ -366,8 +392,9 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   checks that a rendering gives back the original's values; it is not a security control,
   and says nothing of who wrote the rendering.
 
-Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
-compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
+Exit codes are normative: `0` success, `2` bad input (usage, I/O, an input the
+compressor rejects on `stats`, or a transcript `expand --tool-use-id` cannot take one
+rendering from), `3` a corrupt, empty, or otherwise unrecoverable
 archive on `expand`, a rendering `expand --rendering` or `verify` cannot decode, or an
 archive in whose header `inspect` finds a fault, `4` a `verify` whose two files differ.
 A downstream that closes the pipe early (`… | head`) is treated
@@ -620,7 +647,10 @@ before relying on a figure.
 
 The hook writes no recovery archive: what it replaces is what the model is shown.
 Claude Code's hooks documentation states that its telemetry still records the
-original output.
+original output. The session's transcript holds the rendering, and
+`tokfold expand --rendering --tool-use-id ID -i <transcript>` prints the JSON it
+describes, equal to the original result as a value tree (see `expand` under
+*Subcommands*).
 
 ## The size ceiling is 16 MiB, and reaching it is quiet
 

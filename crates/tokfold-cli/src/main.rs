@@ -23,7 +23,10 @@
 //!   rendering instead and emits the JSON it describes through
 //!   [`tokfold_core::decode`](fn@tokfold_core::decode) — semantically equal to the
 //!   compressed input, not necessarily its bytes — and a text it cannot decode exits
-//!   `3` the same way.
+//!   `3` the same way. With `--tool-use-id` as well it reads a Claude Code transcript,
+//!   finds the result of that tool call, and decodes the rendering `hook` left there as
+//!   it decodes the same text alone; a transcript from which it cannot take one rendering
+//!   exits `2`. See the `transcript` module.
 //! * `inspect` — print the header fields of a recovery archive without expanding it:
 //!   it reads the file's length and its header, at most 52 bytes and no payload byte,
 //!   checks what `expand` checks before the checksum, and exits `3` on a fault. It
@@ -60,8 +63,9 @@
 //!   whether the JSON it describes equals an original as a value tree. It reads the two
 //!   files it names and prints one line; see the `verify` module.
 //!
-//! Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
-//! compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
+//! Exit codes are normative: `0` success, `2` bad input (usage, I/O, an input the
+//! compressor rejects on `stats`, or a transcript `expand --tool-use-id` cannot take one
+//! rendering from), `3` a corrupt, empty, or otherwise unrecoverable
 //! archive on `expand`, a rendering `expand --rendering` or `verify` cannot decode, or
 //! an archive in whose header `inspect` finds a fault, `4` a `verify` whose two files
 //! differ. Those are the codes the process *chooses*: a process killed by a signal returns none of
@@ -96,9 +100,11 @@ mod hook;
 mod inspect;
 mod replace;
 mod report;
+mod transcript;
 mod verify;
 
-/// Bad usage, an I/O failure, or an input the compressor rejects on `stats`.
+/// Bad usage, an I/O failure, an input the compressor rejects on `stats`, or a transcript
+/// `expand --tool-use-id` cannot take one rendering from.
 const EXIT_BAD_INPUT: u8 = 2;
 
 /// A corrupt, empty, or otherwise unrecoverable archive handed to `expand`, or a
@@ -117,7 +123,8 @@ const STATS_LABEL_WIDTH: usize = 20;
 macro_rules! exit_codes {
     () => {
         "Exit codes: 0 success, including a `compress` whose input the engine rejects \
-         and forwards unchanged; 2 usage, I/O, or an input rejected by `stats`; 3 a \
+         and forwards unchanged; 2 usage, I/O, an input rejected by `stats`, or a \
+         transcript `expand --tool-use-id` cannot take one rendering from; 3 a \
          corrupt, empty, or otherwise unrecoverable archive on `expand`, or a \
          rendering `expand --rendering` cannot decode."
     };
@@ -1359,7 +1366,9 @@ fn read_head_at_start(mut file: &fs::File, head: &mut [u8]) -> io::Result<()> {
 }
 
 /// `expand`: reconstruct and emit the exact original bytes. Fail-closed — a
-/// `DecompressError` exits `3` and never emits best-effort bytes.
+/// `DecompressError` exits `3` and never emits best-effort bytes. With `--tool-use-id`
+/// the input is a transcript, and the rendering [`transcript::rendering`] finds in it
+/// goes to [`expand_rendering`] as a rendering read directly would.
 ///
 /// Every failure names where the archive came from. Without it, a script that
 /// expands many archives in a loop reports "cannot expand" with no way to tell which
@@ -1367,6 +1376,21 @@ fn read_head_at_start(mut file: &fs::File, head: &mut [u8]) -> io::Result<()> {
 /// at all.
 fn cmd_expand(args: &ExpandArgs) -> Result<ExitCode> {
     ensure_output_is_not_the_input(args.input.as_deref())?;
+    // The limits reach only the rendering decoder: `decompress` applies none, so an
+    // archive written under any `--max-input-bytes` expands without the flag, and clap
+    // refuses the two flags without `--rendering`. They do not bound a transcript either:
+    // `transcript::rendering` reads it a line at a time and is given neither.
+    let limits = LimitArgs {
+        max_input_bytes: args.max_input_bytes,
+        max_depth: args.max_depth,
+    };
+    let compressor = Compressor::new(limits.apply(Config::builder()).build());
+
+    if let Some(id) = args.tool_use_id.as_deref() {
+        let found = transcript::rendering(args.input.as_deref(), id, args.block)?;
+        return expand_rendering(&compressor, found.rendering.as_bytes(), &found.label);
+    }
+
     let source = source_label(args.input.as_deref());
     let archive = read_source(args.input.as_deref())?;
 
@@ -1387,15 +1411,6 @@ fn cmd_expand(args: &ExpandArgs) -> Result<ExitCode> {
         ));
         return Ok(ExitCode::from(EXIT_CORRUPT));
     }
-
-    // The limits reach only the rendering decoder: `decompress` applies none, so an
-    // archive written under any `--max-input-bytes` expands without the flag, and clap
-    // refuses the two flags without `--rendering`.
-    let limits = LimitArgs {
-        max_input_bytes: args.max_input_bytes,
-        max_depth: args.max_depth,
-    };
-    let compressor = Compressor::new(limits.apply(Config::builder()).build());
 
     if args.rendering {
         return expand_rendering(&compressor, &archive, &source);
@@ -1621,30 +1636,40 @@ fn read_source(path: Option<&Path>) -> Result<Vec<u8>> {
         );
         fs::read(path).with_context(|| format!("reading input file {}", path.display()))
     } else {
-        // Read through a duplicate of descriptor 0 on Unix, for the reason
-        // [`write_stdout`] writes through a duplicate of descriptor 1: `io::stdin()`
-        // treats `EBADF` as end of input, so a standard input open but not readable
-        // (`tokfold compress 0>>file`) read as an empty document — `compress` passed
-        // nothing through and exited `0` (with the stale-archive clearing, deleting a
-        // valid `--archive` on the way), and `expand` reported a bad magic. The duplicate returns the kernel's `EBADF`
-        // and the command exits `2`.
-        #[cfg(unix)]
-        let mut input = {
-            use std::os::fd::AsFd as _;
-            fs::File::from(
-                io::stdin()
-                    .as_fd()
-                    .try_clone_to_owned()
-                    .context("reading standard input")?,
-            )
-        };
-        #[cfg(not(unix))]
-        let mut input = io::stdin().lock();
         let mut buf = Vec::new();
-        input
+        stdin_reader()?
             .read_to_end(&mut buf)
             .context("reading standard input")?;
         Ok(buf)
+    }
+}
+
+/// A reader of standard input that reports every error the kernel gives.
+///
+/// It reads through a duplicate of descriptor 0 on Unix, for the reason
+/// [`write_stdout`] writes through a duplicate of descriptor 1: `io::stdin()` treats
+/// `EBADF` as end of input, so a standard input open but not readable (`tokfold compress
+/// 0>>file`) read as an empty document — `compress` passed nothing through and exited `0`
+/// (with the stale-archive clearing, deleting a valid `--archive` on the way), and
+/// `expand` reported a bad magic. The duplicate returns the kernel's `EBADF` and the
+/// command exits `2`.
+// Off Unix nothing here can fail, and clippy sees one `cfg` arm at a time; see
+// `identity_of`.
+#[allow(clippy::unnecessary_wraps)]
+fn stdin_reader() -> Result<Box<dyn Read>> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd as _;
+        Ok(Box::new(fs::File::from(
+            io::stdin()
+                .as_fd()
+                .try_clone_to_owned()
+                .context("reading standard input")?,
+        )))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(Box::new(io::stdin().lock()))
     }
 }
 
@@ -2154,7 +2179,8 @@ enum Command {
     #[command(after_help = STREAM_AND_EXIT_HELP)]
     Compress(CompressArgs),
     /// Reconstruct the exact original bytes from a recovery archive, or with
-    /// --rendering the JSON a rendering describes.
+    /// --rendering the JSON a rendering describes, read alone or, with --tool-use-id, from
+    /// a Claude Code transcript.
     #[command(after_help = STREAM_AND_EXIT_HELP)]
     Expand(ExpandArgs),
     /// Print the header fields of a recovery archive without expanding it. Reads its length
@@ -2544,13 +2570,34 @@ fn min_saving_bps_parser() -> clap::builder::RangedI64ValueParser<u32> {
 #[derive(Debug, Args)]
 struct ExpandArgs {
     /// Read the archive (with --rendering, the rendering) from this file instead of
-    /// standard input.
+    /// standard input. With --tool-use-id it is the transcript that is read.
     #[arg(short, long, value_name = "PATH")]
     input: Option<PathBuf>,
     /// Read the input as a rendering, not an archive, and emit the JSON it describes:
     /// semantically equal to the compressed input, not its exact bytes.
     #[arg(long)]
     rendering: bool,
+
+    /// With --rendering: read the input as a Claude Code transcript (JSON Lines) and
+    /// decode the rendering in the result of the tool call with this id.
+    ///
+    /// The result is the `tool_result` block with this `tool_use_id` in the
+    /// `message.content` of a `user` record: what the model was sent, where `tokfold hook`
+    /// leaves its rendering. Its text is decoded as --rendering decodes the same text given alone.
+    /// The command refuses, exit 2 and nothing on standard output, when no result has
+    /// the id, when copies of it differ, when a line that does not parse holds the id,
+    /// when no text of the result opens with the #tkfd1 sentinel or the 0.0.1 frame, and
+    /// when more than one does and --block chooses none. A text that opens so and does
+    /// not decode exits 3. The transcript is read a line at a time; --max-input-bytes and
+    /// --max-depth bound the rendering's decode, not the transcript.
+    #[arg(long, value_name = "ID", requires = "rendering", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    tool_use_id: Option<String>,
+
+    /// With --tool-use-id: decode the block at this position of the result's content
+    /// array, counted from 0 as the transcript lists them. Needed only when more than one
+    /// text block of the result is a rendering.
+    #[arg(long, value_name = "N", requires = "tool_use_id")]
+    block: Option<usize>,
 
     /// With --rendering: the input limit the rendering is decoded under, in bytes: 1
     /// to 4294967295. Default 16777216 (16 MiB). The decoded JSON may be 2 bytes
@@ -2724,7 +2771,10 @@ mod tests {
     fn the_help_spells_the_exit_codes_the_binary_returns() {
         let help = exit_codes!();
         assert!(help.starts_with("Exit codes: 0 success"), "{help}");
-        let bad_input = format!("; {EXIT_BAD_INPUT} usage, I/O, or an input rejected by `stats`; ");
+        let bad_input = format!(
+            "; {EXIT_BAD_INPUT} usage, I/O, an input rejected by `stats`, or a transcript \
+             `expand --tool-use-id` cannot take one rendering from; "
+        );
         assert!(help.contains(&bad_input), "{help}");
         let corrupt = format!(
             "; {EXIT_CORRUPT} a corrupt, empty, or otherwise unrecoverable archive on `expand`, \
