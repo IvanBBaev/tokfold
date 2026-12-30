@@ -1,0 +1,14 @@
+[
+  {"id": 0, "name": "n0"},
+  {"id": 1, "name": "n1"},
+  {"id": 2, "name": "n2"},
+  {"id": 3, "name": "n3"},
+  {"id": 4, "name": "n4"},
+  {"code": 1, "label": "l1", "ok": true, "kind": "x", "zone": "eu", "rank": 3},
+  {"id": 5, "name": "n5"},
+  {"id": 6, "name": "n6"},
+  {"id": 7, "name": "n7"},
+  {"id": 8, "name": "n8"},
+  {"id": 9, "name": "n9"},
+  {"id": 10, "name": "n10"}
+]

@@ -1,0 +1,10 @@
+#tkfd1 grid
+{"total":6,"issues":
+#6[id,state="open",user.login,user.site,labels,due]
++101,"ana","https://example.com/ana",["bug"],~
++102,"ben","https://example.com/ben",[],~
++103,"cho","https://example.com/cho",["bug","ui"],"2026-02-01"
+*{"state":"open","id":104,"user":{"login":"dia","site":"https://example.com/dia"},"labels":[]}
++105,"eli","https://example.com/eli",["docs"],~
++106,~,~,[],~
+}

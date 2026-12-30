@@ -1,0 +1,14 @@
+{
+    "name": "caf\u00e9",
+    "path": "a\/b",
+    "ratio": 1.50,
+    "limit": 1e3,
+    "tag": "first",
+    "tag": "second",
+    "empty": {},
+    "list": [
+        1,
+        2.0,
+        -0
+    ]
+}

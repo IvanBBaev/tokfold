@@ -306,6 +306,48 @@ The archive of the seven bytes `{"a":1}`:
 7b 22 61 22 3a 31 7d                               payload
 ```
 
+## Conformance fixtures
+
+`tests/conformance/` in this crate holds cases for a second reader: renderings to
+decode, archives to restore, and texts and archives to refuse. `manifest.json` there
+lists them, as a JSON array with one object per case. A file name in it is relative to
+its directory. The files are compared byte for byte: git does not convert their line
+ends, and the crate's package carries them. `tests/conformance.rs` checks every case
+against this crate.
+
+| Field | Value |
+|---|---|
+| `id` | the name of the case, unique |
+| `case` | `decode`, `refuse-rendering` or `refuse-archive` |
+| `source` | in a `decode` case, what wrote the rendering: `compress` (this crate; the test writes it again and compares), `0.0.1` (the released 0.0.1), `a21a26a` (the commit of that name, which came after 0.0.1 and before `#tkfd1`; 0.0.1 refused JSON Lines) or `hand` |
+| `profile` | in a `compress` case, the profile it was written under: `conservative`, `balanced` or `aggressive` |
+| `input` | the original input. A name that ends in `.jsonl` is JSON Lines |
+| `encoder` | the encoder id of the rendering, from the table under "Renderings" |
+| `rendering` | the rendering |
+| `decoded` | the JSON this crate's reader returns for the rendering |
+| `archive` | the archive of the input; in a `refuse-archive` case, the archive to refuse |
+| `rule` | the rule of this page that the rendering or archive breaks |
+| `error` | the message this crate's reader refuses it with |
+| `about` | what the case shows |
+
+A reader passes a `decode` case when it reads the rendering to the same JSON values as
+`decoded`: the same arrays, the keys of every object in the same order with their
+duplicates, every number spelled the same, strings equal in the characters they stand
+for, whitespace between tokens ignored. `decoded` holds the input's values in that
+sense; for a JSON Lines input they are the array of its records. Where a case names an
+archive, the archive restores `input` byte for byte. A `hand` case is a rendering of
+another case with its final newline removed or one added.
+
+A reader passes a `refuse-rendering` or `refuse-archive` case when it refuses it. The
+`error` is what this crate says; another reader need not say the same. Each refused
+archive is the archive of `{"a":1}` above with the one change its `rule` names. Each
+refusal is made to break one rule; together they are examples, not every text a reader
+must refuse.
+
+The `compress` cases pin what this crate writes. Another writer need not write the same
+bytes, because which encoder wins depends on a token estimate; what it writes must
+decode, by this page, to its input's values.
+
 ## Versions
 
 Archives written by 0.0.1 use this same layout and still open. Both numbers are

@@ -1,0 +1,9 @@
+#tkfd1 grid
+
+#6[id,"full name","v.w",team="core",note]
++1,"Ana Lee",1.0,"lead"
++2,"Ben Ito",2.5,"remote"
++3,"Cho Kim",3e2,"new"
++4,"Dia Roy",4,"on leave"
++5,"Eli Ward",null,"intern"
++6,"Fay Moss",6,"lead"

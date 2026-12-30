@@ -25,6 +25,16 @@ only timezone in which the release timestamps can be checked against anything.
   depth or size limit of its own. The test oracle keeps its own parser and now checks
   every comparison it makes against the public function. `decode`, the renderings and
   the archives are unchanged.
+- **Conformance fixtures for a second reader of the formats.** `tokfold-core` has a
+  new `tests/conformance/` directory with a `manifest.json`: 16 renderings to decode,
+  each with its input, the encoder that wrote it, the JSON this crate reads back and,
+  for 14 of them, the archive; 15 renderings and 12 archives to refuse, each with the
+  rule it breaks and this crate's message. The decoded cases cover every encoder, the
+  three profiles and the four old `⟦tkfd:v1:<tag>⟧` frame tags. `FORMAT.md` has a new
+  section that describes the manifest. `tests/conformance.rs` fails when `compress`
+  no longer writes a fixture's rendering or archive, when the reader returns other
+  JSON, when a refused case is accepted or refused with another message, and when a
+  file of the directory is not in the manifest. Nothing in the engine changed.
 - **A CI job that compares `tokfold-core` on a 32-bit target with the native build.**
   `wasm32-digest` builds the new `wasm-probe/` crate for the runner and for
   `wasm32-unknown-unknown`, runs both over committed inputs at three profiles, and fails

@@ -1,0 +1,4 @@
+#tkfd1 refs
+#refs a value "$N" is a reference: replace it with entry N (from 0) of $= before reading the data
+$=["sha256:5b1e0c9a7d3f48e2b6a91c04f7d2e83b5a6c9d10e4f27b8a3c5d6e7f8091a2b3"]
+{"artifact":"$0","mirrors":{"eu":"$0","us":"$0","ap":"$0"},"previous":["$0","$$0"]}

@@ -1,0 +1,11 @@
+#tkfd1 refs
+#refs a value "$N" is a reference: replace it with entry N (from 0) of $= before reading the data
+$=["03be7d15c9f6482ab07e51d3c86a2f94","9f2c41d07ab8e6135c0d4be2917fa368"]
+
+#6[n,commit,parent,ref]
++0,"$1","$0","$$1"
++1,"$0","$1","$$$2"
++2,"$1","$0","$x"
++3,"$0","$1","$"
++4,"$1","$0","main"
++5,"$0","$1","main"

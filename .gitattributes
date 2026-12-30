@@ -3,3 +3,7 @@
 # Golden fixtures are compared byte for byte (one input holds CRLF line ends on
 # purpose), so their bytes must never be normalised.
 crates/tokfold-core/tests/golden/** -text
+
+# The conformance fixtures are compared byte for byte too: one input holds a CR LF
+# line end, and the archives are binary.
+crates/tokfold-core/tests/conformance/** -text

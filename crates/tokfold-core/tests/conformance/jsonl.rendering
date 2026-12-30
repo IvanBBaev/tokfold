@@ -1,0 +1,9 @@
+#tkfd1 jsonl
+
+#6["at","level","msg"]
++["2026-01-01T00:00:00Z","info","job 0 started"]
++["2026-01-01T00:00:01Z","info","job 1 started"]
++["2026-01-01T00:00:02Z","warn","job 2 slow"]
++["2026-01-01T00:00:03Z","info","job 3 started"]
++["2026-01-01T00:00:04Z","info","job 4 started"]
++["2026-01-01T00:00:05Z","error","job 5 failed"]
