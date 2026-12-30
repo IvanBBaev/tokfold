@@ -94,6 +94,11 @@ function main() {
       const r = run(counter.cmd, [...counter.args, bin, ...args], input);
       const instructions = parseCount(r.stderr.toString());
       if (instructions === null) fail(`${counter.cmd} reported no instruction count: ${r.stderr.toString().trim()}`);
+      // measureAll checks the winning sample against the input. Reject a bad
+      // non-winning sample too, even when a faster trial restored every byte.
+      if (best && args[0] === "expand" && args.length === 1 && !best.stdout.equals(r.stdout)) {
+        fail("expand archive: recovered bytes changed between samples");
+      }
       if (best === null || instructions < best.instructions) best = { instructions, stdout: r.stdout };
     }
     return best;
@@ -108,4 +113,8 @@ function main() {
   else process.stderr.write(`cost: no cost per byte grew more than ${MAX_GROWTH}x\n`);
 }
 
-main();
+try {
+  main();
+} catch (error) {
+  fail(error.message);
+}

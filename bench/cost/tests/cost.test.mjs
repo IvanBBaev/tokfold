@@ -40,6 +40,41 @@ test("a proportional cost passes and startup is not part of it", () => {
   assert.deepEqual(tooSteep(rows), []);
 });
 
+test("archive recovery must keep the last newline even when the counter succeeds", () => {
+  const count = (args, input) => {
+    const restored = args[0] === "expand" && args.length === 1;
+    const stdout = Buffer.from(restored ? input.trimEnd() : input);
+    return { instructions: STARTUP + input.length, stdout };
+  };
+  assert.throws(
+    () => measureAll(count, (_profile, input) => input),
+    /jsonl, expand archive: recovered bytes differ from the input/,
+  );
+});
+
+test("latency rejects a single wrong archive sample, even at the right byte length", () => {
+  const first = buildDocuments(2000)[0].text;
+  let samples = 0;
+  const run = (args, input) => {
+    const stdout = Buffer.from(input);
+    if (args[0] === "expand" && args.length === 1 && input === first && ++samples === 2) stdout[0] ^= 1;
+    return { ms: 1, stdout };
+  };
+  assert.throws(
+    () => measureLatency(run, (_profile, input) => input, 3, [2000]),
+    /uniform, expand archive: recovered bytes differ from the input/,
+  );
+});
+
+test("the archive comparison does not require byte-exact rendering expansion", () => {
+  const run = (args, input) => ({
+    ms: 1,
+    stdout: args.includes("--rendering") ? "[]" : Buffer.from(input),
+  });
+  const result = measureLatency(run, (_profile, input) => input, 2, [2000]);
+  assert.equal(result.rows.length, 5);
+});
+
 test("a quadratic cost fails even when it is small beside a linear one", () => {
   // At SMALL the quadratic part is a third of the cost.
   const { rows } = measured((bytes) => 500 * bytes + 0.0025 * bytes * bytes);

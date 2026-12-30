@@ -74,6 +74,9 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The cost benchmark now rejects an archive expansion that changes the input bytes,
+  even on a repetition that would not contribute the selected instruction count or
+  latency. Expanding a rendering still permits differences in presentation.
 - **`tokfold bench` refuses a standard output it would read, and its help says when it reads
   standard input.** `tokfold bench x.jsonl >> x.jsonl` appended the report to the
   transcript and exited `0`. On Unix a standard output redirected into `PATH`, or into a

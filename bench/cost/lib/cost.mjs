@@ -53,6 +53,15 @@ export function parseCount(stderr) {
   return m ? Number(m[1].replaceAll(",", "")) : null;
 }
 
+// Only an archive promises exact recovery. A rendering can legitimately drop
+// whitespace or return a JSON Lines document as an array.
+function checkRecovery(id, original, stdout) {
+  const recovered = typeof stdout === "string" ? Buffer.from(stdout) : stdout;
+  if (!Buffer.from(original).equals(recovered)) {
+    throw new Error(`${id}, expand archive: recovered bytes differ from the input`);
+  }
+}
+
 /**
  * Measure every operation on every document at both sizes. `count(args, input)` runs
  * tokfold and returns `{ instructions, stdout }`; `archive(profile, input)` returns the
@@ -76,7 +85,9 @@ export function measureAll(count, archive) {
         note(`compress ${profile}`, bytes, c.instructions);
         note(`expand --rendering ${profile}`, bytes, count(["expand", "--rendering"], c.stdout).instructions);
       }
-      note("expand archive", bytes, count(["expand"], archive("balanced", text)).instructions);
+      const restored = count(["expand"], archive("balanced", text));
+      checkRecovery(id, text, restored.stdout);
+      note("expand archive", bytes, restored.instructions);
     }
   }
   const rows = [...cost.values()].map((r) => ({ ...r, growth: r.large.perByte / r.small.perByte }));
@@ -100,18 +111,25 @@ export function measureLatency(run, archive, runs, sizes = LATENCY_SIZES) {
   const startup = { args: ["--version"], input: "", samples: [] };
   const cases = [startup];
   for (const size of sizes) {
-    for (const { text } of buildDocuments(size)) {
-      const add = (operation, args, input) => cases.push({ operation, size, args, input, samples: [] });
+    for (const doc of buildDocuments(size)) {
+      const { text } = doc;
+      const add = (operation, args, input, original) => cases.push({ operation, size, args, input, original, samples: [] });
       for (const profile of ["balanced", "aggressive"]) {
         const args = ["compress", "--profile", profile];
         add(`compress ${profile}`, args, text);
         add(`expand --rendering ${profile}`, ["expand", "--rendering"], run(args, text).stdout);
       }
-      add("expand archive", ["expand"], archive("balanced", text));
+      add("expand archive", ["expand"], archive("balanced", text), doc);
     }
   }
   // Every case once per round, so that a busy moment is spread over the cases.
-  for (let i = 0; i < runs; i++) for (const c of cases) c.samples.push(run(c.args, c.input).ms);
+  for (let i = 0; i < runs; i++) {
+    for (const c of cases) {
+      const { ms, stdout } = run(c.args, c.input);
+      if (c.original) checkRecovery(c.original.id, c.original.text, stdout);
+      c.samples.push(ms);
+    }
+  }
   const rows = new Map();
   for (const { operation, size, samples } of cases.slice(1)) {
     const row = rows.get(operation) ?? { operation, sizes: new Map() };
