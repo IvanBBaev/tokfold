@@ -14,6 +14,8 @@ node bench/ratio/bench.mjs --check    # also compare with expected.json; exit 1 
 
 CI's `bench-tools` job runs the `--check` form on every push and pull request, so a
 change that moves a number has to commit the new `expected.json` with it.
+If the expected file does not contain a JSON object, `--check` exits with code 2
+before measuring the corpus or writing any output files.
 
 It needs Node 18.3 or later and no packages. `--help` lists every option.
 

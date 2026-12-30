@@ -98,6 +98,21 @@ test("--check passes on the same results and exits 1 on drift", (t) => {
   assert.match(drift.stderr, /drift: results\.uniform-min\/balanced\.tokensAfter: expected \d+, got \d+/);
 });
 
+test("--check rejects non-object baselines before writing any benchmark output", (t) => {
+  for (const value of [null, false, 0, "", []]) {
+    const dir = tmp(t);
+    const file = path.join(dir, "expected.json");
+    const json = JSON.stringify(value);
+    fs.writeFileSync(file, json);
+    const r = bench(dir, ["--check"]);
+    assert.equal(r.status, 2, `baseline ${json}: ${r.stderr}`);
+    assert.match(r.stderr, /expected\.json: expected a JSON object/);
+    assert.equal(r.stdout, "");
+    assert.deepEqual(fs.readdirSync(dir), ["expected.json"]);
+    assert.equal(fs.readFileSync(file, "utf8"), json);
+  }
+});
+
 test("a build without tiktoken is counted with the heuristic, and never checked against o200k", (t) => {
   const dir = tmp(t);
   bench(dir, ["--update"]);

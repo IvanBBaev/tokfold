@@ -74,6 +74,8 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The ratio benchmark now requires a JSON object for `--check`. A baseline of
+  `null`, `false`, `0` or `""` could previously skip the comparison and exit `0`.
 - The cost benchmark rejects invalid counters and nonpositive costs after startup
   subtraction. A negative growth ratio could previously pass `--check`.
 - The cost benchmark now rejects an archive expansion that changes the input bytes,

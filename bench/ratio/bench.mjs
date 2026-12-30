@@ -31,7 +31,7 @@ Runs \`tokfold stats --json\` on every corpus document under every profile.
   -h, --help          this text
 
 Exit codes: 0 done, and with --check no drift; 1 --check found drift; 2 usage
-error, unusable binary, or a tokenizer other than the expected one.`;
+error, unusable binary, invalid expected results or a tokenizer mismatch.`;
 
 function fail(msg) {
   process.stderr.write(`ratio: ${msg}\n`);
@@ -114,11 +114,14 @@ function main() {
     } catch (e) {
       fail(`cannot read ${opts.expected}: ${e.message}`);
     }
+    if (expected === null || typeof expected !== "object" || Array.isArray(expected)) {
+      fail(`invalid expected results in ${opts.expected}: expected a JSON object`);
+    }
   }
 
   const docs = buildCorpus();
   const tokenizer = pickTokenizer(bin, opts.tokenizer);
-  if (expected && expected.tokenizer !== tokenizer) fail(`the expected results count ${expected.tokenizer} tokens, this run counts ${tokenizer}`);
+  if (opts.check && expected.tokenizer !== tokenizer) fail(`the expected results count ${expected.tokenizer} tokens, this run counts ${tokenizer}`);
 
   const status = git("status", "--porcelain");
   const result = {
@@ -148,7 +151,7 @@ function main() {
   process.stdout.write(report);
 
   if (opts.update) fs.writeFileSync(opts.expected, JSON.stringify(comparable(result), null, 2) + "\n");
-  if (expected) {
+  if (opts.check) {
     const drift = differences(expected, comparable(result));
     for (const line of drift) process.stderr.write(`ratio: drift: ${line}\n`);
     process.stderr.write(drift.length ? `ratio: ${drift.length} differences from ${opts.expected}\n` : "ratio: no drift\n");
