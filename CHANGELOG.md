@@ -140,6 +140,11 @@ only timezone in which the release timestamps can be checked against anything.
   `docs/threat-model.md` said `bench` reads no standard input, as the `0.0.2` entry below
   does. It does when `PATH` names it: `tokfold bench /dev/stdin < x.jsonl` measures `x.jsonl`,
   and that is unchanged. The note on results already replaced reads `1 result holds` for one.
+- **A `refs` rendering with a newline added after it decodes again when its body is minified
+  JSON.** `expand --rendering`, and the engine's reader behind it, took that newline for the
+  start of a table block and refused the text, as after `echo`, although the CLI README and
+  the reader's documentation promise that an added newline changes nothing. A `refs` body
+  with table blocks was read before too. What `compress` writes is unchanged.
 
 ### Documentation
 

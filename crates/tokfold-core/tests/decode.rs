@@ -828,6 +828,21 @@ fn a_final_newline_trimmed_or_added_changes_nothing() {
     }
 }
 
+/// A `refs` body with no array of objects is one line of minified JSON, and a newline
+/// added after it is not the start of a block. Two are, as in a grid.
+#[test]
+fn a_newline_added_after_a_refs_body_of_minified_json_changes_nothing() {
+    let rendering = format!("#tkfd1 refs\n{REFS}$=[\"abcdef\"]\n{{\"a\":\"$0\",\"b\":[\"$0\"]}}");
+    let json = r#"{"a":"abcdef","b":["abcdef"]}"#;
+    assert_eq!(ok(&rendering).1, json);
+    assert_eq!(ok(&format!("{rendering}\n")).1, json);
+    assert_eq!(
+        malformed(&format!("{rendering}\n\n")),
+        (rendering.len() + 1, "a block header does not open with #")
+    );
+    let _ = err(&format!("#tkfd1 refs\n{REFS}$=[\"abcdef\"]\n\n"));
+}
+
 /// A grid row has no closing bracket. One that ends in a number without its newline may
 /// have lost digits too, and the shorter number must not be returned as the value.
 #[test]

@@ -961,10 +961,13 @@ fn refs(body: &str, at: usize, limits: Limits) -> Result<Decoded, DecodeError> {
     let data_at = legend_at + line.len() + 1;
     let data = rest.get(line.len() + 1..).unwrap_or_default();
     let mut out = Out::new(limits.output, Some(legend));
-    if data.contains('\n') {
+    // A grid has a newline before its first block, so a body whose only newline ends it
+    // is minified JSON with one newline added after it, as `echo` adds.
+    let document = data.strip_suffix('\n').unwrap_or(data);
+    if document.contains('\n') {
         write_blocks(data, data_at, &mut out, &mut Grid::default())?;
     } else {
-        out.json(data)?;
+        out.json(document)?;
     }
     finish(out.buf, EncoderId::E3_REFS, limits.depth)
 }
