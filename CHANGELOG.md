@@ -35,6 +35,18 @@ only timezone in which the release timestamps can be checked against anything.
   no longer writes a fixture's rendering or archive, when the reader returns other
   JSON, when a refused case is accepted or refused with another message, and when a
   file of the directory is not in the manifest. Nothing in the engine changed.
+- **`tokfold inspect <ARCHIVE>`: the header of a recovery archive, without expanding it.**
+  It prints each header field with its byte offset, its bytes in hexadecimal and its
+  value, then every fault it finds, each with the field it is in and why, and the message
+  `tokfold expand` gives for the archive. It reads at most the first 52 bytes, the widest
+  header the format allows, and the file's length; no payload byte. The framing is read
+  by `tokfold-core`'s `Header::decode`; the checks that follow it in `expand` (encoder id,
+  tokenizer id and flags `0`, the payload as long as the original length) are made in the
+  same order, and a test compares the two on every truncation of an archive and on
+  several values of each of its header bytes. It does not verify the checksum, so an archive with no fault can still be
+  refused by `expand` with `integrity checksum mismatch`. Exit `0` with no fault, `3` with
+  one (after the report), `2` for a path that is not a regular file and, on Unix, for a
+  standard output redirected into the archive.
 - **A CI job that compares `tokfold-core` on a 32-bit target with the native build.**
   `wasm32-digest` builds the new `wasm-probe/` crate for the runner and for
   `wasm32-unknown-unknown`, runs both over committed inputs at three profiles, and fails

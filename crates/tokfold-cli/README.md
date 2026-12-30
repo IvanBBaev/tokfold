@@ -79,6 +79,25 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
   always comes back as itself, a JSON Lines text only when the records array it
   rebuilds fits the 16 777 218-byte limit (see
   [the size ceiling](#the-size-ceiling-is-16-mib-and-reaching-it-is-quiet)).
+- `tokfold inspect <ARCHIVE>` — prints the header of a recovery archive without
+  expanding it: each field with its byte offset, its bytes in hexadecimal and its value,
+  then every fault it finds, with the field it is in and why, and last the message
+  `tokfold expand` gives for that archive. It reads the file's length and at most its
+  first 52 bytes, the widest header the format allows, and no payload byte. The framing is
+  read by the function `expand` starts with, `Header::decode` in `tokfold-core`; then it
+  checks what `expand` checks next, in the same order: encoder id, tokenizer id and flags
+  `0`, and a payload as long as the original length. All the faults among those are
+  listed, and the first is the one `expand` names. **It does not verify the checksum**,
+  which needs the payload, and says nothing about the payload's content: an archive with
+  no fault can still be refused by `expand` with `integrity checksum mismatch`, and one
+  `expand` accepts may still have been rewritten by someone who recomputed the checksum,
+  which has no key. The checksum it prints is the SHA-256 of the original, so treat the
+  report as you would a fingerprint of the input. Standard input is read only when
+  `ARCHIVE` names it (`tokfold inspect /dev/stdin < a.tkfd`), from offset `0` whatever
+  offset it was left at; a pipe there is refused, because it is not a regular file. Exit
+  `0` with no fault, `3` with one, after the report, and `2` for an `ARCHIVE` that is
+  missing, is not a regular file, cannot be read or, on Unix, is the file standard output
+  is redirected to, or a report it cannot write.
 - `tokfold stats` — report what a compression pass would achieve, without emitting
   the payload. On the passthrough path the `after` figures are *set* equal to the
   `before` figures, and that is exact: a passthrough rendering is the input itself,
@@ -253,7 +272,8 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 
 Exit codes are normative: `0` success, `2` bad input (usage, I/O, or an input the
 compressor rejects on `stats`), `3` a corrupt, empty, or otherwise unrecoverable
-archive on `expand`, or a rendering `expand --rendering` cannot decode. A downstream that closes the pipe early (`… | head`) is treated
+archive on `expand`, a rendering `expand --rendering` cannot decode, or an archive in whose
+header `inspect` finds a fault. A downstream that closes the pipe early (`… | head`) is treated
 as a clean exit. So is a standard output that was already closed when the process
 started (`tokfold compress >&-`): Rust reopens a closed descriptor 0, 1 or 2 on
 `/dev/null` before `main` runs, so the payload is written there, nothing reports it,
@@ -547,6 +567,11 @@ on is not. `compress` announces it after
 check its size against this ceiling before looking anywhere else.
 
 ## Reading `archive corrupted at byte N`
+
+`tokfold inspect <ARCHIVE>` does what this section describes by hand: it prints each
+field below with its offset and its bytes, names the field a fault is in and why, and
+quotes what `expand` says. It does not verify the checksum (see its bullet under
+*Subcommands*). The rest of this section is the reading behind it.
 
 `expand` reports a rejected archive by the offset at which decoding stopped, counted
 from the first byte of the file. Every offset it can name is a **header** position,

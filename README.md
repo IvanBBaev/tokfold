@@ -276,8 +276,8 @@ than doubles from its 100 KB documents to its 800 KB ones.
 
 ## Command line
 
-The `tokfold` binary has seven subcommands: `compress`, `expand`, `stats`, `mcp`,
-`hook`, `bench` and `report`. `tokfold --help` and each subcommand's `--help` are the
+The `tokfold` binary has eight subcommands: `compress`, `expand`, `inspect`, `stats`,
+`mcp`, `hook`, `bench` and `report`. `tokfold --help` and each subcommand's `--help` are the
 reference; [`crates/tokfold-cli/README.md`](crates/tokfold-cli/README.md) documents
 every subcommand with its exit codes. This section covers the subcommands and flags
 added since `0.0.1`. JSON Lines input, which `compress` and `stats` also accept since
@@ -301,6 +301,12 @@ cargo build --release -p tokfold-cli   # binary at target/release/tokfold
 outcome, tool and server, and the bytes and tokens the replacements saved. It is newer
 than the list above, under *Unreleased* in the [changelog](CHANGELOG.md), and needs a
 build from this repository.
+
+`tokfold inspect <ARCHIVE>` prints the header of a recovery archive without expanding
+it: each field with its offset, bytes and value, every fault with the field it is in, and
+the message `tokfold expand` gives for the archive. It reads at most the first 52 bytes
+and the file's length. It does not verify the checksum, so `expand` can still refuse an
+archive it finds no fault in. It is under *Unreleased* too.
 
 ### `tokfold hook` — a Claude Code `PostToolUse` hook
 

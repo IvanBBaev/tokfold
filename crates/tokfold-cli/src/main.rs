@@ -1,6 +1,6 @@
 //! `tokfold` — the one shipped binary for the reversible context-compression engine.
 //!
-//! Seven subcommands sit on top of [`tokfold_core`]:
+//! Eight subcommands sit on top of [`tokfold_core`]:
 //!
 //! * `compress` — read input, emit the token-reduced rendering, optionally persist a
 //!   recovery archive. Compression is an optimization, never a gate: a
@@ -24,6 +24,10 @@
 //!   [`tokfold_core::decode`](fn@tokfold_core::decode) — semantically equal to the
 //!   compressed input, not necessarily its bytes — and a text it cannot decode exits
 //!   `3` the same way.
+//! * `inspect` — print the header fields of a recovery archive without expanding it:
+//!   it reads the file's length and its header, at most 52 bytes and no payload byte,
+//!   checks what `expand` checks before the checksum, and exits `3` on a fault. It
+//!   verifies no checksum; see the `inspect` module.
 //! * `stats` — report what a compression pass would achieve, without emitting the
 //!   payload.
 //! * `mcp` — serve the engine as Model Context Protocol tools over stdio. It prints
@@ -80,6 +84,7 @@ use tokfold_core::{
 
 mod bench;
 mod hook;
+mod inspect;
 mod replace;
 mod report;
 
@@ -162,7 +167,9 @@ const ROOT_STREAM_AND_EXIT_HELP: &str = concat!(
      no --input, reads standard input only when PATH names it, and \
      writes nothing but its report. And so is `report`: it reads the log file LOG, takes \
      no --input, reads standard input only when LOG names it, and writes nothing but its \
-     report.\n\n",
+     report. And so is `inspect`: it reads the header of the archive file ARCHIVE, takes no \
+     --input, reads standard input only when ARCHIVE names it, writes nothing but its \
+     report, and exits 3 when it finds a fault in that header.\n\n",
     exit_codes!()
 );
 
@@ -394,6 +401,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
     match &cli.command {
         Command::Compress(args) => cmd_compress(args),
         Command::Expand(args) => cmd_expand(args),
+        Command::Inspect(args) => inspect::run(args),
         Command::Stats(args) => cmd_stats(args),
         Command::Mcp => cmd_mcp(),
         Command::Hook(args) => cmd_hook(args),
@@ -549,9 +557,9 @@ fn ensure_archive_is_not_the_input(input: Option<&Path>, archive: Option<&Path>)
 /// that command line, was the last copy of the document.
 ///
 /// Runs first in `compress`, `expand`, `stats` and `mcp`, before anything is read,
-/// cleared or written; `hook`, `bench` and `report` do not call it. `report` makes the same
-/// comparison first, through [`stdout_is_the_input`], under a message that names its
-/// `LOG`, and `bench` makes it for each file its walk found, before it reads one. Unix only, like the other same-file guards: elsewhere [`stdout_identity`] is
+/// cleared or written; `hook`, `bench`, `report` and `inspect` do not call it. `report` and
+/// `inspect` make the same comparison first, through [`stdout_is_the_input`], under a
+/// message that names their `LOG` or `ARCHIVE`, and `bench` makes it for each file its walk found, before it reads one. Unix only, like the other same-file guards: elsewhere [`stdout_identity`] is
 /// `None` and nothing is refused.
 fn ensure_output_is_not_the_input(input: Option<&Path>) -> Result<()> {
     ensure!(
@@ -2093,6 +2101,10 @@ enum Command {
     /// --rendering the JSON a rendering describes.
     #[command(after_help = STREAM_AND_EXIT_HELP)]
     Expand(ExpandArgs),
+    /// Print the header fields of a recovery archive without expanding it. Reads its length
+    /// and its header, at most 52 bytes and no payload byte; verifies no checksum.
+    #[command(after_help = inspect::HELP)]
+    Inspect(InspectArgs),
     /// Report what a compression pass achieves, without emitting the payload.
     #[command(after_help = STATS_STREAM_AND_EXIT_HELP)]
     Stats(StatsArgs),
@@ -2151,6 +2163,14 @@ struct BenchArgs {
     /// Print the report as one line of JSON instead of the aligned text.
     #[arg(long)]
     json: bool,
+}
+
+/// Arguments for `inspect`.
+#[derive(Debug, Args)]
+struct InspectArgs {
+    /// A recovery archive, as `tokfold compress --archive` writes it.
+    #[arg(value_name = "ARCHIVE")]
+    archive: PathBuf,
 }
 
 /// Arguments for `report`.
