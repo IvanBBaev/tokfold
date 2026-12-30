@@ -14,6 +14,17 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Added
 
+- **`tokfold_core::value_tree_eq`: the reversibility rule as a public function.** The
+  README told callers to compare a reconstruction "as a value tree" and shipped no way
+  to. `value_tree_eq(first, second)` returns `Ok(true)` or `Ok(false)` when both texts
+  are one JSON text each, and a `ValueTreeError` naming the text, the byte and the rule
+  when one is not; the first text is judged before the second, and both are read to the
+  end, so an invalid text is never reported as a difference. Number spelling, key order
+  and duplicate keys are significant; whitespace and escape style are not; a string
+  holding a lone surrogate escape is compared as written. It is iterative and has no
+  depth or size limit of its own. The test oracle keeps its own parser and now checks
+  every comparison it makes against the public function. `decode`, the renderings and
+  the archives are unchanged.
 - **A CI job that compares `tokfold-core` on a 32-bit target with the native build.**
   `wasm32-digest` builds the new `wasm-probe/` crate for the runner and for
   `wasm32-unknown-unknown`, runs both over committed inputs at three profiles, and fails

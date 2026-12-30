@@ -38,6 +38,14 @@ would prove nothing about comprehension of the read path. The one public API
 item that carries the word, `Fidelity::Lossless`, names the recovery path's
 class and nothing more.
 
+`value_tree_eq(first, second)` is that rule in code, and the `value_tree` module
+docs define the term: `Ok(true)` or `Ok(false)` when both texts are JSON, and a
+`ValueTreeError` naming the text and the byte when one is not, so an invalid text is
+never reported as a difference. Numbers are compared by their spelling, key order and
+duplicate keys count, and whitespace and escape style do not; a string holding a lone
+surrogate escape is compared as written. It is iterative, with no depth or size
+limit of its own, so a deep or large text cannot overflow the stack.
+
 ## Guarantees
 
 - **Zero network calls.** Sans-io: no file, network, or clock access anywhere in

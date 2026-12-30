@@ -41,18 +41,23 @@
 //! This is deliberately a **separate, hand-rolled recursive-descent parser**. It
 //! shares no code with `tokfold_core::tape`, so a bug that made the tape and the
 //! oracle agree by construction cannot hide: the two parsers were written
-//! independently against the same grammar. The oracle imports nothing from the crate
-//! under test.
+//! independently against the same grammar.
 //!
-//! `tests/oracle.rs` (this file, which also unit-tests the oracle against hand-built
-//! tricky pairs), `tests/roundtrip.rs` and `tests/hostile.rs` all use
-//! `json_semantically_eq`; the latter two pull it in with
-//! `#[path = "oracle.rs"] mod oracle;`. Because that is a module and not a shared
-//! crate, this file's own tests are compiled into all three binaries and so are run
-//! three times by one `cargo test`, under the `oracle::` prefix in the two that
-//! import it. Any count of workspace tests that sums the per-binary `test result:`
-//! lines therefore counts them three times; `grep -c '#\[test\]'` here gives the
-//! number of distinct ones.
+//! The contract above is the one `tokfold_core::value_tree_eq` makes public (its module
+//! docs define the term "equal as value trees"), and that function is a third,
+//! iterative implementation that shares no code with either. The oracle's verdict is
+//! still its own parser's; on every call [`json_semantically_eq`] also asks
+//! `value_tree_eq` and panics when the two disagree (see [`cross_check`]), so every
+//! comparison the suites make is a differential test of the public function. That call
+//! is the only thing this file imports from the crate under test.
+//!
+//! This file unit-tests the oracle against hand-built tricky pairs, and every test file
+//! that uses `json_semantically_eq` pulls it in with `#[path = "oracle.rs"] mod
+//! oracle;`. Because that is a module and not a shared crate, this file's own tests are
+//! compiled into each of those binaries and run once per binary by one `cargo test`,
+//! under the `oracle::` prefix in the ones that import it. Any count of workspace tests
+//! that sums the per-binary `test result:` lines therefore counts them once per
+//! importing binary; `grep -c '#\[test\]'` here gives the number of distinct ones.
 
 /// A parsed JSON value, normalized so that `==` means exactly the equality the module
 /// docs state: order-preserving, duplicate-preserving, number lexemes compared
@@ -100,23 +105,88 @@ pub enum Str {
 /// reflexive here. [`nesting_deeper_than_the_oracle_ceiling_is_not_comparable`] pins
 /// both sides of that boundary. Every other rejection this parser makes is a
 /// rejection of malformed input.
+///
+/// Before it returns, it checks that `tokfold_core::value_tree_eq` gives the same
+/// answer, and panics if not: see [`cross_check`].
 #[must_use]
 pub fn json_semantically_eq(a: &str, b: &str) -> bool {
-    match (parse(a), parse(b)) {
-        (Some(va), Some(vb)) => va == vb,
+    let (pa, pb) = (parse(a), parse(b));
+    cross_check(a, b, &pa, &pb);
+    match (pa, pb) {
+        (Ok(va), Ok(vb)) => va == vb,
         _ => false,
     }
 }
 
-/// Parse one complete JSON document, or `None` if it is malformed or has trailing
-/// data. The accepted grammar mirrors `tokfold_core::tape`: standard JSON, with lone
-/// `\uXXXX` surrogate escapes accepted (kept raw) and leading zeros rejected.
+/// Assert that the public `value_tree_eq` agrees with this oracle on `a` and `b`.
+///
+/// Where the oracle reads both sides, the public function must give `Ok` with the
+/// oracle's verdict. Where the oracle finds a side malformed, the public function must
+/// refuse that side; it judges the first text before the second, so a malformed second
+/// side is named only when the first is valid. The oracle cannot say whether a text
+/// deeper than [`MAX_DEPTH`] is valid, and the public function has no depth limit, so
+/// such a side is checked only as far as the oracle knows: a readable first side must
+/// not be blamed.
+fn cross_check(a: &str, b: &str, pa: &Result<Value, Refusal>, pb: &Result<Value, Refusal>) {
+    use tokfold_core::value_tree::Side;
+    // A failure message quotes the texts; the suites pass documents of megabytes.
+    let (a_cut, b_cut) = (cut(a), cut(b));
+    let public = tokfold_core::value_tree_eq(a.as_bytes(), b.as_bytes());
+    let side = public
+        .as_ref()
+        .err()
+        .map(tokfold_core::ValueTreeError::side);
+    match (pa, pb) {
+        (Ok(va), Ok(vb)) => assert_eq!(
+            public,
+            Ok(va == vb),
+            "value_tree_eq disagrees with the oracle on {a_cut:?} and {b_cut:?}"
+        ),
+        (Err(Refusal::Malformed), _) => assert_eq!(
+            side,
+            Some(Side::First),
+            "value_tree_eq does not refuse the first text: {a_cut:?} and {b_cut:?} gave {public:?}"
+        ),
+        (Ok(_), Err(Refusal::Malformed)) => assert_eq!(
+            side,
+            Some(Side::Second),
+            "value_tree_eq does not refuse the second text: {a_cut:?} and {b_cut:?} gave {public:?}"
+        ),
+        (Ok(_), Err(Refusal::TooDeep)) => assert_ne!(
+            side,
+            Some(Side::First),
+            "value_tree_eq blames a valid first text: {a_cut:?} and {b_cut:?}"
+        ),
+        (Err(Refusal::TooDeep), _) => {}
+    }
+}
+
+/// The first 200 characters of `s`, for a failure message.
+fn cut(s: &str) -> &str {
+    s.char_indices().nth(200).map_or(s, |(i, _)| &s[..i])
+}
+
+/// Why [`parse`] read no value.
+#[derive(Debug)]
+enum Refusal {
+    /// Nesting passed [`MAX_DEPTH`]; the rest of the text was not read, so whether it
+    /// is valid JSON is unknown.
+    TooDeep,
+    /// Anything else: malformed input or trailing data.
+    Malformed,
+}
+
+/// Parse one complete JSON document, or say why not: it nests deeper than
+/// [`MAX_DEPTH`], or it is malformed or has trailing data. The accepted grammar
+/// mirrors `tokfold_core::tape`: standard JSON, with lone `\uXXXX` surrogate escapes
+/// accepted (kept raw) and leading zeros rejected.
 ///
 /// [`json_semantically_eq`] claims that depth is the *only* way this parser is
 /// narrower than valid JSON, and that every other rejection rejects malformed input.
 /// That is a claim about every rejection site in `impl Parser` -- 36 of them on
 /// 2026-10-03, 14 `return None` plus 22 `?`, and `parse`'s own trailing-data `if` on
-/// top of those -- so here they are classified, to be re-checked by diffing this list
+/// top of those (the depth site also sets `too_deep`, which is how [`Refusal`] tells it
+/// apart) -- so here they are classified, to be re-checked by diffing this list
 /// against the code rather than re-derived from scratch. Most of the 22 only
 /// propagate a rejection raised elsewhere; the causes are what follow:
 ///
@@ -143,17 +213,26 @@ pub fn json_semantically_eq(a: &str, b: &str) -> bool {
 /// boundaries. A multi-byte character is therefore walked one byte at a time by the
 /// `_ => j += 1` arm and never split. The module docs' raw-vs-escaped accented cases
 /// pin that both spellings reach the accepted arm.
-fn parse(input: &str) -> Option<Value> {
+fn parse(input: &str) -> Result<Value, Refusal> {
     let mut p = Parser {
         src: input,
         s: input.as_bytes(),
         i: 0,
         depth: 0,
+        too_deep: false,
     };
     p.skip_ws();
-    let v = p.value()?;
+    let v = p.value().ok_or(if p.too_deep {
+        Refusal::TooDeep
+    } else {
+        Refusal::Malformed
+    })?;
     p.skip_ws();
-    if p.i == p.s.len() { Some(v) } else { None }
+    if p.i == p.s.len() {
+        Ok(v)
+    } else {
+        Err(Refusal::Malformed)
+    }
 }
 
 /// Recursion ceiling for the oracle parser. Comfortably above the engine's default
@@ -166,6 +245,8 @@ struct Parser<'a> {
     s: &'a [u8],
     i: usize,
     depth: usize,
+    /// Set by the one rejection that is not of malformed input.
+    too_deep: bool,
 }
 
 impl Parser<'_> {
@@ -181,6 +262,7 @@ impl Parser<'_> {
     fn value(&mut self) -> Option<Value> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
+            self.too_deep = true;
             return None;
         }
         self.skip_ws();
@@ -642,6 +724,10 @@ fn lone_surrogates_compare_as_raw_lexemes() {
     // `Str::Text("A")` and against the text of the pair that WOULD have been formed.
     assert!(!eq("\"\\ud834\\u0041\"", "\"A\""));
     assert!(!eq("\"\\ud834\\ue000\"", "\"\u{1f400}\""));
+    // Nor the replacement character a lossy decoder would put in the surrogate's place,
+    // in either order: a comparison that resolved the raw side would make these equal.
+    assert!(!eq("\"\u{fffd}\"", "\"\\ud834\""));
+    assert!(!eq("\"\\ud834\"", "\"\\ufffd\""));
     // A valid pair is NOT raw: it decodes, so its hex case stops mattering -- the
     // boundary values of the low-surrogate range both pair.
     assert!(eq("\"\\ud834\\udc00\"", "\"\\uD834\\uDC00\""));

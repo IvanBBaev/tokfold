@@ -115,7 +115,9 @@ encoder is not allowed to take away. An encoder that stores structure instead of
 bytes would still have to return the same value tree, and would be free to return
 different whitespace.
 Code that diffs the reconstruction against the original will pass on 0.0.2 and is
-still wrong; compare it as a value tree.
+still wrong; compare it as a value tree. The library's `tokfold_core::value_tree_eq`
+is that comparison, the rule above in code: it tells two equal texts from two that
+differ and from a text that is not JSON, and its module docs define the term.
 
 ## Why this is not called "lossless"
 

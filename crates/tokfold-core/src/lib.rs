@@ -16,6 +16,11 @@
 //! [`Compressor::decompress`] is byte-exact today, and a later encoder is
 //! allowed to give that up while keeping the value tree.
 //!
+//! "Semantically identical" and "the same value tree" name one rule, defined in
+//! [`value_tree`](mod@crate::value_tree) and implemented by [`value_tree_eq`], so a
+//! caller can check a reconstruction by the rule this crate's tests check instead of
+//! diffing bytes.
+//!
 //! A second way back starts from the rendering alone: [`decode`](fn@decode) rebuilds
 //! the JSON a rendering describes, for a caller that kept only what the model saw. It
 //! returns the same semantically identical document — minified unless the rendering
@@ -106,6 +111,7 @@ pub mod format;
 mod ndjson;
 pub mod never_compress;
 pub mod tape;
+pub mod value_tree;
 
 pub use compressor::{
     Artifact, Candidate, CandidateVerdict, Compressor, Config, ConfigBuilder, EncoderId, Profile,
@@ -118,3 +124,4 @@ pub use estimator::{ByteLenEstimator, HeuristicEstimator, TokenEstimator};
 #[cfg_attr(docsrs, doc(cfg(feature = "tiktoken")))]
 pub use estimator::{Cl100kEstimator, O200kEstimator, TokenizerLoadError};
 pub use fidelity::Fidelity;
+pub use value_tree::{ValueTreeError, value_tree_eq};
