@@ -9,7 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CORPUS_VERSION, SEED, buildCorpus, corpusHash } from "../lib/corpus.mjs";
-import { change, differences, outcome } from "../lib/report.mjs";
+import { change, countsOf, differences, outcome, renderReport } from "../lib/report.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BENCH = path.join(HERE, "..", "bench.mjs");
@@ -93,6 +93,8 @@ test("two runs write the same bytes, with losses and declined inputs shown", (t)
   assert.equal(r.results.provenance.tokfoldVersion, "tokfold 9.9.9");
   assert.match(r.stdout, /\| small-object \| 37 \| \*\*39 \(grid, \+5\.4%\) LOSS\*\*/);
   assert.match(r.stdout, /\| prose \| not counted \| declined \|/);
+  assert.match(r.stdout, /## Token increases/);
+  assert.match(r.stdout, /\| small-object \| balanced \| grid \| \+2 \| -1 \|/);
 });
 
 test("--check passes on the same results and exits 1 on drift", (t) => {
@@ -222,4 +224,62 @@ test("a failure other than a rejected input stops the run", (t) => {
   assert.equal(r.status, 2);
   assert.match(r.stderr, /something else went wrong/);
   assert.equal(r.results, null);
+});
+
+test("the selected tokenizer must return counts for this input and preserve passthrough", () => {
+  const stats = { encoder: "grid", bytesBefore: 12, bytesAfter: 6, realTokensBefore: 7, realTokensAfter: 8 };
+  assert.equal(countsOf(stats, "o200k", 12).tokensAfter, 8);
+  assert.throws(() => countsOf(stats, "heuristic", 12), /count/);
+  assert.throws(() => countsOf({ ...stats, encoder: "passthrough" }, "o200k", 12), /passthrough/);
+  assert.throws(() => countsOf({ ...stats, encoder: null }, "o200k", 12), /encoder/);
+  for (const n of [null, 0, 1.1, -1, "7", Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => countsOf({ ...stats, realTokensAfter: n }, "o200k", 12), /count/);
+  }
+  assert.throws(() => countsOf({ ...stats, realTokensBefore: 0 }, "o200k", 12), /count/);
+});
+
+test("bad stats never update a baseline or produce a misleading report", (t) => {
+  for (const [mode, reason, tokenizer = "o200k"] of [
+    ["null-count", /invalid byte or token count/],
+    ["null-estimate", /invalid byte or token count/, "heuristic"],
+    ["other-input", /byte count differs/],
+    ["profile-count", /token count varies/],
+    ["invalid-json", /invalid JSON/],
+  ]) {
+    const dir = tmp(t);
+    const file = path.join(dir, "expected.json");
+    fs.writeFileSync(file, "previous");
+    const r = bench(dir, ["--update", "--tokenizer", tokenizer], mode);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, reason);
+    assert.equal(r.stdout, "");
+    assert.equal(r.results, null);
+    assert.equal(fs.readFileSync(file, "utf8"), "previous");
+    assert.deepEqual(fs.readdirSync(dir), ["expected.json"]);
+  }
+});
+
+test("an accepted second profile supplies the input count when the first declined", () => {
+  const base = { document: "rows", bytesBefore: 15 };
+  const report = renderReport({
+    profiles: ["a", "b"], tokenizer: "heuristic", provenance: {},
+    corpus: { documents: [{ id: "rows" }] },
+    results: [
+      { ...base, profile: "a", outcome: "declined", bytesAfter: 15, tokensBefore: null, tokensAfter: null },
+      { ...base, profile: "b", outcome: "smaller", bytesAfter: 5, tokensBefore: 6, tokensAfter: 2, encoder: "grid" },
+    ],
+  });
+  assert.match(report, /\| rows \| 6 \| declined \| 2 \(grid,/);
+  assert.doesNotMatch(report, /## Token increases/);
+});
+
+test("the token increases table shows extra and unchanged bytes separately", () => {
+  const loss = { document: "rows", outcome: "loss", encoder: "grid", bytesBefore: 15, tokensBefore: 6, tokensAfter: 7 };
+  const report = renderReport({
+    profiles: ["a", "b"], tokenizer: "o200k", provenance: {},
+    corpus: { documents: [{ id: "rows" }] },
+    results: [{ ...loss, profile: "a", bytesAfter: 18 }, { ...loss, profile: "b", bytesAfter: 15 }],
+  });
+  assert.match(report, /\| rows \| a \| grid \| \+1 \| \+3 \|/);
+  assert.match(report, /\| rows \| b \| grid \| \+1 \| 0 \|/);
 });

@@ -2,7 +2,14 @@
 
 Measures bytes and tokens before and after tokfold, for each document of a
 synthetic corpus and each profile. It shows which shapes shrink, which are left
-alone, and which get longer.
+alone, and which get longer. When a profile uses more tokens, **Token increases**
+lists the document, profile, encoder, extra tokens and signed byte change.
+A smaller byte count can still cost more tokens.
+
+A successful `stats` response must describe the measured input and provide
+valid counts for the selected tokenizer. All profiles that accept a document
+must agree on its initial token count. A malformed response stops the run
+with exit code 2 before it writes reports or replaces an expected result.
 
 ## Running it
 

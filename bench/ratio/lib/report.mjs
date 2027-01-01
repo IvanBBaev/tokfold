@@ -16,6 +16,26 @@ export function outcome({ encoder, tokensBefore, tokensAfter }) {
   return tokensAfter < tokensBefore ? "smaller" : "even";
 }
 
+/** Select one tokenizer's counts. A successful process must supply usable measurements. */
+export function countsOf(stats, tokenizer, bytes) {
+  // Every accepted corpus document and its rendering contain non-whitespace text.
+  const valid = (n) => Number.isSafeInteger(n) && n > 0;
+  if (!stats || typeof stats.encoder !== "string" || !/^[a-z0-9_-]+$/i.test(stats.encoder)) {
+    throw new Error("invalid encoder");
+  }
+  const { encoder, bytesBefore, bytesAfter } = stats;
+  const tokensBefore = tokenizer === "o200k" ? stats.realTokensBefore : stats.estTokensBefore;
+  const tokensAfter = tokenizer === "o200k" ? stats.realTokensAfter : stats.estTokensAfter;
+  if (![bytesBefore, bytesAfter, tokensBefore, tokensAfter].every(valid)) {
+    throw new Error("missing or invalid byte or token count");
+  }
+  if (bytesBefore !== bytes) throw new Error("input byte count differs from the corpus");
+  if (encoder === "passthrough" && (bytesAfter !== bytesBefore || tokensAfter !== tokensBefore)) {
+    throw new Error("passthrough changed the recorded size");
+  }
+  return { encoder, bytesBefore, bytesAfter, tokensBefore, tokensAfter };
+}
+
 /** The part of a run that any machine must reproduce. */
 export const comparable = ({ corpus, tokenizer, results }) => ({ corpus, tokenizer, results });
 
@@ -45,9 +65,26 @@ function table(run, title, before, after) {
       const text = `${r[after]} (${r.encoder}, ${change(r[before], r[after])})`;
       return r[after] > r[before] ? `**${text} LOSS**` : text;
     };
-    out.push(`| ${d.id} | ${rows[0][before] ?? "not counted"} | ${rows.map(cell).join(" | ")} |`);
+    out.push(`| ${d.id} | ${rows.find((r) => r[before] !== null)?.[before] ?? "not counted"} | ${rows.map(cell).join(" | ")} |`);
   }
   return [...out, ""];
+}
+
+function losses(rows) {
+  const changed = rows.filter((r) => r.outcome === "loss");
+  if (!changed.length) return [];
+  return [
+    "## Token increases",
+    "",
+    "| Document | Profile | Encoder | Extra tokens | Byte change |",
+    "|---|---|---|---:|---:|",
+    ...changed.map((r) => {
+      const extra = r.tokensAfter - r.tokensBefore;
+      const bytes = r.bytesAfter - r.bytesBefore;
+      return `| ${r.document} | ${r.profile} | ${r.encoder} | +${extra} | ${bytes > 0 ? "+" : ""}${bytes} |`;
+    }),
+    "",
+  ];
 }
 
 /** The whole report as markdown. It has no total or average on purpose. */
@@ -70,6 +107,7 @@ export function renderReport(run) {
       : "`heuristic` is tokfold's own estimate, not a real tokenizer.",
     "There is no average: it would only describe the mix of documents chosen here.",
     "",
+    ...losses(run.results),
     ...table(run, "Tokens", "tokensBefore", "tokensAfter"),
     ...table(run, "Bytes", "bytesBefore", "bytesAfter"),
   ].join("\n");

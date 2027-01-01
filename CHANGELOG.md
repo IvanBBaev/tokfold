@@ -14,6 +14,9 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Added
 
+- **Token increases in the ratio benchmark.** The report lists each loss with
+  its document, profile, encoder, extra tokens and signed byte change. Invalid
+  measurements stop the run before it writes reports or updates the baseline.
 - **`tokfold expand --rendering --tool-use-id ID`: a replaced result, read back from the
   transcript.** The hook keeps no archive, so the way back from a result it replaced
   was to cut the rendering out of the session's transcript by hand. With

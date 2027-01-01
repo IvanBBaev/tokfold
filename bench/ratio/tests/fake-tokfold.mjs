@@ -23,5 +23,9 @@ if (argv[0] === "--version") {
   const after = (bytes < 60 ? bytes + 2 : bytes - 10) + (mode === "drift" ? 1 : 0);
   const report = { bytesBefore: bytes, bytesAfter: bytes - 1, estTokensBefore: bytes, estTokensAfter: bytes - 5, encoder: "grid" };
   if (exact) Object.assign(report, { realTokensBefore: bytes, realTokensAfter: after });
-  process.stdout.write(JSON.stringify(report) + "\n");
+  if (mode === "null-count") report.realTokensAfter = null;
+  if (mode === "null-estimate") report.estTokensAfter = null;
+  if (mode === "other-input") report.bytesBefore += 1;
+  if (mode === "profile-count" && argv.includes("balanced")) report.realTokensBefore += 1;
+  process.stdout.write(mode === "invalid-json" ? "incomplete" : JSON.stringify(report) + "\n");
 }

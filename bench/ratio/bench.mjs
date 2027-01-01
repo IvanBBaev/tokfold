@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { CORPUS_VERSION, SEED, buildCorpus, corpusHash, sha256 } from "./lib/corpus.mjs";
-import { comparable, differences, outcome, renderReport } from "./lib/report.mjs";
+import { comparable, countsOf, differences, outcome, renderReport } from "./lib/report.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
@@ -93,16 +93,20 @@ function measure(bin, tokenizer, doc, profile) {
     return { ...row, outcome: outcome(declined), ...declined };
   }
   if (r.status !== 0) fail(`stats failed on ${doc.id} (${profile}), exit ${r.status}: ${r.stderr.trim()}`);
-  const s = JSON.parse(r.stdout);
-  const counts = {
-    encoder: s.encoder,
-    bytesBefore: s.bytesBefore,
-    bytesAfter: s.bytesAfter,
-    tokensBefore: tokenizer === "o200k" ? s.realTokensBefore : s.estTokensBefore,
-    tokensAfter: tokenizer === "o200k" ? s.realTokensAfter : s.estTokensAfter,
-  };
-  if (Object.values(counts).includes(undefined)) fail(`stats --json on ${doc.id} lacks a field: ${r.stdout.trim()}`);
-  return { ...row, outcome: outcome(counts), ...counts };
+  try {
+    const counts = countsOf(JSON.parse(r.stdout), tokenizer, Buffer.byteLength(doc.text));
+    return { ...row, outcome: outcome(counts), ...counts };
+  } catch (error) {
+    const reason = error instanceof SyntaxError ? "invalid JSON" : error.message;
+    return fail(`bad stats on ${doc.id} (${profile}): ${reason}`);
+  }
+}
+
+function measureDocument(bin, tokenizer, doc) {
+  const rows = PROFILES.map((profile) => measure(bin, tokenizer, doc, profile));
+  const before = new Set(rows.filter((r) => r.tokensBefore !== null).map((r) => r.tokensBefore));
+  if (before.size > 1) fail(`input token count varies by profile on ${doc.id}`);
+  return rows;
 }
 
 function main() {
@@ -170,7 +174,7 @@ function main() {
       gitCommit: git("rev-parse", "HEAD"),
       gitDirty: status === null ? null : status !== "",
     },
-    results: docs.flatMap((d) => PROFILES.map((p) => measure(bin, tokenizer, d, p))),
+    results: docs.flatMap((d) => measureDocument(bin, tokenizer, d)),
   };
 
   const report = renderReport(result);
