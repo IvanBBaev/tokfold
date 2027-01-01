@@ -182,6 +182,9 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The comprehension benchmark excludes unstarted calls from grades and failure
+  counts after an early stop. Only questions attempted in both renderings
+  contribute to their paired comparison.
 - The ratio benchmark keeps `--update` from replacing a report, results or
   corpus file with the baseline, including through another name for the file.
 - The ratio benchmark now refuses to overwrite the measured binary with a

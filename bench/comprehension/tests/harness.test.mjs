@@ -106,6 +106,7 @@ test("retries of failing calls never exceed --max-calls", (t) => {
     assert.match(r.run.totals.stopped, /call cap of 5 reached/);
     assert.ok(r.run.records.every((x) => x.attempts >= 1 && !x.ok));
     assert.equal(r.run.summary.cells.reduce((s, c) => s + c.failedCalls, 0), 4);
+    assert.ok(r.run.summary.cells.every((c) => c.total === r.run.config.questions && c.correct === 0));
   }
 });
 
@@ -126,4 +127,28 @@ test("--max-cost-usd stops issuing calls once the reported cost reaches it", (t)
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.calls.length, 2);
   assert.match(r.run.totals.stopped, /cost limit/);
+  assert.equal(r.run.totals.planned, 6);
+  assert.equal(r.run.records.length, 2);
+  const first = r.run.config.documents.perDocument[0].questions;
+  for (const cell of r.run.summary.cells) {
+    assert.equal(cell.total, first);
+    assert.equal(cell.correct, first);
+    assert.equal(cell.failedCalls, 0);
+  }
+  const [pair] = r.run.summary.pairs;
+  assert.equal(pair.both, first);
+  assert.equal(pair.neither, 0);
+});
+
+test("stopping between renderings leaves the first graded but unpaired", (t) => {
+  const r = harness(["--count", "1", "--models", "m1", "--concurrency", "1", "--max-cost-usd", "0.001"]);
+  t.after(r.cleanup);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.calls.length, 1);
+  assert.equal(r.run.records.length, 1);
+  const [first, second] = r.run.summary.cells;
+  assert.equal(first.correct, r.run.config.questions);
+  assert.deepEqual([second.calls, second.failedCalls, second.total], [0, 0, 0]);
+  const [pair] = r.run.summary.pairs;
+  assert.deepEqual([pair.both, pair.onlyFirst, pair.onlySecond, pair.neither], [0, 0, 0, 0]);
 });

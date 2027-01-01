@@ -311,6 +311,9 @@ async function main() {
       }
       rec.errors.push({ code: r.code, timedOut: r.timedOut, stderr: r.stderr.slice(0, 500), result: reply?.result ?? null, subtype: reply?.subtype ?? null });
     }
+    // A stop can leave a planned call unstarted. It has no answer to grade
+    // and must not supply a failed call or a partner for another rendering.
+    if (rec.attempts === 0) return;
     const answers = rec.ok ? parseAnswers(rec.result) : null;
     rec.parsed = answers !== null;
     rec.grades = d.questions.map((q) => {

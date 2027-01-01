@@ -65,6 +65,9 @@ Choices come from a seeded PRNG, so the same seed asks the same questions. An
 answer is correct when it equals the key after normalization (case, surrounding
 quotes, whitespace, list order, number spelling). A reply that holds no JSON
 object grades every question of that call as wrong and is counted as unparsed.
+When a run stops early, only calls with at least one attempt contribute to the
+grades and failure counts. The paired comparison includes a question only when
+both renderings were attempted. The planned total still covers the full run.
 
 Note one asymmetry the questions do not hide: the tabular rendering states a
 list's row count in its header (`#N[...]`), so the count question is a lookup in
