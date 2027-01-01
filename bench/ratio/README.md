@@ -21,6 +21,8 @@ Keep the expected file separate from the report, results and corpus files.
 `--check` exits with code 2 before writing those files if one points to the
 baseline, including through a symbolic link or hard link. Use another `--out`
 directory to compare against a previous run.
+All modes also refuse to overwrite the binary being measured, even through
+a symbolic link or hard link. This includes the expected file with `--update`.
 
 It needs Node 18.3 or later and no packages. `--help` lists every option.
 

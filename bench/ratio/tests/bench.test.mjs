@@ -22,8 +22,8 @@ function tmp(t) {
   return dir;
 }
 
-function bench(dir, args = [], mode = "", expected = path.join(dir, "expected.json")) {
-  const r = spawnSync(process.execPath, [BENCH, "--tokfold", FAKE, "--out", dir, "--expected", expected, ...args], {
+function bench(dir, args = [], mode = "", expected = path.join(dir, "expected.json"), bin = FAKE) {
+  const r = spawnSync(process.execPath, [BENCH, "--tokfold", bin, "--out", dir, "--expected", expected, ...args], {
     encoding: "utf8",
     env: { ...process.env, FAKE_MODE: mode },
   });
@@ -136,6 +136,31 @@ test("--check rejects a document or result list converted to an object before me
     assert.deepEqual(fs.readdirSync(dir), ["expected.json"]);
     assert.equal(fs.readFileSync(file, "utf8"), json);
   }
+});
+
+test("--update refuses the measured binary as the expected file before measuring", (t) => {
+  const dir = tmp(t);
+  const bin = path.join(dir, "binary.mjs");
+  fs.copyFileSync(FAKE, bin);
+  const r = bench(dir, ["--update"], "broken", bin, bin);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /would overwrite the tokfold binary/);
+  assert.equal(r.stdout, "");
+  assert.deepEqual(fs.readFileSync(bin), fs.readFileSync(FAKE));
+  assert.deepEqual(fs.readdirSync(dir), ["binary.mjs"]);
+});
+
+test("a plain run protects the measured binary even when the report has a different name", (t) => {
+  const dir = tmp(t);
+  const bin = path.join(dir, "binary.mjs");
+  fs.copyFileSync(FAKE, bin);
+  fs.linkSync(bin, path.join(dir, "report.md"));
+  const r = bench(dir, [], "broken", undefined, bin);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /would overwrite the tokfold binary/);
+  assert.equal(r.stdout, "");
+  assert.deepEqual(fs.readFileSync(bin), fs.readFileSync(FAKE));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["binary.mjs", "report.md"]);
 });
 
 test("--check never overwrites a baseline reused as an output file", (t) => {

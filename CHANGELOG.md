@@ -179,6 +179,8 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The ratio benchmark now refuses to overwrite the measured binary with a
+  report, results, corpus document or updated baseline.
 - On Windows, `tokfold inspect` now reads the complete archive header from byte
   zero after checking its prefix. Previously it could report an unexpected end
   of file or mistake a valid archive for a damaged one.

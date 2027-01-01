@@ -38,15 +38,20 @@ function fail(msg) {
   process.exit(2);
 }
 
-// A check reads its baseline before writing the run. Following links and
-// comparing file identities also catches a hard link with a different name.
-function protectBaseline(expected, files) {
+// Compare file identities so a different name, including a hard link, cannot
+// turn the measured binary or a comparison baseline into an output file.
+function protectInputs(bin, opts, files) {
   try {
-    const baseline = fs.statSync(expected, { bigint: true });
-    for (const file of files) {
+    const binary = fs.statSync(bin, { bigint: true });
+    const baseline = opts.check ? fs.statSync(opts.expected, { bigint: true }) : null;
+    for (const file of opts.update ? [...files, opts.expected] : files) {
       const target = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
-      if (target && target.dev === baseline.dev && target.ino === baseline.ino) {
-        fail(`--check would overwrite the expected results at ${expected} via ${file}; choose a different --out`);
+      if (!target) continue;
+      if (target.dev === binary.dev && target.ino === binary.ino) {
+        fail(`would overwrite the tokfold binary at ${bin} via ${file}; choose a different output path`);
+      }
+      if (baseline && target.dev === baseline.dev && target.ino === baseline.ino) {
+        fail(`--check would overwrite the expected results at ${opts.expected} via ${file}; choose a different --out`);
       }
     }
   } catch (e) {
@@ -144,7 +149,7 @@ function main() {
   const resultsPath = path.join(opts.out, "results.json");
   const reportPath = path.join(opts.out, "report.md");
   const outputFiles = [resultsPath, reportPath, ...docs.map(inputPath)];
-  if (opts.check) protectBaseline(opts.expected, outputFiles);
+  protectInputs(bin, opts, outputFiles);
   const tokenizer = pickTokenizer(bin, opts.tokenizer);
   if (opts.check && expected.tokenizer !== tokenizer) fail(`the expected results count ${expected.tokenizer} tokens, this run counts ${tokenizer}`);
 
@@ -171,7 +176,7 @@ function main() {
   const report = renderReport(result);
   fs.mkdirSync(corpus, { recursive: true });
   // Creating corpus/ can also make a previously dangling link resolve.
-  if (opts.check) protectBaseline(opts.expected, outputFiles);
+  protectInputs(bin, opts, outputFiles);
   for (const d of docs) fs.writeFileSync(inputPath(d), d.text);
   fs.writeFileSync(resultsPath, JSON.stringify(result, null, 2) + "\n");
   fs.writeFileSync(reportPath, report);
