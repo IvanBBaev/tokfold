@@ -142,6 +142,20 @@ export function parseAnswers(text) {
   return null;
 }
 
+// Compare decimal spellings without rounding long identifiers or fractions.
+// Keep the exponent separate, so a large exponent never expands into zeroes.
+function normalizeNumber(text) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(text);
+  if (!match) return text;
+  const [, sign, whole, fraction = "", exponent = "0"] = match;
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return "0";
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
+  const power = BigInt(exponent) + BigInt(digits.length - end - fraction.length);
+  return sign + digits.slice(0, end) + (power === 0n ? "" : `e${power}`);
+}
+
 /**
  * Canonical form of an answer for comparison: split on commas, trim, drop
  * surrounding quotes and backticks, lower-case, write numbers canonically,
@@ -153,7 +167,7 @@ export function normalize(v) {
   return s
     .split(",")
     .map((x) => x.trim().replace(/^["'`]+|["'`]+$/g, "").trim().toLowerCase())
-    .map((x) => (/^-?\d+(\.\d+)?$/.test(x) ? String(Number(x)) : x))
+    .map(normalizeNumber)
     .filter((x) => x !== "")
     .sort()
     .join(",");

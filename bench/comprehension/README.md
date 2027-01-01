@@ -63,7 +63,10 @@ keys of the records that carry an optional field, the key of the record with the
 largest value of a numeric field, and a count of records matching two values.
 Choices come from a seeded PRNG, so the same seed asks the same questions. An
 answer is correct when it equals the key after normalization (case, surrounding
-quotes, whitespace, list order, number spelling). A reply that holds no JSON
+quotes, whitespace, list order, number spelling). Decimal strings are compared
+by their significant digits and exponent, so long record IDs remain distinct.
+Use JSON strings for values that would lose precision as JavaScript numbers
+when the document or reply is parsed. A reply that holds no JSON
 object grades every question of that call as wrong and is counted as unparsed.
 When a run stops early, only calls with at least one attempt contribute to the
 grades and failure counts. The paired comparison includes a question only when

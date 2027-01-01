@@ -104,6 +104,27 @@ test("grading normalizes case, quotes, spacing, list order and number spelling",
   assert.equal(normalize(null), "");
 });
 
+test("grading keeps adjacent long record IDs distinct in single answers and lists", () => {
+  const ids = ["9007199254740992", "9007199254740993", "3", "4", "5", "6"];
+  const rows = ids.map((id, i) => ({ id, rank: i === 1 ? 9 : i }));
+  const question = makeQuestions("T", { rows }, 1).find((q) => q.kind === "argmax");
+  assert.equal(question.answer, ids[1]);
+  const reply = parseAnswers(JSON.stringify({ [question.id]: ids[0] }));
+  assert.equal(isCorrect(reply[question.id], question.answer), false);
+  assert.equal(isCorrect([ids[0], "6"], `6,${ids[1]}`), false);
+  assert.ok(isCorrect(["6.0", ids[1]], `${ids[1]},6`));
+});
+
+test("decimal grading preserves significant digits and equivalent number spellings", () => {
+  assert.ok(isCorrect("-000.000", "0"));
+  assert.ok(isCorrect("-001.2300", "-123e-2"));
+  assert.ok(isCorrect("1e-7", "0.00000010"));
+  assert.ok(isCorrect("9.007199254740993E+15", "9007199254740993"));
+  assert.equal(isCorrect("0.10000000000000001", "0.1"), false);
+  assert.equal(isCorrect("1e-400", "0"), false);
+  assert.equal(isCorrect("9".repeat(310), "8".repeat(310)), false);
+});
+
 test("the call cap refuses a plan above --max-calls and a --max-calls above the hard cap", () => {
   assert.equal(HARD_CAP, 200);
   assert.equal(capError(200, 200), null);

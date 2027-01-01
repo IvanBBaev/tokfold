@@ -182,6 +182,9 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The comprehension benchmark preserves the digits of decimal strings when
+  grading answers. Adjacent long record IDs could previously earn the same score
+  because JavaScript rounded them to the same number.
 - The comprehension benchmark excludes unstarted calls from grades and failure
   counts after an early stop. Only questions attempted in both renderings
   contribute to their paired comparison.
