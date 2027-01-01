@@ -28,6 +28,11 @@ Keep the expected file separate from the report, results and corpus files.
 `--check` exits with code 2 before writing those files if one points to the
 baseline, including through a symbolic link or hard link. Use another `--out`
 directory to compare against a previous run.
+`--update` also exits with code 2 if `--expected` points to a generated
+file. A new baseline need not exist yet. The benchmark checks the planned
+paths before measuring and compares the files again before writing the
+baseline. A collision visible only after file creation leaves the generated
+files in place.
 All modes also refuse to overwrite the binary being measured, even through
 a symbolic link or hard link. This includes the expected file with `--update`.
 

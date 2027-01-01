@@ -152,6 +152,51 @@ test("--update refuses the measured binary as the expected file before measuring
   assert.deepEqual(fs.readdirSync(dir), ["binary.mjs"]);
 });
 
+test("--update keeps a new baseline separate from all planned output files", (t) => {
+  for (const name of ["report.md", "results.json", path.join("corpus", buildCorpus()[0].id + ".txt")]) {
+    const dir = tmp(t);
+    const r = bench(dir, ["--update"], "broken", path.join(dir, name));
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /--update would overwrite/);
+    assert.equal(r.stdout, "");
+    assert.deepEqual(fs.readdirSync(dir), []);
+  }
+});
+
+test("--update preserves an existing report hard-linked to the baseline", (t) => {
+  const dir = tmp(t);
+  const baseline = path.join(dir, "expected.json");
+  fs.writeFileSync(baseline, "previous");
+  fs.linkSync(baseline, path.join(dir, "report.md"));
+  const r = bench(dir, ["--update"], "broken");
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /--update would overwrite/);
+  assert.equal(fs.readFileSync(baseline, "utf8"), "previous");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["expected.json", "report.md"]);
+});
+
+test("--update detects links to outputs not yet created", { skip: process.platform === "win32" }, (t) => {
+  for (const [link, target] of [["expected.json", "report.md"], ["report.md", "expected.json"], ["alias", "."]]) {
+    const dir = tmp(t);
+    fs.symlinkSync(target, path.join(dir, link));
+    const expected = link === "alias" ? path.join(dir, link, "results.json") : undefined;
+    const r = bench(dir, ["--update"], "broken", expected);
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /--update would overwrite/);
+    assert.deepEqual(fs.readdirSync(dir), [link]);
+  }
+});
+
+test("--update checks the completed report's file identity on a case-insensitive volume", (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, "lower"), "");
+  if (!fs.existsSync(path.join(dir, "LOWER"))) return t.skip("case-sensitive volume");
+  const r = bench(dir, ["--update"], "", path.join(dir, "REPORT.MD"));
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /--update would overwrite/);
+  assert.match(fs.readFileSync(path.join(dir, "report.md"), "utf8"), /^# tokfold ratio benchmark/);
+});
+
 test("a plain run protects the measured binary even when the report has a different name", (t) => {
   const dir = tmp(t);
   const bin = path.join(dir, "binary.mjs");

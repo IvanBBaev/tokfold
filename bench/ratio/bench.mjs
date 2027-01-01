@@ -38,20 +38,45 @@ function fail(msg) {
   process.exit(2);
 }
 
-// Compare file identities so a different name, including a hard link, cannot
-// turn the measured binary or a comparison baseline into an output file.
+// Resolve existing directories and dangling links even when the file or
+// corpus/ does not exist yet. No probe file is created.
+function pendingPath(file, links = new Set()) {
+  if (fs.existsSync(file)) return fs.realpathSync.native(file);
+  const parent = path.dirname(file);
+  if (parent === file || links.has(file)) throw new Error(`cannot resolve ${file}`);
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    links.add(file);
+    return pendingPath(path.resolve(parent, fs.readlinkSync(file)), links);
+  }
+  return path.join(pendingPath(parent, links), path.basename(file));
+}
+
+function sameFile(a, b) {
+  return a && b && a.dev === b.dev && a.ino === b.ino;
+}
+
+// Compare existing files by identity so hard links are covered too.
 function protectInputs(bin, opts, files) {
   try {
     const binary = fs.statSync(bin, { bigint: true });
-    const baseline = opts.check ? fs.statSync(opts.expected, { bigint: true }) : null;
-    for (const file of opts.update ? [...files, opts.expected] : files) {
+    const baseline = opts.check || opts.update
+      ? fs.statSync(opts.expected, { bigint: true, throwIfNoEntry: opts.check })
+      : null;
+    if (opts.update && sameFile(baseline, binary)) {
+      fail(`would overwrite the tokfold binary at ${bin} via ${opts.expected}; choose a different --expected`);
+    }
+    const planned = opts.update && !baseline ? pendingPath(opts.expected) : null;
+    for (const file of files) {
       const target = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
-      if (!target) continue;
-      if (target.dev === binary.dev && target.ino === binary.ino) {
+      if (sameFile(target, binary)) {
         fail(`would overwrite the tokfold binary at ${bin} via ${file}; choose a different output path`);
       }
-      if (baseline && target.dev === baseline.dev && target.ino === baseline.ino) {
+      if (opts.check && sameFile(target, baseline)) {
         fail(`--check would overwrite the expected results at ${opts.expected} via ${file}; choose a different --out`);
+      }
+      const sameDestination = planned && !target && pendingPath(file) === planned;
+      if (opts.update && (sameFile(target, baseline) || sameDestination)) {
+        fail(`--update would overwrite ${file} via ${opts.expected}; choose a different --expected`);
       }
     }
   } catch (e) {
@@ -184,6 +209,8 @@ function main() {
   for (const d of docs) fs.writeFileSync(inputPath(d), d.text);
   fs.writeFileSync(resultsPath, JSON.stringify(result, null, 2) + "\n");
   fs.writeFileSync(reportPath, report);
+  // File identities also reveal aliases on a case-insensitive volume.
+  if (opts.update) protectInputs(bin, opts, outputFiles);
   process.stdout.write(report);
 
   if (opts.update) fs.writeFileSync(opts.expected, JSON.stringify(comparable(result), null, 2) + "\n");

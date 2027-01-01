@@ -182,6 +182,8 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The ratio benchmark keeps `--update` from replacing a report, results or
+  corpus file with the baseline, including through another name for the file.
 - The ratio benchmark now refuses to overwrite the measured binary with a
   report, results, corpus document or updated baseline.
 - On Windows, `tokfold inspect` now reads the complete archive header from byte
