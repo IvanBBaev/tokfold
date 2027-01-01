@@ -182,6 +182,9 @@ only timezone in which the release timestamps can be checked against anything.
 
 ### Fixed
 
+- The comprehension benchmark grades malformed answers as wrong for their
+  question alone. An object in a reply could previously stop the run or earn
+  credit through conversion to text.
 - The comprehension benchmark preserves the digits of decimal strings when
   grading answers. Adjacent long record IDs could previously earn the same score
   because JavaScript rounded them to the same number.

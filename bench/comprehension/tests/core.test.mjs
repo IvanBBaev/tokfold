@@ -104,6 +104,24 @@ test("grading normalizes case, quotes, spacing, list order and number spelling",
   assert.equal(normalize(null), "");
 });
 
+test("a malformed value in a parsed reply only fails its own question", () => {
+  const reply = parseAnswers('{"Q1":{"toString":"six"},"Q2":6,"Q3":["b",{"toString":null}],"Q4":["B","a"],"Q5":false}');
+  assert.equal(isCorrect(reply.Q1, "six"), false);
+  assert.equal(isCorrect(reply.Q2, "6"), true);
+  assert.equal(isCorrect(reply.Q3, "a,b"), false);
+  assert.equal(isCorrect(reply.Q4, "a,b"), true);
+  assert.equal(isCorrect(reply.Q5, "false"), true);
+});
+
+test("invalid answers cannot earn credit through implicit string conversion", () => {
+  assert.equal(isCorrect({}, "[object Object]"), false);
+  assert.equal(isCorrect([], " "), false);
+  assert.equal(isCorrect([null], "null"), false);
+  assert.equal(isCorrect([["a", "b"]], "a,b"), false);
+  assert.equal(isCorrect(parseAnswers('{"Q1":1e400}').Q1, "Infinity"), false);
+  assert.equal(isCorrect(" [object Object] ", "[object Object]"), true);
+});
+
 test("grading keeps adjacent long record IDs distinct in single answers and lists", () => {
   const ids = ["9007199254740992", "9007199254740993", "3", "4", "5", "6"];
   const rows = ids.map((id, i) => ({ id, rank: i === 1 ? 9 : i }));

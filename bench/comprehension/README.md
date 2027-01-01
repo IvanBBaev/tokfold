@@ -61,10 +61,13 @@ its first unique scalar column as the record key, and asks up to six questions:
 the record count, a field lookup by key, a count of records with one value, the
 keys of the records that carry an optional field, the key of the record with the
 largest value of a numeric field, and a count of records matching two values.
-Choices come from a seeded PRNG, so the same seed asks the same questions. An
-answer is correct when it equals the key after normalization (case, surrounding
-quotes, whitespace, list order, number spelling). Decimal strings are compared
-by their significant digits and exponent, so long record IDs remain distinct.
+Choices come from a seeded PRNG, so the same seed asks the same questions.
+The grader accepts strings, finite numbers, booleans and nonempty flat lists
+of these values. A missing or malformed answer counts as wrong for that
+question only. The grader compares valid answers with their keys after
+normalizing case, surrounding quotes, whitespace, list order and number
+spelling. It compares decimal strings by their significant digits and exponent,
+so long record IDs remain distinct.
 Use JSON strings for values that would lose precision as JavaScript numbers
 when the document or reply is parsed. A reply that holds no JSON
 object grades every question of that call as wrong and is counted as unparsed.

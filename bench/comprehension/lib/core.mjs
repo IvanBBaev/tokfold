@@ -173,7 +173,13 @@ export function normalize(v) {
     .join(",");
 }
 
-export const isCorrect = (given, answer) => normalize(given) === normalize(answer);
+export function isCorrect(given, answer) {
+  // A parsed reply can contain objects. String coercion can either fabricate
+  // an answer or throw if the object has its own non-callable toString field.
+  const parts = Array.isArray(given) ? given : [given];
+  if (parts.length === 0 || !parts.every((v) => typeof v === "string" || typeof v === "boolean" || Number.isFinite(v))) return false;
+  return normalize(given) === normalize(answer);
+}
 
 /**
  * The calls a run will make: one per document x model x rendering x repeat,
